@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rwa-audit"
+version = "1.0.0"
+description = "Local-first Indian RWA Statutory Expense Audit Engine"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pdfplumber>=0.11.4",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "httpx>=0.27.0",
+    "pyinstaller>=6.10.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rwa_audit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
