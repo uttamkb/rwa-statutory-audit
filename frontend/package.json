@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "demo:record": "node e2e/record-demo.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",
