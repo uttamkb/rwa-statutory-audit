@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>RWA Statutory Audit — User Manual</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm 18mm 16mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #1e293b;
+      line-height: 1.55;
+      font-size: 10.5pt;
+      margin: 0;
+      padding: 0;
+    }
+    .cover {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #ffffff;
+      padding: 36px 32px;
+      border-radius: 14px;
+      margin-bottom: 24px;
+    }
+    .cover-tag {
+      display: inline-block;
+      background: rgba(255,255,255,0.16);
+      color: #e2e8f0;
+      font-size: 9pt;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .cover h1 {
+      margin: 0 0 8px 0;
+      font-size: 24pt;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .cover p {
+      margin: 0;
+      font-size: 11pt;
+      color: #cbd5e1;
+      max-width: 560px;
+    }
+    .meta-strip {
+      display: flex;
+      gap: 16px;
+      margin-top: 18px;
+      font-size: 9pt;
+      color: #93c5fd;
+    }
+    h2 {
+      color: #0f172a;
+      font-size: 14pt;
+      font-weight: 700;
+      border-bottom: 2px solid #e2e8f0;
+      padding-bottom: 5px;
+      margin: 24px 0 12px 0;
+      page-break-after: avoid;
+    }
+    h3 {
+      color: #1e3a8a;
+      font-size: 11pt;
+      font-weight: 700;
+      margin: 14px 0 6px 0;
+      page-break-after: avoid;
+    }
+    p { margin: 0 0 10px 0; }
+    ol, ul { margin: 0 0 12px 0; padding-left: 20px; }
+    li { margin-bottom: 5px; }
+    .callout {
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin: 12px 0 16px 0;
+      font-size: 9.8pt;
+      page-break-inside: avoid;
+    }
+    .callout-info {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e3a8a;
+    }
+    .callout-safe {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+    }
+    .callout-warn {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+    }
+    .tree {
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 9.2pt;
+      padding: 14px 16px;
+      border-radius: 10px;
+      white-space: pre;
+      line-height: 1.5;
+      margin: 10px 0 14px 0;
+      page-break-inside: avoid;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 16px 0;
+      font-size: 9.5pt;
+      page-break-inside: avoid;
+    }
+    th {
+      background: #1e3a8a;
+      color: #ffffff;
+      text-align: left;
+      padding: 8px 10px;
+      font-weight: 600;
+    }
+    td {
+      border: 1px solid #e2e8f0;
+      padding: 7px 10px;
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #f8fafc; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 8.5pt;
+      font-weight: 700;
+    }
+    .badge-green { background: #dcfce7; color: #166534; }
+    .badge-red { background: #ffe4e6; color: #9f1239; }
+    .badge-amber { background: #fef3c7; color: #92400e; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin: 10px 0 14px 0;
+      page-break-inside: avoid;
+    }
+    .card {
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px 14px;
+      background: #ffffff;
+    }
+    .card-title {
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 6px;
+      font-size: 10pt;
+    }
+    .checklist {
+      list-style: none;
+      padding-left: 0;
+    }
+    .checklist li {
+      padding: 6px 10px;
+      margin-bottom: 6px;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      background: #f8fafc;
+    }
+    .box {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      border: 1.5px solid #475569;
+      border-radius: 3px;
+      margin-right: 8px;
+      vertical-align: middle;
+    }
+    .page-break { page-break-before: always; }
+    .footer-note {
+      margin-top: 24px;
+      padding-top: 10px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 8.5pt;
+      color: #64748b;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="cover">
+    <div class="cover-tag">User Manual · Version 1.0</div>
+    <h1>RWA Statutory Audit Desktop App</h1>
+    <p>A step-by-step guide for Society Managers, Treasurers, Management Committees, and Statutory Auditors to reconcile bank statements, verify receipts, and prepare an audit-ready FY pack.</p>
+    <div class="meta-strip">
+      <span>• 100% Offline & Private</span>
+      <span>• macOS & Windows</span>
+      <span>• Zero Ongoing API Cost</span>
+    </div>
+  </div>
+
+  <div class="callout callout-safe">
+    <strong>Your original files are always safe:</strong> This app runs 100% locally on your computer. It never uploads bank statements or receipts to any cloud service, and it never modifies or overwrites your original PDFs, Excel trackers, or bill photos.
+  </div>
+
+  <h2>1. Installing & Opening the App</h2>
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-title">On macOS (Apple Silicon / Mac)</div>
+      <ol>
+        <li>Double-click <strong>RWA Statutory Audit-1.0.0-arm64.dmg</strong>.</li>
+        <li>Drag <strong>RWA Statutory Audit</strong> into your <strong>Applications</strong> folder.</li>
+        <li><strong>First time only:</strong> Right-click the app in Applications → click <strong>Open</strong> → click <strong>Open</strong> again to allow launch.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <div class="card-title">On Windows (Windows 10 / 11)</div>
+      <ol>
+        <li>Double-click <strong>RWA Statutory Audit Setup 1.0.0.exe</strong>.</li>
+        <li>If Windows SmartScreen appears, click <strong>More info → Run anyway</strong>.</li>
+        <li>Launch <strong>RWA Statutory Audit</strong> from your Desktop or Start Menu.</li>
+      </ol>
+    </div>
+  </div>
+
+  <h2>2. Preparing Your Local Audit Folder</h2>
+  <p>Before opening the app, create one folder on your computer for the financial year (for example, <strong>Sanvi_FY26_27</strong>) and place your society's files inside it:</p>
+
+  <div class="tree">Sanvi_FY26_27/
+├── statements/                      ← ICICI Bank statement PDFs (Corpus & Operating)
+│   ├── Statement_Corpus.pdf
+│   └── Statement_Operating.pdf
+├── register/                        ← Expense Tracker exported as .xlsx or .csv
+│   └── Expense_tracker_2026.xlsx
+└── All Bills/                       ← Monthly folders with receipt photos & vendor PDFs
+    ├── April/
+    ├── May/
+    ├── June/
+    └── ...</div>
+
+  <h2>3. Running Your 1-Click Audit (Workspace Screen)</h2>
+  <ol>
+    <li>Enter your <strong>Society / RWA Name</strong> (e.g., <em>Sowparnika Sanvi Ph-1 Owners Association</em>).</li>
+    <li>Select the <strong>Financial Year</strong> (e.g., <em>FY 2026-27</em>).</li>
+    <li><em>Optional:</em> Enter <strong>Opening Cash (₹)</strong> (petty cash in hand on 1st April) and <strong>Approval Limit (₹)</strong> (default <strong>₹25,000</strong> — any expense at or above this limit without an approver is flagged for MC review).</li>
+    <li>Click <strong>Browse</strong> and pick your prepared folder.</li>
+    <li>Click <strong>Import, Verify &amp; Reconcile All Months</strong>.</li>
+  </ol>
+
+  <div class="callout callout-info">
+    <strong>What happens in one click:</strong> The app reads every page of your bank statements, mathematically verifies every row's running balance to <strong>₹0.00 variance</strong>, imports your Expense Tracker, indexes all monthly bills, and reconciles every month automatically.
+  </div>
+
+  <div class="callout callout-warn">
+    <strong>Encrypted Credit Card PDFs:</strong> If an amber <em>Action Required</em> box appears, one or more PDFs (typically a Corporate Credit Card statement) is password-protected. Enter the password directly inside the box and click <strong>Unlock &amp; Re-Scan PDFs</strong>.
+  </div>
+
+  <p>When verification completes, click <strong>Open Monthly Audit Workbench →</strong>. On future launches, simply click <strong>Resume Audit</strong> under <em>Resume Recent Society Audit</em>.</p>
+
+  <div class="page-break"></div>
+
+  <h2>4. Reviewing Month-by-Month (Monthly Audit Workbench)</h2>
+  <p>Use the left <strong>Audit Months</strong> rail to walk sequentially through each month (<strong>Apr 2026 → Nov 2026</strong>). Each month displays a status badge:</p>
+  <ul>
+    <li><span class="badge badge-green">Complete</span> — Every bank outflow is matched and no open control findings remain.</li>
+    <li><span class="badge badge-red">X gaps</span> — Bank outflows exist that were not found in the Expense Tracker (total ₹ at risk shown beneath the month).</li>
+    <li><span class="badge badge-amber">X controls</span> — All bank outflows matched, but statutory control checks (e.g., missing approval on ≥ ₹25,000) need attention.</li>
+  </ul>
+
+  <h3>The 5 Audit Tabs</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 24%;">Tab Name</th>
+        <th>What It Shows &amp; What To Do</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1. Unrecorded Bank Debits</strong><br><em>(Start Here)</em></td>
+        <td>Money that left the bank account but is missing from your Expense Tracker. Click <strong>Amount</strong> to sort largest gaps first, search by vendor or rupee amount (e.g., <code>45000</code>), and click <strong>Resolve</strong> to classify each item.</td>
+      </tr>
+      <tr>
+        <td><strong>2. Unmatched Register</strong></td>
+        <td>Expense Tracker rows without a 1-to-1 bank transfer. Credit Card swipes and Cash expenses are marked <strong>Bridged</strong> (they reconcile in Tab 4). Remaining rows may be duplicates, wrong amounts, or month-end timing items.</td>
+      </tr>
+      <tr>
+        <td><strong>3. Matched &amp; Vouching</strong></td>
+        <td>Side-by-side <strong>Bank Transaction ↔ Expense Register Entry</strong> (Row #, Vendor, Category, TDS). Check <strong>Missing Receipt only</strong>, click <strong>Attach Bill</strong>, inspect the bill on the right, and click <strong>Link</strong>.</td>
+      </tr>
+      <tr>
+        <td><strong>4. Credit Card, Cash &amp; TDS</strong></td>
+        <td>Monthly Indian RWA schedules: <strong>Credit Card Cut-Off Bridge</strong> (prevents double-counting), <strong>Petty Cash Imprest Roll-Forward</strong>, and <strong>Statutory TDS</strong> (Sec 194C/194J vs. NSDL challans).</td>
+      </tr>
+      <tr>
+        <td><strong>5. Audit Controls</strong></td>
+        <td>Flags Completeness gaps, <strong>Fund Separation</strong> (routine OpEx paid from Corpus), <strong>Approval Control</strong> (≥ ₹25,000 missing approver), and <strong>Credit Card Double Counting</strong>.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>How to Resolve an Unrecorded Bank Debit</h3>
+  <p>When you click <strong>Resolve</strong> on any row in <em>Unrecorded Bank Debits</em>, choose one of four auditor resolutions and enter a short note (press <strong>Esc</strong> anytime to cancel):</p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 28%;">Resolution Option</th>
+        <th>When To Use It</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Match to Register Entry</strong></td>
+        <td>The expense <em>is</em> in your tracker (e.g., booked on a different date or spelled differently). Pick the matching row from the dropdown.</td>
+      </tr>
+      <tr>
+        <td><strong>Mark as Non-Expense Transfer</strong></td>
+        <td>Fixed Deposit creation, refundable security deposit, or credit card top-up that is not a society operating expense.</td>
+      </tr>
+      <tr>
+        <td><strong>Mark as Internal Transfer</strong></td>
+        <td>Funds moved between your society's own Corpus and Operating bank accounts.</td>
+      </tr>
+      <tr>
+        <td><strong>Acknowledge for Treasurer Entry</strong></td>
+        <td>Confirmed missed expense — keeps it on the Treasurer Action List to be entered in the tracker.</td>
+      </tr>
+    </tbody>
+  </table>
+  <p><strong>Need to undo a mistake?</strong> Open <strong>Matched &amp; Vouching</strong> and click <strong>Undo</strong> on any Auditor Override row, or click the <strong>Unlink</strong> icon next to any linked receipt.</p>
+
+  <h3>Tips for Fast Receipt Vouching</h3>
+  <ul>
+    <li>Use the <strong>Zoom In / Out</strong> and <strong>Rotate 90°</strong> buttons for sideways mobile photos of handwritten bills.</li>
+    <li>Press the <strong>←</strong> and <strong>→</strong> arrow keys to flip quickly through that month's bills.</li>
+    <li>Switch the viewer filter to <strong>Unlinked</strong> so already-vouched bills disappear from the strip.</li>
+  </ul>
+
+  <div class="page-break"></div>
+
+  <h2>5. Exporting the Statutory Audit Pack</h2>
+  <ol>
+    <li>Click <strong>3. Export Pack</strong> in the top navigation bar.</li>
+    <li>Confirm the months checked (all FY months are selected by default).</li>
+    <li>Click <strong>Stitch Period &amp; Generate Statutory Audit Pack</strong>. The app resolves cross-month timing differences (e.g., paid 30 Apr, booked 01 May) automatically.</li>
+    <li>Read the <strong>Management-Letter Report Preview</strong> right inside the app, then click <strong>Open Output Folder</strong> (or use the Download buttons).</li>
+  </ol>
+
+  <h3>What You Hand Over to the Statutory Auditor (CA)</h3>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 34%;">Deliverable</th>
+        <th>Contents</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Statutory_Audit_Pack_&lt;FY&gt;.xlsx</strong><br><em>(8-Tab Formatted Workbook)</em></td>
+        <td>
+          1. <em>Executive Summary &amp; Tie-Out</em> (Corpus &amp; Operating verified to ₹0.00)<br>
+          2. <em>Bank-to-Book Ledger</em> (every outflow, register row#, voucher code, exact sum)<br>
+          3. <em>Unrecorded Bank Outflows</em> (Treasurer action list)<br>
+          4. <em>Unmatched Register Entries</em><br>
+          5. <em>Credit Card &amp; Cut-Off Bridge</em><br>
+          6. <em>Petty Cash Roll-Forward</em><br>
+          7. <em>Voucher Index</em> (every bill in <code>All Bills</code> with Linked / Unlinked status)<br>
+          8. <em>Audit Findings &amp; Controls</em>
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Statutory_Audit_Report_&lt;FY&gt;.md</strong></td>
+        <td>Management-letter summary covering balance tie-outs, reconciliation completeness, open control findings, and the Treasurer Pre-Audit Action Checklist.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>6. Pre-Audit Handover Checklist</h2>
+  <ul class="checklist">
+    <li><span class="box"></span> Both Corpus and Operating bank statements show <strong>Verified ₹0.00</strong> running-balance variance.</li>
+    <li><span class="box"></span> Every item on <strong>Unrecorded Bank Outflows</strong> has been entered in the tracker or resolved with an Auditor Override note.</li>
+    <li><span class="box"></span> Any <strong>Fund Separation</strong> findings (routine operating expenses paid from Corpus) have an MC explanation or reimbursement note.</li>
+    <li><span class="box"></span> All payments <strong>≥ ₹25,000</strong> have MC / Treasurer sign-off recorded in <code>Approved By</code>.</li>
+    <li><span class="box"></span> Monthly receipt folders in <code>All Bills/</code> are shared alongside <code>Statutory_Audit_Pack_&lt;FY&gt;.xlsx</code> for physical/visual vouching.</li>
+  </ul>
+
+  <div class="footer-note">
+    RWA Statutory Audit Desktop App · User Manual v1.0 · 100% Local-First &amp; Offline
+  </div>
+</body>
+</html>
