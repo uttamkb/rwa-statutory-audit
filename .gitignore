@@ -1,6 +1,7 @@
 .venv/
 __pycache__/
 *.pyc
+*.egg-info/
 .pytest_cache/
 node_modules/
 dist/
@@ -13,4 +14,6 @@ data/
 audit_output/
 desktop/resources/backend/
 desktop/dist/
+frontend/test-results/
+frontend/playwright-report/
 .DS_Store

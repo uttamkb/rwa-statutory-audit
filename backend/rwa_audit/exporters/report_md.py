@@ -1,0 +1,121 @@
+"""Statutory Auditor Management-Letter Markdown Report exporter."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sqlite3
+
+from rwa_audit.money import format_inr
+
+
+def export_markdown_report(
+    conn: sqlite3.Connection,
+    society_id: int,
+    months: list[str],
+    out_path: Path,
+) -> Path:
+    """Generate Statutory_Audit_Report_<FY>.md management letter."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    placeholders = ",".join("?" for _ in months) if months else "''"
+    month_args = tuple(months) if months else ()
+
+    soc = conn.execute("SELECT * FROM societies WHERE id = ?", (society_id,)).fetchone()
+    soc_name = soc["name"] if soc else "RWA Society"
+    fy = soc["financial_year"] if soc else "FY 2026-27"
+
+    accounts = conn.execute(
+        "SELECT * FROM bank_accounts WHERE society_id = ? ORDER BY fund_type", (society_id,)
+    ).fetchall()
+
+    tot = conn.execute(
+        f"""
+        SELECT COUNT(*) as cnt, COALESCE(SUM(bt.debit_paise), 0) as total
+        FROM bank_transactions bt
+        JOIN bank_accounts ba ON ba.id = bt.account_id
+        WHERE ba.society_id = ? AND bt.month_key IN ({placeholders}) AND bt.debit_paise > 0
+        """,
+        (society_id, *month_args),
+    ).fetchone()
+
+    unrec = conn.execute(
+        f"""
+        SELECT COUNT(*) as cnt, COALESCE(SUM(bt.debit_paise), 0) as total
+        FROM bank_transactions bt
+        JOIN bank_accounts ba ON ba.id = bt.account_id
+        WHERE ba.society_id = ? AND bt.month_key IN ({placeholders})
+          AND bt.debit_paise > 0 AND bt.classification = 'UNMATCHED'
+        """,
+        (society_id, *month_args),
+    ).fetchone()
+
+    vouchers_total = conn.execute(
+        f"SELECT COUNT(*) FROM vouchers WHERE society_id = ? AND month_key IN ({placeholders})",
+        (society_id, *month_args),
+    ).fetchone()[0]
+
+    findings = conn.execute(
+        f"""
+        SELECT * FROM audit_findings
+        WHERE society_id = ? AND month_key IN ({placeholders})
+        ORDER BY month_key, id
+        """,
+        (society_id, *month_args),
+    ).fetchall()
+
+    matched_cnt = int(tot["cnt"]) - int(unrec["cnt"])
+    match_pct = (matched_cnt / tot["cnt"] * 100.0) if tot["cnt"] else 100.0
+
+    lines = [
+        f"# Statutory Expense Audit Report — {soc_name} ({fy})",
+        "",
+        f"**Period Covered:** {', '.join(months)}",
+        "",
+        "## Executive Summary & Bank Balance Tie-Out",
+        "",
+        "| Fund | Account No | Opening Balance | Closing Balance | Running Balance Verified |",
+        "|---|---|---:|---:|---|",
+    ]
+    for a in accounts:
+        lines.append(
+            f"| {a['fund_type']} | `{a['account_no']}` | {format_inr(a['opening_balance_paise'])} "
+            f"| {format_inr(a['closing_balance_paise'])} | {'YES (₹0.00 variance)' if a['balance_verified'] else 'NO'} |"
+        )
+
+    lines.extend([
+        "",
+        "## Reconciliation Completeness",
+        "",
+        f"- **Total Bank Outflows Reviewed:** {tot['cnt']} transactions totaling **{format_inr(tot['total'])}**",
+        f"- **Reconciled / Accounted For:** {matched_cnt} transactions (**{match_pct:.1f}%**)",
+        f"- **Unrecorded Bank Outflows (Action Required):** {unrec['cnt']} transactions totaling **{format_inr(unrec['total'])}**",
+        f"- **Receipts / Bills Indexed for Human Auditor Review:** {vouchers_total} files",
+        "",
+        "## Key Audit Findings & Controls",
+        "",
+    ])
+
+    if findings:
+        lines.append("| Month | Severity | Area | Finding | Impact |")
+        lines.append("|---|---|---|---|---:|")
+        for f in findings[:40]:
+            lines.append(
+                f"| {f['month_key']} | {f['severity']} | {f['area']} | {f['finding']} | {format_inr(f['impact_paise'])} |"
+            )
+    else:
+        lines.append("No open control exceptions flagged for this period.")
+
+    lines.extend([
+        "",
+        "## Treasurer Pre-Audit Action Checklist",
+        "",
+        "1. Review every item on the **Unrecorded Bank Outflows** tab and either record the missing expense or classify it as a non-expense transfer/refund.",
+        "2. Confirm all **Credit Card & Cut-Off Bridge** variances (March-paid-in-April prior-FY settlements and Nov-unpaid card payables).",
+        "3. Verify **Fund Separation** findings where routine operating expenses were paid from the Corpus account.",
+        "4. Obtain missing MC/Treasurer sign-off for high-value payments (≥ ₹25,000) flagged under **Approval Control**.",
+        "5. Hand over the organized **Voucher Index** and monthly receipt folders to the statutory auditor for physical/visual vouching.",
+        "",
+    ])
+
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+    return out_path

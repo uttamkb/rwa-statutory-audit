@@ -1,0 +1,202 @@
+import React, { useState } from "react";
+import { AuditApiClient, formatInrFromPaise, formatMonthLabel } from "../api/client";
+import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, FileText, FolderOpen } from "lucide-react";
+
+interface Props {
+  api: AuditApiClient;
+  societyId: number;
+  months: string[];
+  onBack: () => void;
+}
+
+export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, onBack }) => {
+  const [selectedMonths, setSelectedMonths] = useState<string[]>(months);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<any>(null);
+  const [error, setError] = useState("");
+
+  function toggleMonth(mk: string) {
+    setSelectedMonths((prev) =>
+      prev.includes(mk) ? prev.filter((m) => m !== mk) : [...prev, mk].sort()
+    );
+  }
+
+  async function handleExport() {
+    if (selectedMonths.length === 0) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.exportPack(societyId, selectedMonths);
+      setResult(res);
+    } catch (err: any) {
+      setError(err.message || "Export failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const hasOpenUnrecorded = (result?.stitched?.unrecorded_bank_debits_count ?? 0) > 0;
+
+  return (
+    <main className="max-w-4xl mx-auto py-8 px-6 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Consolidated Stitch & Statutory Audit Pack
+          </h1>
+          <p className="text-xs text-slate-600 mt-1">
+            Auto-reconciles any untouched months, resolves cross-month timing differences, and
+            exports the 8-tab Excel Pack & Management Letter.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+        >
+          ← Back to Monthly Audit
+        </button>
+      </div>
+
+      {/* Month Selection Checkboxes (F24) */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <div className="text-xs font-semibold text-slate-800">
+          Select Months to Include ({selectedMonths.length} selected)
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {months.map((mk) => (
+            <label
+              key={mk}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                selectedMonths.includes(mk)
+                  ? "border-blue-600 bg-blue-50 text-blue-900 font-semibold"
+                  : "border-slate-200 bg-slate-50 text-slate-700"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={selectedMonths.includes(mk)}
+                onChange={() => toggleMonth(mk)}
+              />
+              {formatMonthLabel(mk)}
+            </label>
+          ))}
+        </div>
+      </section>
+
+      {error && (
+        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {error}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={handleExport}
+        disabled={busy || selectedMonths.length === 0}
+        className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+      >
+        <Download className="w-4 h-4" aria-hidden="true" />
+        {busy ? "Stitching & Exporting..." : "Stitch Period & Generate Statutory Audit Pack"}
+      </button>
+
+      {result && (
+        <section aria-live="polite" className="space-y-5">
+          <div
+            className={`border rounded-2xl p-6 space-y-4 ${
+              hasOpenUnrecorded
+                ? "bg-amber-50 border-amber-300"
+                : "bg-emerald-50 border-emerald-200"
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 font-semibold text-sm ${
+                hasOpenUnrecorded ? "text-amber-950" : "text-emerald-900"
+              }`}
+            >
+              {hasOpenUnrecorded ? (
+                <>
+                  <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  Audit Pack Generated — {result.stitched.unrecorded_bank_debits_count} Unrecorded
+                  Outflow(s) Require Treasurer Action
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  Statutory Audit Pack Generated — 100% Bank Outflows Reconciled
+                </>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div className="p-3.5 rounded-xl bg-white border border-slate-200">
+                <div className="text-slate-600">Total Bank Outflows</div>
+                <div className="font-bold tabular-nums text-sm text-slate-900 mt-0.5">
+                  {formatInrFromPaise(result.stitched.total_bank_debits_paise)}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-white border border-slate-200">
+                <div className="text-slate-600">Cross-Month Timing Resolved</div>
+                <div className="font-bold tabular-nums text-sm text-slate-900 mt-0.5">
+                  {result.stitched.cross_month_matches}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                <div className="text-rose-800 font-medium">Remaining Unrecorded</div>
+                <div className="font-bold tabular-nums text-sm text-rose-900 mt-0.5">
+                  {result.stitched.unrecorded_bank_debits_count} (
+                  {formatInrFromPaise(result.stitched.unrecorded_bank_debits_paise)})
+                </div>
+              </div>
+            </div>
+
+            <div className="text-xs font-mono text-slate-700 space-y-1 break-all">
+              <div>Excel Pack: {result.excel_path}</div>
+              <div>Audit Report: {result.report_path}</div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {window.desktopBridge?.openPath && (
+                <button
+                  type="button"
+                  onClick={() => window.desktopBridge?.openPath?.(result.output_dir)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                >
+                  <FolderOpen className="w-4 h-4" aria-hidden="true" /> Open Output Folder
+                </button>
+              )}
+              {result.excel_filename && (
+                <a
+                  href={api.exportDownloadUrl(societyId, result.excel_filename)}
+                  download
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Download Excel Pack
+                </a>
+              )}
+              {result.report_filename && (
+                <a
+                  href={api.exportDownloadUrl(societyId, result.report_filename)}
+                  download
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <FileText className="w-4 h-4" aria-hidden="true" /> Download Management Report
+                </a>
+              )}
+            </div>
+          </div>
+
+          {/* Inline Management-Letter Report Preview (F24) */}
+          {result.report_markdown && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
+              <h2 className="text-sm font-bold text-slate-900">Management-Letter Report Preview</h2>
+              <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap bg-slate-50 p-4 rounded-xl border border-slate-200 max-h-96 overflow-y-auto">
+                {result.report_markdown}
+              </pre>
+            </div>
+          )}
+        </section>
+      )}
+    </main>
+  );
+};

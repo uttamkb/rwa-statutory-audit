@@ -1,0 +1,52 @@
+"""Cross-platform PyInstaller build script for the RWA Audit FastAPI sidecar."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+
+def main():
+    repo_root = Path(__file__).resolve().parents[2]
+    entry_py = repo_root / "backend" / "rwa_audit" / "api" / "entry.py"
+    out_dir = repo_root / "desktop" / "resources" / "backend"
+    work_dir = repo_root / "desktop" / "build" / "pyinstaller"
+    cache_dir = repo_root / "desktop" / "build" / "pyinstaller_cache"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["PYINSTALLER_CONFIG_DIR"] = str(cache_dir)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--onefile",
+        "--name",
+        "rwa-audit-backend",
+        "--distpath",
+        str(out_dir),
+        "--workpath",
+        str(work_dir),
+        "--specpath",
+        str(work_dir),
+        "--hidden-import",
+        "uvicorn.logging",
+        "--hidden-import",
+        "uvicorn.loops.auto",
+        "--hidden-import",
+        "uvicorn.protocols.http.auto",
+        "--hidden-import",
+        "uvicorn.lifespan.on",
+        str(entry_py),
+    ]
+    print("Running:", " ".join(cmd))
+    subprocess.run(cmd, check=True, env=env)
+    print(f"Sidecar built into {out_dir}")
+
+
+if __name__ == "__main__":
+    main()

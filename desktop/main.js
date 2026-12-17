@@ -1,0 +1,164 @@
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { spawn, spawnSync } = require("child_process");
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
+
+let sidecarProc = null;
+let apiBaseUrl = "http://127.0.0.1:8000";
+
+function getStaticDir() {
+  const packagedDir = path.join(__dirname, "renderer");
+  if (fs.existsSync(path.join(packagedDir, "index.html"))) return packagedDir;
+  const devDir = path.join(__dirname, "..", "frontend", "dist");
+  if (fs.existsSync(path.join(devDir, "index.html"))) return devDir;
+  return "";
+}
+
+function getSidecarCommand() {
+  const exeName = process.platform === "win32" ? "rwa-audit-backend.exe" : "rwa-audit-backend";
+  const staticDir = getStaticDir();
+  const baseArgs = ["--port", "0", "--data-dir", app.getPath("userData")];
+  if (staticDir) baseArgs.push("--static-dir", staticDir);
+
+  const packagedBin = path.join(process.resourcesPath || "", "backend", exeName);
+  if (app.isPackaged && fs.existsSync(packagedBin)) {
+    return { cmd: packagedBin, args: baseArgs };
+  }
+  const localBin = path.join(__dirname, "resources", "backend", exeName);
+  if (fs.existsSync(localBin)) {
+    return { cmd: localBin, args: baseArgs };
+  }
+  const venvPy =
+    process.platform === "win32"
+      ? path.join(__dirname, "..", "backend", ".venv", "Scripts", "python.exe")
+      : path.join(__dirname, "..", "backend", ".venv", "bin", "python");
+  const fallbackPy = process.platform === "win32" ? "python" : "python3";
+  return {
+    cmd: fs.existsSync(venvPy) ? venvPy : fallbackPy,
+    args: ["-m", "rwa_audit.api.entry", ...baseArgs],
+  };
+}
+
+function waitForHealth(url, timeoutMs = 15000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    function ping() {
+      http
+        .get(`${url}/health`, (res) => {
+          if (res.statusCode === 200) {
+            resolve();
+          } else if (Date.now() - start > timeoutMs) {
+            reject(new Error(`Health check returned ${res.statusCode}`));
+          } else {
+            setTimeout(ping, 200);
+          }
+        })
+        .on("error", () => {
+          if (Date.now() - start > timeoutMs) {
+            reject(new Error("Timed out waiting for local audit engine"));
+          } else {
+            setTimeout(ping, 200);
+          }
+        });
+    }
+    ping();
+  });
+}
+
+function startSidecar() {
+  return new Promise((resolve, reject) => {
+    const { cmd, args } = getSidecarCommand();
+    sidecarProc = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let resolved = false;
+
+    sidecarProc.stdout.on("data", async (chunk) => {
+      const text = chunk.toString();
+      const match = text.match(/READY:(\d+)/);
+      if (match && !resolved) {
+        resolved = true;
+        apiBaseUrl = `http://127.0.0.1:${match[1]}`;
+        try {
+          await waitForHealth(apiBaseUrl);
+          resolve(apiBaseUrl);
+        } catch (err) {
+          reject(err);
+        }
+      }
+    });
+
+    sidecarProc.stderr.on("data", () => {
+      // Drain stderr to prevent OS pipe buffer deadlock on large PDF runs
+    });
+
+    sidecarProc.on("error", (err) => {
+      if (!resolved) reject(err);
+    });
+
+    sidecarProc.on("exit", (code) => {
+      if (!resolved) reject(new Error(`Audit engine exited early with code ${code}`));
+    });
+  });
+}
+
+function stopSidecar() {
+  if (sidecarProc && !sidecarProc.killed) {
+    if (process.platform === "win32" && sidecarProc.pid) {
+      spawnSync("taskkill", ["/pid", String(sidecarProc.pid), "/T", "/F"], { windowsHide: true });
+    } else {
+      sidecarProc.kill("SIGTERM");
+    }
+    sidecarProc = null;
+  }
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    title: "RWA Statutory Audit",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith(apiBaseUrl)) event.preventDefault();
+  });
+
+  // Load UI same-origin from local FastAPI sidecar (avoids file:// Origin: null CORS issues)
+  win.loadURL(apiBaseUrl);
+}
+
+ipcMain.on("get-api-base-url", (event) => {
+  event.returnValue = apiBaseUrl;
+});
+
+ipcMain.handle("pick-folder", async () => {
+  const res = await dialog.showOpenDialog({ properties: ["openDirectory"] });
+  if (res.canceled || res.filePaths.length === 0) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle("open-path", async (_event, targetPath) => {
+  if (targetPath) await shell.openPath(targetPath);
+});
+
+app.whenReady().then(async () => {
+  try {
+    await startSidecar();
+    createWindow();
+  } catch (err) {
+    dialog.showErrorBox("Failed to start RWA Statutory Audit Engine", String(err));
+    app.quit();
+  }
+});
+
+app.on("before-quit", stopSidecar);
+app.on("window-all-closed", () => {
+  stopSidecar();
+  app.quit();
+});

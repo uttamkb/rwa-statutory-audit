@@ -1,0 +1,522 @@
+import React, { useEffect, useState } from "react";
+import { AuditApiClient, formatInrFromPaise, formatMonthLabel } from "../api/client";
+import { ExceptionTable } from "../components/ExceptionTable";
+import { ReceiptViewer } from "../components/ReceiptViewer";
+import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+
+interface Props {
+  api: AuditApiClient;
+  societyId: number;
+  onGoExport: (months: string[]) => void;
+}
+
+type AuditTab = "unrecorded" | "unmatched" | "matched" | "bridges" | "controls";
+
+export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) => {
+  const [months, setMonths] = useState<any[]>([]);
+  const [activeMonth, setActiveMonth] = useState<string>("");
+  const [detail, setDetail] = useState<any>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [tab, setTab] = useState<AuditTab>("unrecorded");
+  const [selectedExp, setSelectedExp] = useState<{
+    id: number;
+    month_key: string;
+    label: string;
+    voucherId?: number | null;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+
+  function showToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 4000);
+  }
+
+  async function loadMonths(resetActive = false) {
+    try {
+      const res = await api.listMonths(societyId);
+      setMonths(res.months);
+      if (resetActive || !activeMonth || !res.months.some((m) => m.month_key === activeMonth)) {
+        setActiveMonth(res.months[0]?.month_key || "");
+      }
+    } catch (err: any) {
+      setError(err.message || "Failed to load audit months.");
+    }
+  }
+
+  async function loadDetail(mk: string) {
+    if (!mk) return;
+    setLoadingDetail(true);
+    setError("");
+    try {
+      const d = await api.getMonthDetail(societyId, mk);
+      setDetail(d);
+    } catch (err: any) {
+      setError(err.message || `Failed to load data for ${formatMonthLabel(mk)}.`);
+    } finally {
+      setLoadingDetail(false);
+    }
+  }
+
+  // Reset all month-scoped state when switching societies (Fixes F1 & stale state)
+  useEffect(() => {
+    setDetail(null);
+    setSelectedExp(null);
+    setActiveMonth("");
+    loadMonths(true);
+  }, [societyId]);
+
+  // Reset selectedExp when switching months (Fixes F1 cross-month override bug!)
+  useEffect(() => {
+    setSelectedExp(null);
+    if (activeMonth) loadDetail(activeMonth);
+  }, [activeMonth, societyId]);
+
+  async function handleReconcileMonth() {
+    if (!activeMonth) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.reconcileMonth(societyId, activeMonth);
+      await loadMonths();
+      await loadDetail(activeMonth);
+      showToast(`Reconciled ${formatMonthLabel(activeMonth)}.`);
+    } catch (err: any) {
+      setError(err.message || "Reconciliation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReconcileAll() {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.reconcileAll(societyId);
+      await loadMonths();
+      if (activeMonth) await loadDetail(activeMonth);
+      showToast(`Reconciled all ${res.months_reconciled.length} month(s).`);
+    } catch (err: any) {
+      setError(err.message || "Batch reconciliation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLinkVoucher(voucherId: number) {
+    if (!selectedExp || !activeMonth || selectedExp.month_key !== activeMonth) {
+      setError("Selected expense does not belong to the active month. Please re-select.");
+      return;
+    }
+    setError("");
+    try {
+      await api.saveOverride(societyId, {
+        month_key: activeMonth,
+        target_type: "EXPENSE_VOUCHER",
+        target_id: selectedExp.id,
+        resolution_type: "VOUCHED",
+        linked_id: voucherId,
+        note: "Linked via Side-by-Side Receipt Viewer",
+      });
+      await loadMonths();
+      await loadDetail(activeMonth);
+      showToast(`Linked receipt to ${selectedExp.label}.`);
+    } catch (err: any) {
+      setError(err.message || "Failed to link receipt.");
+    }
+  }
+
+  async function handleResolveDebit(
+    bankTxnId: number,
+    resolutionType: string,
+    note: string,
+    linkedId?: number
+  ) {
+    if (!activeMonth) return;
+    await api.saveOverride(societyId, {
+      month_key: activeMonth,
+      target_type: "BANK_TXN",
+      target_id: bankTxnId,
+      resolution_type: resolutionType,
+      linked_id: linkedId,
+      note,
+    });
+    await loadMonths();
+    await loadDetail(activeMonth);
+    showToast("Auditor override saved.");
+  }
+
+  async function handleRevertOverride(overrideId: number) {
+    setError("");
+    try {
+      await api.revertOverride(societyId, overrideId);
+      await loadMonths();
+      if (activeMonth) await loadDetail(activeMonth);
+      showToast("Override reverted and month re-reconciled.");
+    } catch (err: any) {
+      setError(err.message || "Failed to revert override.");
+    }
+  }
+
+  async function handleUnlinkVoucher(expenseEntryId: number) {
+    setError("");
+    try {
+      await api.unlinkVoucher(societyId, expenseEntryId);
+      await loadMonths();
+      if (activeMonth) await loadDetail(activeMonth);
+      showToast("Receipt unlinked.");
+    } catch (err: any) {
+      setError(err.message || "Failed to unlink receipt.");
+    }
+  }
+
+  const showReceiptPane = tab === "matched" || tab === "unmatched";
+  const unrecordedPaise = detail
+    ? detail.unrecorded_debits.reduce((s: number, d: any) => s + (d.debit_paise || 0), 0)
+    : 0;
+
+  return (
+    <div className="flex flex-col md:flex-row min-h-[calc(100vh-56px)]">
+      {/* Responsive Left Month Rail */}
+      <aside
+        aria-label="Audit months"
+        className="w-full md:w-64 border-b md:border-b-0 md:border-r border-slate-200 bg-white flex flex-col shrink-0"
+      >
+        <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+            Audit Months
+          </span>
+          <button
+            type="button"
+            disabled={busy || months.length === 0}
+            onClick={handleReconcileAll}
+            className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+          >
+            Reconcile All
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-60 md:max-h-none">
+          {months.length === 0 && (
+            <div className="p-3 text-xs text-slate-600">
+              No monthly data loaded yet. Import statements in Workspace first.
+            </div>
+          )}
+          {months.map((m) => {
+            const isActive = activeMonth === m.month_key;
+            const badgeText = !m.reconciled
+              ? "Not Reconciled"
+              : m.unrecorded_count > 0
+              ? `${m.unrecorded_count} gaps`
+              : m.findings_count > 0
+              ? `${m.findings_count} controls`
+              : "Complete";
+            const badgeCls = !m.reconciled
+              ? "bg-slate-200 text-slate-800"
+              : m.unrecorded_count > 0
+              ? "bg-rose-100 text-rose-900"
+              : m.findings_count > 0
+              ? "bg-amber-100 text-amber-900"
+              : "bg-emerald-100 text-emerald-900";
+            return (
+              <button
+                key={m.month_key}
+                type="button"
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => setActiveMonth(m.month_key)}
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-xs flex items-center justify-between gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  isActive
+                    ? "bg-blue-700 text-white font-semibold"
+                    : "hover:bg-slate-100 text-slate-800"
+                }`}
+              >
+                <div>
+                  <div>{formatMonthLabel(m.month_key)}</div>
+                  {m.unrecorded_paise > 0 && (
+                    <div
+                      className={`text-[11px] tabular-nums ${
+                        isActive ? "text-blue-100" : "text-rose-700"
+                      }`}
+                    >
+                      {formatInrFromPaise(m.unrecorded_paise)} at risk
+                    </div>
+                  )}
+                </div>
+                <span className={`px-2 py-0.5 rounded text-[11px] font-medium shrink-0 ${badgeCls}`}>
+                  {badgeText}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-3 border-t border-slate-200">
+          <button
+            type="button"
+            disabled={months.length === 0}
+            onClick={() => onGoExport(months.map((m) => m.month_key))}
+            className="w-full py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+          >
+            Stitch & Export Audit Pack →
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Workbench */}
+      <main className="flex-1 min-w-0 overflow-y-auto p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">
+              {activeMonth ? formatMonthLabel(activeMonth) : "Monthly Audit"}
+            </h1>
+            <p className="text-xs text-slate-600">
+              Deterministic Bank ↔ Expense Tracker reconciliation & human-auditor receipt vouching
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleReconcileMonth}
+            disabled={busy || !activeMonth}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          >
+            <RefreshCw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
+            {busy ? "Reconciling..." : "Re-Run Month Reconciliation"}
+          </button>
+        </div>
+
+        {error && (
+          <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+            {error}
+          </div>
+        )}
+        {toast && (
+          <div role="status" aria-live="polite" className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
+            {toast}
+          </div>
+        )}
+
+        {/* Account Tie-Out Strip (Monthly outflows + real verification badge — F20) */}
+        {detail && (
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
+            {detail.accounts.map((a: any) => (
+              <div key={a.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <span className="font-bold text-slate-800">
+                    {a.fund_type} ({a.account_no})
+                  </span>
+                  {a.balance_verified ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Verified ₹0.00
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-rose-800 font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" /> Unverified
+                    </span>
+                  )}
+                </div>
+                <div className="text-base font-bold tabular-nums text-slate-900">
+                  Outflows: {formatInrFromPaise(a.month_debits_paise || 0)}
+                </div>
+                <div className="text-xs text-slate-600 tabular-nums">
+                  Inflows: {formatInrFromPaise(a.month_credits_paise || 0)}
+                </div>
+              </div>
+            ))}
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <div className="text-xs font-bold text-slate-800">Month Exceptions</div>
+              <div
+                className={`text-base font-bold tabular-nums ${
+                  detail.unrecorded_debits.length > 0 ? "text-rose-800" : "text-emerald-800"
+                }`}
+              >
+                {detail.unrecorded_debits.length} Unrecorded ({formatInrFromPaise(unrecordedPaise)})
+              </div>
+              <div className="text-xs text-slate-600 tabular-nums">
+                {detail.findings.length} control finding(s) · {detail.vouchers.length} receipt(s)
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Accessible Tab Bar (Fixes F16, F18) */}
+        <div role="tablist" aria-label="Audit views" className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+          {(
+            [
+              ["unrecorded", `Unrecorded Bank Debits (${detail?.unrecorded_debits.length ?? 0})`],
+              ["unmatched", `Unmatched Register (${detail?.unmatched_expenses.length ?? 0})`],
+              ["matched", `Matched & Vouching (${detail?.matched.length ?? 0})`],
+              ["bridges", "Credit Card, Cash & TDS"],
+              ["controls", `Audit Controls (${detail?.findings.length ?? 0})`],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                tab === key
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-700 hover:bg-slate-200"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {loadingDetail && (
+          <div role="status" className="p-8 text-center text-xs text-slate-600 bg-white border border-slate-200 rounded-xl">
+            Loading {formatMonthLabel(activeMonth)} audit records...
+          </div>
+        )}
+
+        {!loadingDetail && detail && (
+          <div
+            role="tabpanel"
+            className={showReceiptPane ? "grid grid-cols-1 xl:grid-cols-12 gap-5" : ""}
+          >
+            <div className={showReceiptPane ? "xl:col-span-7 min-w-0" : "w-full"}>
+              {tab === "bridges" ? (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 text-xs">
+                    <h3 className="font-bold text-slate-900 text-sm">Credit Card Cut-Off Bridge</h3>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Bank Card Bill Payments</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatInrFromPaise(detail.bridges?.cc_bill_payments_paise || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Register Card Swipes</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatInrFromPaise(detail.bridges?.cc_register_swipes_paise || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between pt-2 border-t border-slate-100">
+                      <span className="font-semibold text-slate-800">Cycle Timing Variance</span>
+                      <span className="font-bold tabular-nums text-blue-800">
+                        {formatInrFromPaise(detail.bridges?.cc_variance_paise || 0)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 text-xs">
+                    <h3 className="font-bold text-slate-900 text-sm">Petty Cash Imprest</h3>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Opening Balance</span>
+                      <span className="tabular-nums">
+                        {formatInrFromPaise(detail.bridges?.petty_cash_opening_paise || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">+ Bank Cash Withdrawals</span>
+                      <span className="tabular-nums">
+                        {formatInrFromPaise(detail.bridges?.petty_cash_withdrawals_paise || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">− Cash Register Expenses</span>
+                      <span className="tabular-nums">
+                        {formatInrFromPaise(detail.bridges?.petty_cash_expenses_paise || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between pt-2 border-t border-slate-100">
+                      <span className="font-semibold text-slate-800">Closing Imprest</span>
+                      <span className="font-bold tabular-nums text-emerald-800">
+                        {formatInrFromPaise(detail.bridges?.petty_cash_closing_paise || 0)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 text-xs">
+                    <h3 className="font-bold text-slate-900 text-sm">Statutory TDS Summary</h3>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">TDS Deducted on Vendor Bills</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatInrFromPaise(detail.bridges?.tds_deducted_paise || 0)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">NSDL / Govt Challans Paid</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatInrFromPaise(detail.bridges?.tds_challans_paise || 0)}
+                      </span>
+                    </div>
+                    <p className="text-slate-600 pt-2 border-t border-slate-100">
+                      Matches contractor net-of-TDS debits (1% / 2% / 10%) under Sec 194C & 194J.
+                    </p>
+                  </div>
+                </div>
+              ) : tab === "controls" ? (
+                <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
+                  {detail.findings.map((f: any) => (
+                    <div key={f.id} className="p-4 flex items-start gap-3">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="text-xs space-y-1">
+                        <div className="font-semibold text-slate-900">
+                          [{f.severity}] {f.area} —{" "}
+                          <span className="tabular-nums">{formatInrFromPaise(f.impact_paise)}</span>
+                        </div>
+                        <div className="text-slate-800">{f.finding}</div>
+                        <div className="text-slate-600 font-mono">{f.evidence}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {detail.findings.length === 0 && (
+                    <div className="p-8 text-center text-xs text-slate-600">
+                      No open control findings for {formatMonthLabel(activeMonth)}.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <ExceptionTable
+                  title={
+                    tab === "unrecorded"
+                      ? `Unrecorded Bank Debits — ${formatMonthLabel(activeMonth)}`
+                      : tab === "unmatched"
+                      ? `Unmatched Expense Tracker — ${formatMonthLabel(activeMonth)}`
+                      : `Matched Ledger & Receipt Vouching — ${formatMonthLabel(activeMonth)}`
+                  }
+                  kind={tab}
+                  rows={
+                    tab === "unrecorded"
+                      ? detail.unrecorded_debits
+                      : tab === "unmatched"
+                      ? detail.unmatched_expenses
+                      : detail.matched
+                  }
+                  unmatchedExpensesPool={detail.unmatched_expenses}
+                  selectedExpenseId={selectedExp?.id ?? null}
+                  onSelectExpense={(id, label, voucherId) =>
+                    setSelectedExp({ id, month_key: activeMonth, label, voucherId })
+                  }
+                  onResolveBankDebit={handleResolveDebit}
+                  onRevertOverride={handleRevertOverride}
+                  onUnlinkVoucher={handleUnlinkVoucher}
+                />
+              )}
+            </div>
+
+            {showReceiptPane && (
+              <div className="xl:col-span-5 min-w-0">
+                <ReceiptViewer
+                  key={activeMonth}
+                  api={api}
+                  societyId={societyId}
+                  vouchers={detail.vouchers}
+                  focusVoucherId={selectedExp?.voucherId}
+                  selectedExpense={selectedExp}
+                  onLinkVoucher={handleLinkVoucher}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};

@@ -1,0 +1,464 @@
+"""Month-by-month deterministic Bank <-> Expense Tracker reconciler."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from itertools import combinations
+import re
+import sqlite3
+
+from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
+
+_TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
+_STOPWORDS = {
+    "upi", "neft", "imps", "mmt", "inf", "inft", "bil", "onl", "payment", "from",
+    "bank", "ltd", "hdfc", "icici", "axis", "sbi", "state", "kotak", "paytm", "sent",
+    "using", "transfer", "for", "the", "and", "bill", "society", "sanvi", "sowparnika",
+}
+_CC_BANK_RE = re.compile(
+    r"(credit\s*card|i\s*cici\s*bank\s*cred|autodebitcc|cc\s*bill|card\s*payment|pvc|pavc|icici\s*card)",
+    re.I,
+)
+_CC_DESC_RE = re.compile(
+    r"(credit\s*card\s*bill|add\s*on.*credit\s*card|credit\s*card\s*charges)",
+    re.I,
+)
+_CASH_BANK_RE = re.compile(r"(\bvat\b|\bmat\b|\batm\b|cash\s*withdraw|self\s*cheque|petty\s*cash|pettycash)", re.I)
+_TDS_CHALLAN_RE = re.compile(r"(\bnsdl\b|\btds\b|\bdtax\b|\bgib\b|income\s*tax|challan)", re.I)
+_TDS_RATES = (1, 2, 10)  # Standard Indian Sec 194C (1%/2%) & 194J (10%)
+
+
+def _days_between(d1: str, d2: str) -> int:
+    return abs((datetime.strptime(d1, "%Y-%m-%d") - datetime.strptime(d2, "%Y-%m-%d")).days)
+
+
+def _tokens(text: str) -> set[str]:
+    return {t for t in _TOKEN_RE.findall((text or "").lower()) if t not in _STOPWORDS}
+
+
+def _has_token_overlap(narration: str, vendor: str, desc: str) -> bool:
+    n_toks = _tokens(narration)
+    e_toks = _tokens(f"{vendor} {desc}")
+    if not n_toks or not e_toks:
+        return False
+    for nt in n_toks:
+        for et in e_toks:
+            if nt == et or (len(nt) >= 4 and len(et) >= 4 and (nt in et or et in nt)):
+                return True
+    return False
+
+
+def _is_cc_method(method: str) -> bool:
+    m = (method or "").lower()
+    return "credit" in m or m in {"cc", "card"}
+
+
+def _is_cash_method(method: str) -> bool:
+    return "cash" in (method or "").lower()
+
+
+def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -> dict:
+    """Run deterministic reconciliation for a single month_key (YYYY-MM), preserving manual overrides."""
+    # Reset previous non-manual matches & bank classifications for this month
+    conn.execute(
+        """
+        DELETE FROM reconciliation_matches
+        WHERE society_id = ? AND month_key = ? AND match_tier != 'MANUAL_OVERRIDE'
+        """,
+        (society_id, month_key),
+    )
+    conn.execute(
+        """
+        UPDATE bank_transactions
+        SET classification = 'UNMATCHED'
+        WHERE month_key = ?
+          AND account_id IN (SELECT id FROM bank_accounts WHERE society_id = ?)
+          AND id NOT IN (
+              SELECT bank_txn_id FROM reconciliation_matches
+              WHERE society_id = ? AND month_key = ? AND match_tier = 'MANUAL_OVERRIDE' AND bank_txn_id IS NOT NULL
+          )
+        """,
+        (month_key, society_id, society_id, month_key),
+    )
+
+    # Re-apply persisted monthly_overrides (by content_key)
+    overrides = conn.execute(
+        "SELECT * FROM monthly_overrides WHERE society_id = ? AND month_key = ?",
+        (society_id, month_key),
+    ).fetchall()
+    for ov in overrides:
+        if ov["target_type"] == "BANK_TXN":
+            b = conn.execute(
+                """
+                SELECT bt.id FROM bank_transactions bt
+                JOIN bank_accounts ba ON ba.id = bt.account_id
+                WHERE ba.society_id = ? AND bt.content_key = ?
+                """,
+                (society_id, ov["target_content_key"]),
+            ).fetchone()
+            if not b:
+                continue
+            e_id = None
+            v_id = None
+            if ov["linked_content_key"]:
+                e = conn.execute(
+                    "SELECT id FROM expense_entries WHERE society_id = ? AND content_key = ?",
+                    (society_id, ov["linked_content_key"]),
+                ).fetchone()
+                if e:
+                    e_id = e["id"]
+                v = conn.execute(
+                    "SELECT id FROM vouchers WHERE society_id = ? AND file_hash = ?",
+                    (society_id, ov["linked_content_key"]),
+                ).fetchone()
+                if v:
+                    v_id = v["id"]
+            conn.execute(
+                "UPDATE bank_transactions SET classification = ? WHERE id = ?",
+                (ov["resolution_type"], b["id"]),
+            )
+            exists = conn.execute(
+                """
+                SELECT id FROM reconciliation_matches
+                WHERE society_id = ? AND month_key = ? AND bank_txn_id = ? AND match_tier = 'MANUAL_OVERRIDE'
+                """,
+                (society_id, month_key, b["id"]),
+            ).fetchone()
+            if not exists:
+                conn.execute(
+                    """
+                    INSERT INTO reconciliation_matches (
+                        society_id, month_key, bank_txn_id, expense_entry_id, voucher_id,
+                        match_tier, status, notes
+                    ) VALUES (?, ?, ?, ?, ?, 'MANUAL_OVERRIDE', ?, ?)
+                    """,
+                    (society_id, month_key, b["id"], e_id, v_id, ov["resolution_type"], ov["note"]),
+                )
+
+    # Step 1: Pair Corpus<->Operating internal transfers, reversals, and FD transfers
+    transfer_stats = pair_internal_transfers_and_reversals(conn, society_id, month_key)
+
+    # Load remaining unmatched bank debits for this month
+    bank_debits = conn.execute(
+        """
+        SELECT bt.id, bt.account_id, ba.fund_type, bt.txn_date, bt.txn_id,
+               bt.narration, bt.debit_paise, bt.classification
+        FROM bank_transactions bt
+        JOIN bank_accounts ba ON ba.id = bt.account_id
+        WHERE ba.society_id = ? AND bt.month_key = ? AND bt.debit_paise > 0
+        ORDER BY bt.txn_date, bt.id
+        """,
+        (society_id, month_key),
+    ).fetchall()
+
+    # Load all expense entries for this month
+    expenses = conn.execute(
+        """
+        SELECT * FROM expense_entries
+        WHERE society_id = ? AND month_key = ?
+        ORDER BY txn_date, id
+        """,
+        (society_id, month_key),
+    ).fetchall()
+
+    matched_bank_ids: set[int] = {
+        b["id"] for b in bank_debits if b["classification"] != "UNMATCHED"
+    }
+    matched_exp_ids: set[int] = {
+        r[0]
+        for r in conn.execute(
+            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
+            (society_id,),
+        )
+    }
+
+    # Separate CC register swipes & Cash register expenses (they don't match 1-to-1 to normal bank debits)
+    cc_expenses = [e for e in expenses if e["is_non_expense_transfer"] == 0 and _is_cc_method(e["payment_method"])]
+    cash_expenses = [e for e in expenses if e["is_non_expense_transfer"] == 0 and _is_cash_method(e["payment_method"])]
+    bank_eligible_expenses = [
+        e for e in expenses
+        if e["id"] not in matched_exp_ids
+        and not _is_cc_method(e["payment_method"])
+        and not _is_cash_method(e["payment_method"])
+        and not _CC_DESC_RE.search(e["description"] or "")
+    ]
+
+    # Step 2: Classify Credit Card bill payments & Petty Cash withdrawals on bank side
+    cc_bill_payments_paise = 0
+    cash_withdrawals_paise = 0
+    tds_challans_paise = 0
+
+    for b in bank_debits:
+        if b["id"] in matched_bank_ids:
+            continue
+        if _CC_BANK_RE.search(b["narration"]):
+            matched_bank_ids.add(b["id"])
+            cc_bill_payments_paise += b["debit_paise"]
+            conn.execute(
+                "UPDATE bank_transactions SET classification = 'CC_BILL_PAYMENT' WHERE id = ?",
+                (b["id"],),
+            )
+            conn.execute(
+                """
+                INSERT INTO reconciliation_matches (
+                    society_id, month_key, bank_txn_id, match_tier, status, notes
+                ) VALUES (?, ?, ?, 'TIER3_SPLIT_CC', 'CC_BILL_PAYMENT', 'Credit card bill settlement (bridged to CC swipes)')
+                """,
+                (society_id, month_key, b["id"]),
+            )
+        elif _CASH_BANK_RE.search(b["narration"]):
+            matched_bank_ids.add(b["id"])
+            cash_withdrawals_paise += b["debit_paise"]
+            conn.execute(
+                "UPDATE bank_transactions SET classification = 'PETTY_CASH_WITHDRAWAL' WHERE id = ?",
+                (b["id"],),
+            )
+            conn.execute(
+                """
+                INSERT INTO reconciliation_matches (
+                    society_id, month_key, bank_txn_id, match_tier, status, notes
+                ) VALUES (?, ?, ?, 'PETTY_CASH', 'MATCHED', 'Bank cash withdrawal to Petty Cash imprest')
+                """,
+                (society_id, month_key, b["id"]),
+            )
+
+    tier_counts = {"TIER1_EXACT": 0, "TIER2_WINDOW": 0, "TIER3_TDS_NET": 0, "TIER3_SPLIT_CC": 0}
+
+    def _record_match(b_row, e_row, tier: str, tds_p: int = 0, note: str = ""):
+        matched_bank_ids.add(b_row["id"])
+        matched_exp_ids.add(e_row["id"])
+        tier_counts[tier] = tier_counts.get(tier, 0) + 1
+        cls = "NON_EXPENSE_TRANSFER" if e_row["is_non_expense_transfer"] else "MATCHED"
+        conn.execute(
+            "UPDATE bank_transactions SET classification = ? WHERE id = ?",
+            (cls, b_row["id"]),
+        )
+        conn.execute(
+            """
+            INSERT INTO reconciliation_matches (
+                society_id, month_key, bank_txn_id, expense_entry_id,
+                match_tier, tds_paise, status, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (society_id, month_key, b_row["id"], e_row["id"], tier, tds_p, cls, note),
+        )
+
+    # Step 3A: Tier 1 Exact (exact amount + <=3 days + token overlap)
+    for b in bank_debits:
+        if b["id"] in matched_bank_ids:
+            continue
+        for e in bank_eligible_expenses:
+            if e["id"] in matched_exp_ids:
+                continue
+            if (
+                b["debit_paise"] == e["amount_paise"]
+                and _days_between(b["txn_date"], e["txn_date"]) <= 3
+                and _has_token_overlap(b["narration"], e["vendor_name"], e["description"])
+            ):
+                _record_match(b, e, "TIER1_EXACT", note="Exact amount, date <=3d, vendor match")
+                break
+
+    # Step 3B: Tier 2 Window (exact amount + <=7 days, closest date first)
+    for b in bank_debits:
+        if b["id"] in matched_bank_ids:
+            continue
+        candidates = [
+            e for e in bank_eligible_expenses
+            if e["id"] not in matched_exp_ids
+            and b["debit_paise"] == e["amount_paise"]
+            and _days_between(b["txn_date"], e["txn_date"]) <= 7
+        ]
+        if candidates:
+            candidates.sort(key=lambda e: _days_between(b["txn_date"], e["txn_date"]))
+            _record_match(b, candidates[0], "TIER2_WINDOW", note="Exact amount, date <=7d")
+
+    # Step 3C: Tier 3 Split / Consolidated (1 bank debit covering 2..6 same-window register rows with exact sum)
+    for b in bank_debits:
+        if b["id"] in matched_bank_ids:
+            continue
+        window_exps = [
+            e for e in bank_eligible_expenses
+            if e["id"] not in matched_exp_ids
+            and e["amount_paise"] < b["debit_paise"]
+            and _days_between(b["txn_date"], e["txn_date"]) <= 4
+        ]
+        if len(window_exps) < 2:
+            continue
+        # Prioritize vendor-overlapping rows first so we never combine unrelated expenses
+        vendor_exps = [
+            e for e in window_exps
+            if _has_token_overlap(b["narration"], e["vendor_name"], e["description"])
+        ]
+        pool = vendor_exps if len(vendor_exps) >= 2 else window_exps[:12]
+        found_combo = None
+        for r_len in range(2, min(7, len(pool) + 1)):
+            for combo in combinations(pool, r_len):
+                if sum(e["amount_paise"] for e in combo) == b["debit_paise"]:
+                    if any(_has_token_overlap(b["narration"], e["vendor_name"], e["description"]) for e in combo):
+                        found_combo = combo
+                        break
+            if found_combo:
+                break
+        if found_combo:
+            matched_bank_ids.add(b["id"])
+            tier_counts["TIER3_SPLIT_CC"] = tier_counts.get("TIER3_SPLIT_CC", 0) + 1
+            conn.execute(
+                "UPDATE bank_transactions SET classification = 'MATCHED' WHERE id = ?",
+                (b["id"],),
+            )
+            for e in found_combo:
+                matched_exp_ids.add(e["id"])
+                conn.execute(
+                    """
+                    INSERT INTO reconciliation_matches (
+                        society_id, month_key, bank_txn_id, expense_entry_id,
+                        match_tier, tds_paise, status, notes
+                    ) VALUES (?, ?, ?, ?, 'TIER3_SPLIT_CC', 0, 'MATCHED', ?)
+                    """,
+                    (
+                        society_id,
+                        month_key,
+                        b["id"],
+                        e["id"],
+                        f"1-to-{len(found_combo)} split payment match (sum = ₹{b['debit_paise']/100:,.2f})",
+                    ),
+                )
+
+    # Step 3D: Tier 3 TDS-Net (requires vendor/narration token overlap & excludes Petty Cash)
+    total_tds_deducted_paise = 0
+    for b in bank_debits:
+        if b["id"] in matched_bank_ids:
+            continue
+        matched_tds = False
+        for e in bank_eligible_expenses:
+            if e["id"] in matched_exp_ids or e["amount_paise"] <= b["debit_paise"]:
+                continue
+            if "petty" in (e["category"] or "").lower():
+                continue
+            if _days_between(b["txn_date"], e["txn_date"]) > 7:
+                continue
+            if not _has_token_overlap(b["narration"], e["vendor_name"], e["description"]):
+                continue
+            for rate in _TDS_RATES:
+                expected_tds = round(e["amount_paise"] * rate / 100)
+                expected_net = e["amount_paise"] - expected_tds
+                if abs(b["debit_paise"] - expected_net) <= 100:
+                    actual_tds = e["amount_paise"] - b["debit_paise"]
+                    total_tds_deducted_paise += actual_tds
+                    _record_match(
+                        b, e, "TIER3_TDS_NET", tds_p=actual_tds,
+                        note=f"Net of {rate}% TDS (₹{actual_tds/100:,.2f})",
+                    )
+                    matched_tds = True
+                    break
+            if matched_tds:
+                break
+
+    # Step 3D: Identify TDS government/NSDL challan debits
+    for b in bank_debits:
+        if b["id"] in matched_bank_ids:
+            continue
+        if _TDS_CHALLAN_RE.search(b["narration"]):
+            tds_challans_paise += b["debit_paise"]
+            matched_bank_ids.add(b["id"])
+            conn.execute(
+                "UPDATE bank_transactions SET classification = 'TDS_CHALLAN' WHERE id = ?",
+                (b["id"],),
+            )
+            conn.execute(
+                """
+                INSERT INTO reconciliation_matches (
+                    society_id, month_key, bank_txn_id, match_tier, status, notes
+                ) VALUES (?, ?, ?, 'TDS_CHALLAN', 'MATCHED', 'Statutory TDS remittance to Govt/NSDL')
+                """,
+                (society_id, month_key, b["id"]),
+            )
+
+    # Step 4: Petty Cash Imprest Roll-Forward
+    soc = conn.execute(
+        "SELECT opening_petty_cash_paise FROM societies WHERE id = ?", (society_id,)
+    ).fetchone()
+    opening_pc = int(soc["opening_petty_cash_paise"]) if soc else 0
+    # Add prior months' net petty cash movement
+    prior_wd = conn.execute(
+        """
+        SELECT COALESCE(SUM(bt.debit_paise), 0)
+        FROM bank_transactions bt
+        JOIN bank_accounts ba ON ba.id = bt.account_id
+        WHERE ba.society_id = ? AND bt.month_key < ? AND bt.classification = 'PETTY_CASH_WITHDRAWAL'
+        """,
+        (society_id, month_key),
+    ).fetchone()[0]
+    prior_cash_exp = conn.execute(
+        """
+        SELECT COALESCE(SUM(amount_paise), 0)
+        FROM expense_entries
+        WHERE society_id = ? AND month_key < ? AND is_non_expense_transfer = 0
+          AND LOWER(payment_method) LIKE '%cash%'
+        """,
+        (society_id, month_key),
+    ).fetchone()[0]
+    month_pc_opening = opening_pc + prior_wd - prior_cash_exp
+    month_cash_exp_paise = sum(e["amount_paise"] for e in cash_expenses)
+    month_pc_closing = month_pc_opening + cash_withdrawals_paise - month_cash_exp_paise
+
+    # Re-apply any voucher overrides linked to expense_entries
+    for ov in overrides:
+        if ov["target_type"] == "EXPENSE_VOUCHER" and ov["linked_content_key"]:
+            e = conn.execute(
+                "SELECT id FROM expense_entries WHERE society_id = ? AND content_key = ?",
+                (society_id, ov["target_content_key"]),
+            ).fetchone()
+            v = conn.execute(
+                "SELECT id FROM vouchers WHERE society_id = ? AND file_hash = ?",
+                (society_id, ov["linked_content_key"]),
+            ).fetchone()
+            if e and v:
+                updated = conn.execute(
+                    """
+                    UPDATE reconciliation_matches SET voucher_id = ?
+                    WHERE society_id = ? AND month_key = ? AND expense_entry_id = ?
+                    """,
+                    (v["id"], society_id, month_key, e["id"]),
+                ).rowcount
+                if updated == 0:
+                    conn.execute(
+                        """
+                        INSERT INTO reconciliation_matches (
+                            society_id, month_key, expense_entry_id, voucher_id,
+                            match_tier, status, notes
+                        ) VALUES (?, ?, ?, ?, 'MANUAL_OVERRIDE', 'VOUCHED', ?)
+                        """,
+                        (society_id, month_key, e["id"], v["id"], ov["note"]),
+                    )
+
+    conn.commit()
+
+    unrecorded_debits = [b for b in bank_debits if b["id"] not in matched_bank_ids]
+    unmatched_expenses = [e for e in bank_eligible_expenses if e["id"] not in matched_exp_ids]
+    cc_register_swipes_paise = sum(e["amount_paise"] for e in cc_expenses)
+
+    return {
+        "month_key": month_key,
+        "total_bank_debits_count": len(bank_debits),
+        "total_bank_debits_paise": sum(b["debit_paise"] for b in bank_debits),
+        "matched_bank_debits_count": len(bank_debits) - len(unrecorded_debits),
+        "unrecorded_bank_debits_count": len(unrecorded_debits),
+        "unrecorded_bank_debits_paise": sum(b["debit_paise"] for b in unrecorded_debits),
+        "unmatched_register_count": len(unmatched_expenses),
+        "unmatched_register_paise": sum(e["amount_paise"] for e in unmatched_expenses),
+        "tier_counts": tier_counts,
+        "tds_matches": tier_counts["TIER3_TDS_NET"],
+        "total_tds_deducted_paise": total_tds_deducted_paise,
+        "tds_challans_paise": tds_challans_paise,
+        "cc_bill_payments_paise": cc_bill_payments_paise,
+        "cc_register_swipes_paise": cc_register_swipes_paise,
+        "cc_variance_paise": cc_bill_payments_paise - cc_register_swipes_paise,
+        "transfers": transfer_stats,
+        "petty_cash": {
+            "opening_paise": month_pc_opening,
+            "withdrawals_paise": cash_withdrawals_paise,
+            "cash_expenses_paise": month_cash_exp_paise,
+            "closing_paise": month_pc_closing,
+        },
+    }
