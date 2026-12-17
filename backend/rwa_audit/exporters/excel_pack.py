@@ -94,17 +94,17 @@ def export_excel_audit_pack(
     ws2 = wb.create_sheet("Bank-to-Book Ledger")
     ws2.append([
         "Month", "Fund", "Bank Date", "Txn ID", "Narration",
-        "Debit (₹)", "Classification", "Match Tier", "TDS (₹)",
+        "Bank Debit (₹)", "Allocated Expense (₹)", "Classification", "Match Tier", "TDS (₹)",
         "Register Row#", "Vendor", "Category", "Voucher Code", "Notes",
     ])
-    _style_headers(ws2, 1, 14)
+    _style_headers(ws2, 1, 15)
     ledger_rows = conn.execute(
         f"""
-        SELECT bt.month_key, ba.fund_type, bt.txn_date, bt.txn_id, bt.narration,
+        SELECT bt.id as bank_id, bt.month_key, ba.fund_type, bt.txn_date, bt.txn_id, bt.narration,
                bt.debit_paise, bt.classification,
                COALESCE(rm.match_tier, 'UNMATCHED') as match_tier,
                COALESCE(rm.tds_paise, 0) as tds_paise,
-               ee.source_row_no, ee.vendor_name, ee.category,
+               ee.source_row_no, ee.vendor_name, ee.category, ee.amount_paise as exp_amount_paise,
                v.voucher_code, rm.notes
         FROM bank_transactions bt
         JOIN bank_accounts ba ON ba.id = bt.account_id
@@ -112,19 +112,26 @@ def export_excel_audit_pack(
         LEFT JOIN expense_entries ee ON ee.id = rm.expense_entry_id
         LEFT JOIN vouchers v ON v.id = rm.voucher_id
         WHERE ba.society_id = ? AND bt.month_key IN ({placeholders}) AND bt.debit_paise > 0
-        ORDER BY bt.txn_date, bt.id
+        ORDER BY bt.txn_date, bt.id, rm.id
         """,
         (society_id, *month_args),
     ).fetchall()
+    seen_bank_ids: set[int] = set()
     for r in ledger_rows:
+        is_first_leg = r["bank_id"] not in seen_bank_ids
+        seen_bank_ids.add(r["bank_id"])
+        bank_debit_val = float(from_paise(r["debit_paise"])) if is_first_leg else 0.0
+        alloc_val = float(from_paise(r["exp_amount_paise"])) if r["exp_amount_paise"] is not None else bank_debit_val
         ws2.append([
             r["month_key"], r["fund_type"], r["txn_date"], r["txn_id"], r["narration"],
-            float(from_paise(r["debit_paise"])), r["classification"], r["match_tier"],
-            float(from_paise(r["tds_paise"])), r["source_row_no"] or "",
+            bank_debit_val, alloc_val, r["classification"], r["match_tier"],
+            float(from_paise(r["tds_paise"])) if is_first_leg else 0.0,
+            r["source_row_no"] or "",
             r["vendor_name"] or "", r["category"] or "", r["voucher_code"] or "", r["notes"] or "",
         ])
         ws2.cell(row=ws2.max_row, column=6).number_format = _INR_FMT
-        ws2.cell(row=ws2.max_row, column=9).number_format = _INR_FMT
+        ws2.cell(row=ws2.max_row, column=7).number_format = _INR_FMT
+        ws2.cell(row=ws2.max_row, column=10).number_format = _INR_FMT
     _auto_widths(ws2)
 
     # Tab 3: Unrecorded Bank Outflows
@@ -160,14 +167,14 @@ def export_excel_audit_pack(
     matched_e = {
         r[0]
         for r in conn.execute(
-            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id IS NOT NULL",
+            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
             (society_id,),
         )
     }
     for e in conn.execute(
         f"""
         SELECT * FROM expense_entries
-        WHERE society_id = ? AND month_key IN ({placeholders})
+        WHERE society_id = ? AND month_key IN ({placeholders}) AND is_non_expense_transfer = 0
         ORDER BY txn_date, source_row_no
         """,
         (society_id, *month_args),

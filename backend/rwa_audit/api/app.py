@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from rwa_audit import __version__
@@ -87,11 +88,11 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
     return {"bank_pdfs": bank_pdfs, "trackers": trackers, "bills_dir": bills_dir}
 
 
-def create_app(data_dir: Path | None = None) -> FastAPI:
+def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="RWA Statutory Audit API", version=__version__)
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"^(http://(localhost|127\.0\.0\.1)(:\d+)?|file://.*)$",
+        allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -114,40 +115,42 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/workspaces")
     def list_workspaces():
-        rows = [dict(r) for r in conn.execute("SELECT * FROM societies ORDER BY id DESC")]
-        return {"workspaces": rows}
+        with db_lock:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM societies ORDER BY id DESC")]
+            return {"workspaces": rows}
 
     @app.post("/workspaces/open")
     def open_workspace(req: WorkspaceOpenRequest):
-        ws_dir = Path(req.workspace_dir).expanduser().resolve()
-        if not ws_dir.exists() or not ws_dir.is_dir():
-            raise HTTPException(status_code=400, detail=f"Workspace folder does not exist: {ws_dir}")
+        with db_lock:
+            ws_dir = Path(req.workspace_dir).expanduser().resolve()
+            if not ws_dir.exists() or not ws_dir.is_dir():
+                raise HTTPException(status_code=400, detail=f"Workspace folder does not exist: {ws_dir}")
 
-        opening_pc = to_paise(req.opening_petty_cash_inr)
-        threshold = to_paise(req.approval_threshold_inr)
+            opening_pc = to_paise(req.opening_petty_cash_inr)
+            threshold = to_paise(req.approval_threshold_inr)
 
-        conn.execute(
-            """
-            INSERT INTO societies (
-                name, financial_year, workspace_dir,
-                opening_petty_cash_paise, approval_threshold_paise
-            ) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(workspace_dir) DO UPDATE SET
-                name = excluded.name,
-                financial_year = excluded.financial_year,
-                opening_petty_cash_paise = excluded.opening_petty_cash_paise,
-                approval_threshold_paise = excluded.approval_threshold_paise
-            """,
-            (req.society_name, req.financial_year, str(ws_dir), opening_pc, threshold),
-        )
-        conn.commit()
-        soc = conn.execute("SELECT * FROM societies WHERE workspace_dir = ?", (str(ws_dir),)).fetchone()
-        detected = _detect_workspace_files(ws_dir)
-        return {
-            "society_id": soc["id"],
-            "society": dict(soc),
-            "detected_files": detected,
-        }
+            conn.execute(
+                """
+                INSERT INTO societies (
+                    name, financial_year, workspace_dir,
+                    opening_petty_cash_paise, approval_threshold_paise
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(workspace_dir) DO UPDATE SET
+                    name = excluded.name,
+                    financial_year = excluded.financial_year,
+                    opening_petty_cash_paise = excluded.opening_petty_cash_paise,
+                    approval_threshold_paise = excluded.approval_threshold_paise
+                """,
+                (req.society_name, req.financial_year, str(ws_dir), opening_pc, threshold),
+            )
+            conn.commit()
+            soc = conn.execute("SELECT * FROM societies WHERE workspace_dir = ?", (str(ws_dir),)).fetchone()
+            detected = _detect_workspace_files(ws_dir)
+            return {
+                "society_id": soc["id"],
+                "society": dict(soc),
+                "detected_files": detected,
+            }
 
     @app.post("/workspaces/{society_id}/import")
     def import_workspace(society_id: int, req: ImportRequest):
@@ -208,208 +211,217 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/workspaces/{society_id}/months")
     def list_months(society_id: int):
-        _get_society(society_id)
-        month_set: set[str] = set()
-        for r in conn.execute(
-            """
-            SELECT DISTINCT bt.month_key FROM bank_transactions bt
-            JOIN bank_accounts ba ON ba.id = bt.account_id WHERE ba.society_id = ?
-            """,
-            (society_id,),
-        ):
-            month_set.add(r[0])
-        for r in conn.execute(
-            "SELECT DISTINCT month_key FROM expense_entries WHERE society_id = ?", (society_id,)
-        ):
-            month_set.add(r[0])
-        for r in conn.execute(
-            "SELECT DISTINCT month_key FROM vouchers WHERE society_id = ?", (society_id,)
-        ):
-            month_set.add(r[0])
-
-        items = []
-        for mk in sorted(month_set):
-            dr = conn.execute(
+        with db_lock:
+            _get_society(society_id)
+            month_set: set[str] = set()
+            for r in conn.execute(
                 """
-                SELECT COUNT(*) as cnt, COALESCE(SUM(bt.debit_paise), 0) as total,
-                       SUM(CASE WHEN bt.classification = 'UNMATCHED' THEN 1 ELSE 0 END) as unrec
-                FROM bank_transactions bt
-                JOIN bank_accounts ba ON ba.id = bt.account_id
-                WHERE ba.society_id = ? AND bt.month_key = ? AND bt.debit_paise > 0
+                SELECT DISTINCT bt.month_key FROM bank_transactions bt
+                JOIN bank_accounts ba ON ba.id = bt.account_id WHERE ba.society_id = ?
                 """,
-                (society_id, mk),
-            ).fetchone()
-            v_cnt = conn.execute(
-                "SELECT COUNT(*) FROM vouchers WHERE society_id = ? AND month_key = ?",
-                (society_id, mk),
-            ).fetchone()[0]
-            items.append(
-                {
-                    "month_key": mk,
-                    "bank_debits_count": int(dr["cnt"]),
-                    "bank_debits_paise": int(dr["total"]),
-                    "unrecorded_count": int(dr["unrec"] or 0),
-                    "vouchers_count": int(v_cnt),
-                }
-            )
-        return {"months": items}
+                (society_id,),
+            ):
+                month_set.add(r[0])
+            for r in conn.execute(
+                "SELECT DISTINCT month_key FROM expense_entries WHERE society_id = ?", (society_id,)
+            ):
+                month_set.add(r[0])
+            for r in conn.execute(
+                "SELECT DISTINCT month_key FROM vouchers WHERE society_id = ?", (society_id,)
+            ):
+                month_set.add(r[0])
+
+            items = []
+            for mk in sorted(month_set):
+                dr = conn.execute(
+                    """
+                    SELECT COUNT(*) as cnt, COALESCE(SUM(bt.debit_paise), 0) as total,
+                           SUM(CASE WHEN bt.classification = 'UNMATCHED' THEN 1 ELSE 0 END) as unrec
+                    FROM bank_transactions bt
+                    JOIN bank_accounts ba ON ba.id = bt.account_id
+                    WHERE ba.society_id = ? AND bt.month_key = ? AND bt.debit_paise > 0
+                    """,
+                    (society_id, mk),
+                ).fetchone()
+                v_cnt = conn.execute(
+                    "SELECT COUNT(*) FROM vouchers WHERE society_id = ? AND month_key = ?",
+                    (society_id, mk),
+                ).fetchone()[0]
+                items.append(
+                    {
+                        "month_key": mk,
+                        "bank_debits_count": int(dr["cnt"]),
+                        "bank_debits_paise": int(dr["total"]),
+                        "unrecorded_count": int(dr["unrec"] or 0),
+                        "vouchers_count": int(v_cnt),
+                    }
+                )
+            return {"months": items}
 
     @app.post("/workspaces/{society_id}/months/{month_key}/reconcile")
     def run_month_reconcile(society_id: int, month_key: str):
-        soc = _get_society(society_id)
-        rec = reconcile_month(conn, society_id, month_key)
-        findings = run_rwa_controls(conn, society_id, month_key, soc["approval_threshold_paise"])
-        return {"reconciliation": rec, "findings": findings}
+        with db_lock:
+            soc = _get_society(society_id)
+            rec = reconcile_month(conn, society_id, month_key)
+            findings = run_rwa_controls(conn, society_id, month_key, soc["approval_threshold_paise"])
+            return {"reconciliation": rec, "findings": findings}
 
     @app.get("/workspaces/{society_id}/months/{month_key}")
     def get_month_detail(society_id: int, month_key: str):
-        _get_society(society_id)
-        accounts = [
-            dict(r)
-            for r in conn.execute("SELECT * FROM bank_accounts WHERE society_id = ?", (society_id,))
-        ]
-        unrecorded_debits = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT bt.*, ba.fund_type, ba.account_no
-                FROM bank_transactions bt
-                JOIN bank_accounts ba ON ba.id = bt.account_id
-                WHERE ba.society_id = ? AND bt.month_key = ?
-                  AND bt.debit_paise > 0 AND bt.classification = 'UNMATCHED'
-                ORDER BY bt.txn_date, bt.id
-                """,
-                (society_id, month_key),
-            )
-        ]
-        matched_rows = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT rm.id as match_id, rm.match_tier, rm.tds_paise, rm.status, rm.notes,
-                       rm.voucher_id, v.voucher_code,
-                       bt.id as bank_txn_id, bt.txn_date as bank_date, bt.txn_id,
-                       bt.narration, bt.debit_paise, ba.fund_type,
-                       ee.id as expense_entry_id, ee.source_row_no, ee.vendor_name,
-                       ee.category, ee.description, ee.amount_paise, ee.approved_by
-                FROM reconciliation_matches rm
-                LEFT JOIN bank_transactions bt ON bt.id = rm.bank_txn_id
-                LEFT JOIN bank_accounts ba ON ba.id = bt.account_id
-                LEFT JOIN expense_entries ee ON ee.id = rm.expense_entry_id
-                LEFT JOIN vouchers v ON v.id = rm.voucher_id
-                WHERE rm.society_id = ? AND rm.month_key = ?
-                ORDER BY COALESCE(bt.txn_date, ee.txn_date), rm.id
-                """,
-                (society_id, month_key),
-            )
-        ]
-        matched_exp_ids = {
-            r[0]
-            for r in conn.execute(
-                "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
-                (society_id,),
-            )
-        }
-        unmatched_expenses = [
-            dict(e)
-            for e in conn.execute(
-                "SELECT * FROM expense_entries WHERE society_id = ? AND month_key = ? ORDER BY txn_date, source_row_no",
-                (society_id, month_key),
-            )
-            if e["id"] not in matched_exp_ids
-        ]
-        vouchers = [
-            dict(v)
-            for v in conn.execute(
-                "SELECT * FROM vouchers WHERE society_id = ? AND month_key = ? ORDER BY voucher_code",
-                (society_id, month_key),
-            )
-        ]
-        findings = [
-            dict(f)
-            for f in conn.execute(
-                "SELECT * FROM audit_findings WHERE society_id = ? AND month_key = ? ORDER BY id",
-                (society_id, month_key),
-            )
-        ]
-        return {
-            "month_key": month_key,
-            "accounts": accounts,
-            "matched": matched_rows,
-            "unrecorded_debits": unrecorded_debits,
-            "unmatched_expenses": unmatched_expenses,
-            "vouchers": vouchers,
-            "findings": findings,
-        }
+        with db_lock:
+            _get_society(society_id)
+            accounts = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM bank_accounts WHERE society_id = ?", (society_id,))
+            ]
+            unrecorded_debits = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT bt.*, ba.fund_type, ba.account_no
+                    FROM bank_transactions bt
+                    JOIN bank_accounts ba ON ba.id = bt.account_id
+                    WHERE ba.society_id = ? AND bt.month_key = ?
+                      AND bt.debit_paise > 0 AND bt.classification = 'UNMATCHED'
+                    ORDER BY bt.txn_date, bt.id
+                    """,
+                    (society_id, month_key),
+                )
+            ]
+            matched_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT rm.id as match_id, rm.match_tier, rm.tds_paise, rm.status, rm.notes,
+                           rm.voucher_id, v.voucher_code,
+                           bt.id as bank_txn_id, bt.txn_date as bank_date, bt.txn_id,
+                           bt.narration, bt.debit_paise, ba.fund_type,
+                           ee.id as expense_entry_id, ee.source_row_no, ee.vendor_name,
+                           ee.category, ee.description, ee.amount_paise, ee.approved_by
+                    FROM reconciliation_matches rm
+                    LEFT JOIN bank_transactions bt ON bt.id = rm.bank_txn_id
+                    LEFT JOIN bank_accounts ba ON ba.id = bt.account_id
+                    LEFT JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+                    LEFT JOIN vouchers v ON v.id = rm.voucher_id
+                    WHERE rm.society_id = ? AND rm.month_key = ?
+                    ORDER BY COALESCE(bt.txn_date, ee.txn_date), rm.id
+                    """,
+                    (society_id, month_key),
+                )
+            ]
+            matched_exp_ids = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
+                    (society_id,),
+                )
+            }
+            unmatched_expenses = [
+                dict(e)
+                for e in conn.execute(
+                    "SELECT * FROM expense_entries WHERE society_id = ? AND month_key = ? AND is_non_expense_transfer = 0 ORDER BY txn_date, source_row_no",
+                    (society_id, month_key),
+                )
+                if e["id"] not in matched_exp_ids
+            ]
+            vouchers = [
+                dict(v)
+                for v in conn.execute(
+                    "SELECT * FROM vouchers WHERE society_id = ? AND month_key = ? ORDER BY voucher_code",
+                    (society_id, month_key),
+                )
+            ]
+            findings = [
+                dict(f)
+                for f in conn.execute(
+                    "SELECT * FROM audit_findings WHERE society_id = ? AND month_key = ? ORDER BY id",
+                    (society_id, month_key),
+                )
+            ]
+            return {
+                "month_key": month_key,
+                "accounts": accounts,
+                "matched": matched_rows,
+                "unrecorded_debits": unrecorded_debits,
+                "unmatched_expenses": unmatched_expenses,
+                "vouchers": vouchers,
+                "findings": findings,
+            }
 
     @app.post("/workspaces/{society_id}/overrides")
     def save_override(society_id: int, req: OverrideRequest):
-        _get_society(society_id)
-        try:
-            ov_id = apply_override(
-                conn,
-                society_id,
-                req.month_key,
-                req.target_type,
-                req.target_id,
-                req.resolution_type,
-                req.note,
-                linked_id=req.linked_id,
-                resolved_by=req.resolved_by,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"override_id": ov_id, "status": "saved"}
+        with db_lock:
+            _get_society(society_id)
+            try:
+                ov_id = apply_override(
+                    conn,
+                    society_id,
+                    req.month_key,
+                    req.target_type,
+                    req.target_id,
+                    req.resolution_type,
+                    req.note,
+                    linked_id=req.linked_id,
+                    resolved_by=req.resolved_by,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"override_id": ov_id, "status": "saved"}
 
     @app.get("/workspaces/{society_id}/vouchers/{voucher_id}/file")
     def get_voucher_file(society_id: int, voucher_id: int):
-        soc = _get_society(society_id)
-        v = conn.execute(
-            "SELECT file_path, file_name FROM vouchers WHERE id = ? AND society_id = ?",
-            (voucher_id, society_id),
-        ).fetchone()
-        if not v:
-            raise HTTPException(status_code=404, detail="Voucher not found")
-        ws_root = Path(soc["workspace_dir"]).resolve()
-        fpath = Path(v["file_path"]).resolve()
-        try:
-            fpath.relative_to(ws_root)
-        except ValueError:
-            raise HTTPException(status_code=403, detail="File outside workspace boundary")
-        if not fpath.is_file():
-            raise HTTPException(status_code=404, detail="Voucher file missing on disk")
-        return FileResponse(fpath, filename=v["file_name"], content_disposition_type="inline")
+        with db_lock:
+            soc = _get_society(society_id)
+            v = conn.execute(
+                "SELECT file_path, file_name FROM vouchers WHERE id = ? AND society_id = ?",
+                (voucher_id, society_id),
+            ).fetchone()
+            if not v:
+                raise HTTPException(status_code=404, detail="Voucher not found")
+            ws_root = Path(soc["workspace_dir"]).resolve()
+            fpath = Path(v["file_path"]).resolve()
+            try:
+                fpath.relative_to(ws_root)
+            except ValueError:
+                raise HTTPException(status_code=403, detail="File outside workspace boundary")
+            if not fpath.is_file():
+                raise HTTPException(status_code=404, detail="Voucher file missing on disk")
+            return FileResponse(fpath, filename=v["file_name"], content_disposition_type="inline")
 
     @app.post("/workspaces/{society_id}/export")
     def export_pack(society_id: int, req: ExportRequest):
-        soc = _get_society(society_id)
-        months = req.months
-        if not months:
-            months = [
-                r[0]
-                for r in conn.execute(
-                    """
-                    SELECT DISTINCT bt.month_key FROM bank_transactions bt
-                    JOIN bank_accounts ba ON ba.id = bt.account_id
-                    WHERE ba.society_id = ? ORDER BY bt.month_key
-                    """,
-                    (society_id,),
-                )
-            ]
-        stitched = stitch_period(conn, society_id, months)
-        out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
-        safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
-        xlsx_path = export_excel_audit_pack(
-            conn, society_id, months, out_dir / f"Statutory_Audit_Pack_{safe_fy}.xlsx"
-        )
-        md_path = export_markdown_report(
-            conn, society_id, months, out_dir / f"Statutory_Audit_Report_{safe_fy}.md"
-        )
-        return {
-            "stitched": stitched,
-            "excel_path": str(xlsx_path),
-            "report_path": str(md_path),
-            "output_dir": str(out_dir),
-        }
+        with db_lock:
+            soc = _get_society(society_id)
+            months = req.months
+            if not months:
+                months = [
+                    r[0]
+                    for r in conn.execute(
+                        """
+                        SELECT DISTINCT bt.month_key FROM bank_transactions bt
+                        JOIN bank_accounts ba ON ba.id = bt.account_id
+                        WHERE ba.society_id = ? ORDER BY bt.month_key
+                        """,
+                        (society_id,),
+                    )
+                ]
+            stitched = stitch_period(conn, society_id, months)
+            out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
+            safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
+            xlsx_path = export_excel_audit_pack(
+                conn, society_id, months, out_dir / f"Statutory_Audit_Pack_{safe_fy}.xlsx"
+            )
+            md_path = export_markdown_report(
+                conn, society_id, months, out_dir / f"Statutory_Audit_Report_{safe_fy}.md"
+            )
+            return {
+                "stitched": stitched,
+                "excel_path": str(xlsx_path),
+                "report_path": str(md_path),
+                "output_dir": str(out_dir),
+            }
+
+    if static_dir and Path(static_dir).is_dir():
+        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
 
     return app

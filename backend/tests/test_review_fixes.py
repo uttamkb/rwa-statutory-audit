@@ -143,3 +143,47 @@ def test_corpus_cfo_compliance_not_flagged_and_inline_pdf_header(tmp_path: Path)
     resp = client.get(f"/workspaces/{soc_id}/vouchers/{v_id}/file")
     assert resp.status_code == 200
     assert resp.headers.get("content-disposition", "").startswith("inline")
+
+
+def test_excel_tab2_does_not_double_sum_split_bank_debits_and_static_ui_mounts(tmp_path: Path):
+    from rwa_audit.exporters.excel_pack import export_excel_audit_pack
+
+    db = init_db(tmp_path / "tab2.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('S', 'FY 2026-27', ?)",
+        (str(tmp_path),),
+    ).lastrowid
+    oper_id = db.execute(
+        "INSERT INTO bank_accounts (society_id, account_no, account_name, fund_type, balance_verified) VALUES (?, '222', 'OPER', 'OPERATING', 1)",
+        (soc_id,),
+    ).lastrowid
+    db.execute(
+        "INSERT INTO bank_transactions (account_id, content_key, sno, txn_date, txn_id, narration, debit_paise, credit_paise, running_balance_paise, month_key) VALUES (?, 's1', 1, '2026-04-07', 'S1', 'NEFT/SK SECURITY', 30000000, 0, 1000000, '2026-04')",
+        (oper_id,),
+    )
+    for i, amt in enumerate((10000000, 10000000, 10000000), start=1):
+        db.execute(
+            "INSERT INTO expense_entries (society_id, content_key, source_row_no, txn_date, month_key, category, description, amount_paise, payment_method, vendor_name) VALUES (?, ?, ?, '2026-04-07', '2026-04', 'Security', 'Salary', ?, 'NEFT', 'SK Security')",
+            (soc_id, f"e{i}", i + 1, amt),
+        )
+    db.commit()
+    reconcile_month(db, soc_id, "2026-04")
+    out = export_excel_audit_pack(db, soc_id, ["2026-04"], tmp_path / "pack.xlsx")
+    wb = openpyxl.load_workbook(out)
+    ws2 = wb["Bank-to-Book Ledger"]
+    bank_debit_sum = sum(float(ws2.cell(row=r, column=6).value or 0) for r in range(2, ws2.max_row + 1))
+    alloc_sum = sum(float(ws2.cell(row=r, column=7).value or 0) for r in range(2, ws2.max_row + 1))
+    assert round(bank_debit_sum, 2) == 300000.00  # NOT 900,000.00!
+    assert round(alloc_sum, 2) == 300000.00
+    wb.close()
+    db.close()
+
+    # Same-origin static UI mount works cleanly
+    static_dir = tmp_path / "dist"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<html><body>RWA UI</body></html>", encoding="utf-8")
+    app = create_app(data_dir=tmp_path / "appdata", static_dir=static_dir)
+    client = TestClient(app)
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "RWA UI" in r.text

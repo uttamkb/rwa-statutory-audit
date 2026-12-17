@@ -226,9 +226,13 @@ def stitch_period(
 
     conn.commit()
 
-    # Refresh RWA controls for each month after cross-month stitch
+    # Refresh RWA controls for each month after cross-month stitch using society's configured threshold
+    soc_row = conn.execute(
+        "SELECT approval_threshold_paise FROM societies WHERE id = ?", (society_id,)
+    ).fetchone()
+    threshold_paise = int(soc_row["approval_threshold_paise"]) if soc_row else 2500000
     for mk in months:
-        run_rwa_controls(conn, society_id, mk)
+        run_rwa_controls(conn, society_id, mk, approval_threshold_paise=threshold_paise)
 
     rem_unrec = conn.execute(
         f"""

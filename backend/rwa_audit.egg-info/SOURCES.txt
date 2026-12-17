@@ -1,6 +1,0 @@
-pyproject.toml
-rwa_audit.egg-info/PKG-INFO
-rwa_audit.egg-info/SOURCES.txt
-rwa_audit.egg-info/dependency_links.txt
-rwa_audit.egg-info/requires.txt
-rwa_audit.egg-info/top_level.txt

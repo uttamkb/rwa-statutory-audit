@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -7,24 +7,36 @@ const path = require("path");
 let sidecarProc = null;
 let apiBaseUrl = "http://127.0.0.1:8000";
 
+function getStaticDir() {
+  const packagedDir = path.join(__dirname, "renderer");
+  if (fs.existsSync(path.join(packagedDir, "index.html"))) return packagedDir;
+  const devDir = path.join(__dirname, "..", "frontend", "dist");
+  if (fs.existsSync(path.join(devDir, "index.html"))) return devDir;
+  return "";
+}
+
 function getSidecarCommand() {
   const exeName = process.platform === "win32" ? "rwa-audit-backend.exe" : "rwa-audit-backend";
+  const staticDir = getStaticDir();
+  const baseArgs = ["--port", "0", "--data-dir", app.getPath("userData")];
+  if (staticDir) baseArgs.push("--static-dir", staticDir);
+
   const packagedBin = path.join(process.resourcesPath || "", "backend", exeName);
   if (app.isPackaged && fs.existsSync(packagedBin)) {
-    return { cmd: packagedBin, args: ["--port", "0", "--data-dir", app.getPath("userData")] };
+    return { cmd: packagedBin, args: baseArgs };
   }
   const localBin = path.join(__dirname, "resources", "backend", exeName);
   if (fs.existsSync(localBin)) {
-    return { cmd: localBin, args: ["--port", "0", "--data-dir", app.getPath("userData")] };
+    return { cmd: localBin, args: baseArgs };
   }
-  // Dev fallback: use repo's backend/.venv Python
   const venvPy =
     process.platform === "win32"
       ? path.join(__dirname, "..", "backend", ".venv", "Scripts", "python.exe")
       : path.join(__dirname, "..", "backend", ".venv", "bin", "python");
+  const fallbackPy = process.platform === "win32" ? "python" : "python3";
   return {
-    cmd: fs.existsSync(venvPy) ? venvPy : "python3",
-    args: ["-m", "rwa_audit.api.entry", "--port", "0", "--data-dir", app.getPath("userData")],
+    cmd: fs.existsSync(venvPy) ? venvPy : fallbackPy,
+    args: ["-m", "rwa_audit.api.entry", ...baseArgs],
   };
 }
 
@@ -92,7 +104,7 @@ function startSidecar() {
 function stopSidecar() {
   if (sidecarProc && !sidecarProc.killed) {
     if (process.platform === "win32" && sidecarProc.pid) {
-      spawn("taskkill", ["/pid", String(sidecarProc.pid), "/T", "/F"]);
+      spawnSync("taskkill", ["/pid", String(sidecarProc.pid), "/T", "/F"], { windowsHide: true });
     } else {
       sidecarProc.kill("SIGTERM");
     }
@@ -114,13 +126,11 @@ function createWindow() {
 
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("file://")) event.preventDefault();
+    if (!url.startsWith(apiBaseUrl)) event.preventDefault();
   });
 
-  const packagedIndex = path.join(__dirname, "renderer", "index.html");
-  const devIndex = path.join(__dirname, "..", "frontend", "dist", "index.html");
-  const target = fs.existsSync(packagedIndex) ? packagedIndex : devIndex;
-  win.loadFile(target);
+  // Load UI same-origin from local FastAPI sidecar (avoids file:// Origin: null CORS issues)
+  win.loadURL(apiBaseUrl);
 }
 
 ipcMain.on("get-api-base-url", (event) => {

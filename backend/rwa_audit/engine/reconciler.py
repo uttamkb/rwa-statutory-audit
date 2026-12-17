@@ -89,8 +89,12 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
     for ov in overrides:
         if ov["target_type"] == "BANK_TXN":
             b = conn.execute(
-                "SELECT id FROM bank_transactions WHERE content_key = ?",
-                (ov["target_content_key"],),
+                """
+                SELECT bt.id FROM bank_transactions bt
+                JOIN bank_accounts ba ON ba.id = bt.account_id
+                WHERE ba.society_id = ? AND bt.content_key = ?
+                """,
+                (society_id, ov["target_content_key"]),
             ).fetchone()
             if not b:
                 continue
@@ -98,14 +102,14 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
             v_id = None
             if ov["linked_content_key"]:
                 e = conn.execute(
-                    "SELECT id FROM expense_entries WHERE content_key = ?",
-                    (ov["linked_content_key"],),
+                    "SELECT id FROM expense_entries WHERE society_id = ? AND content_key = ?",
+                    (society_id, ov["linked_content_key"]),
                 ).fetchone()
                 if e:
                     e_id = e["id"]
                 v = conn.execute(
-                    "SELECT id FROM vouchers WHERE file_hash = ?",
-                    (ov["linked_content_key"],),
+                    "SELECT id FROM vouchers WHERE society_id = ? AND file_hash = ?",
+                    (society_id, ov["linked_content_key"]),
                 ).fetchone()
                 if v:
                     v_id = v["id"]
@@ -163,8 +167,8 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
     matched_exp_ids: set[int] = {
         r[0]
         for r in conn.execute(
-            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND month_key = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
-            (society_id, month_key),
+            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
+            (society_id,),
         )
     }
 
@@ -402,10 +406,12 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
     for ov in overrides:
         if ov["target_type"] == "EXPENSE_VOUCHER" and ov["linked_content_key"]:
             e = conn.execute(
-                "SELECT id FROM expense_entries WHERE content_key = ?", (ov["target_content_key"],)
+                "SELECT id FROM expense_entries WHERE society_id = ? AND content_key = ?",
+                (society_id, ov["target_content_key"]),
             ).fetchone()
             v = conn.execute(
-                "SELECT id FROM vouchers WHERE file_hash = ?", (ov["linked_content_key"],)
+                "SELECT id FROM vouchers WHERE society_id = ? AND file_hash = ?",
+                (society_id, ov["linked_content_key"]),
             ).fetchone()
             if e and v:
                 updated = conn.execute(

@@ -225,9 +225,9 @@ def scan_bills_folder(
                     SET file_path = ?, ocr_invoice_no = COALESCE(NULLIF(?, ''), ocr_invoice_no),
                         ocr_amount_paise = CASE WHEN ? > 0 THEN ? ELSE ocr_amount_paise END,
                         ocr_confidence = ?, ocr_raw_text = COALESCE(NULLIF(?, ''), ocr_raw_text)
-                    WHERE file_hash = ?
+                    WHERE society_id = ? AND file_hash = ?
                     """,
-                    (str(file_path), ocr_inv, ocr_amt, ocr_amt, ocr_conf, ocr_raw, fhash),
+                    (str(file_path), ocr_inv, ocr_amt, ocr_amt, ocr_conf, ocr_raw, society_id, fhash),
                 )
                 result.vouchers_existing += 1
             else:

@@ -24,11 +24,13 @@ def main():
     parser = argparse.ArgumentParser(description="RWA Statutory Audit Local Sidecar")
     parser.add_argument("--port", type=int, default=0, help="Port to bind (0 = ephemeral free port)")
     parser.add_argument("--data-dir", type=str, default="", help="App data directory for SQLite DB")
+    parser.add_argument("--static-dir", type=str, default="", help="Optional built frontend dist directory")
     args = parser.parse_args()
 
     port = _find_free_port(args.port)
     data_dir = Path(args.data_dir) if args.data_dir else None
-    app = create_app(data_dir=data_dir)
+    static_dir = Path(args.static_dir) if args.static_dir else None
+    app = create_app(data_dir=data_dir, static_dir=static_dir)
 
     # Signal Electron main process immediately with chosen port
     print(f"READY:{port}", flush=True)

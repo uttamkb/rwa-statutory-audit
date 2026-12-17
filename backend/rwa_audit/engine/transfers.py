@@ -29,7 +29,7 @@ def pair_internal_transfers_and_reversals(
                bt.debit_paise, bt.credit_paise
         FROM bank_transactions bt
         JOIN bank_accounts ba ON ba.id = bt.account_id
-        WHERE ba.society_id = ? AND bt.month_key = ?
+        WHERE ba.society_id = ? AND bt.month_key = ? AND bt.classification = 'UNMATCHED'
         ORDER BY bt.txn_date, bt.id
         """,
         (society_id, month_key),
