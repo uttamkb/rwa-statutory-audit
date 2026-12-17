@@ -5,7 +5,29 @@ const http = require("http");
 const path = require("path");
 
 let sidecarProc = null;
+let splashWin = null;
 let apiBaseUrl = "http://127.0.0.1:8000";
+
+function createSplashWindow() {
+  splashWin = new BrowserWindow({
+    width: 420,
+    height: 220,
+    frame: false,
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    backgroundColor: "#0f172a",
+    webPreferences: { contextIsolation: true, nodeIntegration: false },
+  });
+  const html = `
+    <html><body style="margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-align:center;padding:24px;">
+      <div style="font-size:18px;font-weight:700;margin-bottom:8px;">RWA Statutory Audit</div>
+      <div style="font-size:13px;color:#93c5fd;">Starting offline audit engine...</div>
+      <div style="font-size:11px;color:#94a3b8;margin-top:12px;">100% Local · Zero Cloud Uploads</div>
+    </body></html>
+  `;
+  splashWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
 
 function getStaticDir() {
   const resourcesRenderer = path.join(process.resourcesPath || "", "renderer");
@@ -145,15 +167,35 @@ ipcMain.handle("pick-folder", async () => {
   return res.filePaths[0];
 });
 
+ipcMain.handle("pick-files", async (_event, options = {}) => {
+  const props = ["openFile"];
+  if (options.multi) props.push("multiSelections");
+  const res = await dialog.showOpenDialog({
+    properties: props,
+    filters: Array.isArray(options.filters) ? options.filters : undefined,
+  });
+  if (res.canceled || res.filePaths.length === 0) return [];
+  return res.filePaths;
+});
+
 ipcMain.handle("open-path", async (_event, targetPath) => {
   if (targetPath) await shell.openPath(targetPath);
 });
 
 app.whenReady().then(async () => {
+  createSplashWindow();
   try {
     await startSidecar();
     createWindow();
+    if (splashWin && !splashWin.isDestroyed()) {
+      splashWin.close();
+      splashWin = null;
+    }
   } catch (err) {
+    if (splashWin && !splashWin.isDestroyed()) {
+      splashWin.close();
+      splashWin = null;
+    }
     dialog.showErrorBox("Failed to start RWA Statutory Audit Engine", String(err));
     app.quit();
   }

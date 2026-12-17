@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FolderOpen, HelpCircle, Play, RotateCcw } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  Play,
+  RotateCcw,
+} from "lucide-react";
 
 const FY_OPTIONS = [
   { label: "FY 2024-25", startYear: 2024 },
@@ -16,19 +26,29 @@ interface Props {
 
 export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
   const [recentWorkspaces, setRecentWorkspaces] = useState<any[]>([]);
-  const [workspaceDir, setWorkspaceDir] = useState("");
+  const [setupMode, setSetupMode] = useState<"folder" | "slots">("folder");
+
   const [societyName, setSocietyName] = useState("");
   const [fy, setFy] = useState("FY 2026-27");
+  const [showAdvancedPolicy, setShowAdvancedPolicy] = useState(false);
   const [openingCash, setOpeningCash] = useState("0");
   const [approvalThreshold, setApprovalThreshold] = useState("25000");
-  const [showFolderGuide, setShowFolderGuide] = useState(false);
-  const [showFilesList, setShowFilesList] = useState(false);
+
+  // Single-folder mode
+  const [workspaceDir, setWorkspaceDir] = useState("");
+
+  // 3-Slot mode
+  const [bankPdfPaths, setBankPdfPaths] = useState<string[]>([]);
+  const [trackerPath, setTrackerPath] = useState("");
+  const [billsDirPath, setBillsDirPath] = useState("");
+  const [outputWorkspaceDir, setOutputWorkspaceDir] = useState("");
 
   const [detected, setDetected] = useState<{
     societyId: number;
     bank_pdfs: string[];
     trackers: string[];
     bills_dir: string | null;
+    warnings?: string[];
   } | null>(null);
   const [importRes, setImportRes] = useState<any>(null);
   const [reconciledCount, setReconciledCount] = useState<number>(0);
@@ -47,13 +67,13 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
 
   const fyStartYear = FY_OPTIONS.find((o) => o.label === fy)?.startYear ?? 2026;
 
-  async function pickFolder() {
+  async function pickFolderInto(setter: (v: string) => void) {
     setError("");
     try {
       if (window.desktopBridge?.pickFolder) {
         const picked = await window.desktopBridge.pickFolder();
         if (picked) {
-          setWorkspaceDir(picked);
+          setter(picked);
           setDetected(null);
           setImportRes(null);
           setPdfPasswords({});
@@ -64,44 +84,101 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     }
   }
 
+  async function pickBankPdfs() {
+    if (!window.desktopBridge?.pickFiles) return;
+    const files = await window.desktopBridge.pickFiles({
+      multi: true,
+      filters: [{ name: "ICICI Bank PDFs", extensions: ["pdf"] }],
+    });
+    if (files.length > 0) {
+      setBankPdfPaths(files);
+      if (!outputWorkspaceDir) {
+        const parts = files[0].split(/[\\/]/);
+        parts.pop();
+        setOutputWorkspaceDir(parts.join("/"));
+      }
+    }
+  }
+
+  async function pickTrackerFile() {
+    if (!window.desktopBridge?.pickFiles) return;
+    const files = await window.desktopBridge.pickFiles({
+      multi: false,
+      filters: [{ name: "Expense Tracker (Excel / CSV)", extensions: ["xlsx", "csv"] }],
+    });
+    if (files.length > 0) setTrackerPath(files[0]);
+  }
+
   async function runOneClickSetup() {
     setError("");
     setPasswordRetryError("");
     setImportRes(null);
+
+    const activeWsDir =
+      setupMode === "slots"
+        ? outputWorkspaceDir.trim() ||
+          (trackerPath ? trackerPath.replace(/[\\/][^\\/]+$/, "") : "")
+        : workspaceDir.trim();
+
+    if (!activeWsDir) {
+      setError("Please select your local society folder (or pick your files first).");
+      return;
+    }
+
     setBusy(true);
     try {
-      setBusyLabel("Detecting workspace files...");
+      setBusyLabel("Opening workspace & scanning files...");
       const opened = await api.openWorkspace({
-        workspace_dir: workspaceDir.trim(),
+        workspace_dir: activeWsDir,
         society_name: societyName.trim() || "RWA Society",
         financial_year: fy,
         opening_petty_cash_inr: Number(openingCash) || 0,
-        approval_threshold_inr: Number(approvalThreshold) || 25000,
+        approval_threshold_inr:
+          approvalThreshold.trim() === "" ? 25000 : Math.max(0, Number(approvalThreshold)),
       });
       setDetected({ societyId: opened.society_id, ...opened.detected_files });
 
+      const explicitSources =
+        setupMode === "slots"
+          ? {
+              bank_pdf_paths: bankPdfPaths,
+              tracker_paths: trackerPath ? [trackerPath] : [],
+              bills_dir: billsDirPath.trim() || null,
+            }
+          : undefined;
+
       if (
+        setupMode === "folder" &&
         opened.detected_files.bank_pdfs.length === 0 &&
         opened.detected_files.trackers.length === 0
       ) {
         setError(
-          "No supported Bank Statement PDFs or Expense Tracker (.xlsx/.csv) files were detected in this folder. Check the Required Folder Layout guide below."
+          "No ICICI Bank Statement PDFs or Expense Tracker (.xlsx/.csv) files were found in this folder. Switch to 'Pick Files Directly' or check '? Quick Guide' in the top bar."
         );
         return;
       }
 
       setBusyLabel("Importing statements & verifying running balances...");
-      const imp = await api.importWorkspace(opened.society_id, pdfPasswords, fyStartYear);
+      const imp = await api.importWorkspace(
+        opened.society_id,
+        pdfPasswords,
+        fyStartYear,
+        explicitSources
+      );
       setImportRes(imp);
 
-      setBusyLabel("Reconciling all months & running RWA controls...");
-      const recAll = await api.reconcileAll(opened.society_id);
-      setReconciledCount(recAll.months_reconciled.length);
+      const totalExpRows = imp.expense_rows_imported + imp.expense_rows_updated;
+      if (imp.password_required_files?.length === 0 && totalExpRows > 0) {
+        setBusyLabel("Reconciling all months & running RWA controls...");
+        const recAll = await api.reconcileAll(opened.society_id);
+        setReconciledCount(recAll.months_reconciled.length);
+      } else {
+        setReconciledCount(0);
+      }
 
-      // Refresh recent workspaces list
       api.listWorkspaces().then((r) => setRecentWorkspaces(r.workspaces || [])).catch(() => {});
     } catch (err: any) {
-      setError(err.message || "Setup failed. Check that your folder path is valid.");
+      setError(err.message || "Setup failed. Check that your folder or file paths are valid.");
     } finally {
       setBusy(false);
       setBusyLabel("");
@@ -114,14 +191,28 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     setBusy(true);
     setBusyLabel("Unlocking encrypted PDFs...");
     try {
-      const imp = await api.importWorkspace(detected.societyId, pdfPasswords, fyStartYear);
+      const explicitSources =
+        setupMode === "slots"
+          ? {
+              bank_pdf_paths: bankPdfPaths,
+              tracker_paths: trackerPath ? [trackerPath] : [],
+              bills_dir: billsDirPath.trim() || null,
+            }
+          : undefined;
+      const imp = await api.importWorkspace(
+        detected.societyId,
+        pdfPasswords,
+        fyStartYear,
+        explicitSources
+      );
       setImportRes(imp);
       if (imp.password_required_files?.length > 0) {
         setPasswordRetryError(
           `${imp.password_required_files.length} PDF(s) are still locked. Verify the password and try again.`
         );
       } else {
-        await api.reconcileAll(detected.societyId);
+        const recAll = await api.reconcileAll(detected.societyId);
+        setReconciledCount(recAll.months_reconciled.length);
       }
     } catch (err: any) {
       setPasswordRetryError(err.message || "Failed to unlock PDFs.");
@@ -131,48 +222,32 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     }
   }
 
+  const totalExpLoaded = importRes
+    ? importRes.expense_rows_imported + importRes.expense_rows_updated
+    : 0;
   const hasLockedPdfs = (importRes?.password_required_files?.length ?? 0) > 0;
+  const hasZeroExpenses = Boolean(importRes) && totalExpLoaded === 0;
   const hasUnverifiedBank =
     importRes?.bank_statements?.some((b: any) => !b.balance_verified || b.variance_paise !== 0) ??
     false;
+  const needsAttention = hasLockedPdfs || hasUnverifiedBank || hasZeroExpenses;
+
+  const canRun =
+    setupMode === "slots"
+      ? bankPdfPaths.length > 0 || Boolean(trackerPath.trim())
+      : Boolean(workspaceDir.trim());
 
   return (
     <main className="max-w-4xl mx-auto py-8 px-6 space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Society Audit Workspace</h1>
-          <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Select your local society folder containing Bank Statement PDFs, your Expense Tracker
-            (.xlsx or .csv), and monthly receipt folders. One click verifies balances and reconciles
-            every month.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowFolderGuide((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-        >
-          <HelpCircle className="w-4 h-4" aria-hidden="true" />
-          Required Folder Layout
-        </button>
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Society Audit Workspace</h1>
+        <p className="text-sm text-slate-600 mt-1 max-w-2xl">
+          Connect your ICICI Bank statement PDFs, your Expense Tracker (.xlsx exported from Google
+          Sheets or Excel), and your monthly bills folder. Everything stays 100% offline.
+        </p>
       </div>
 
-      {showFolderGuide && (
-        <div className="bg-slate-100 border border-slate-300 rounded-xl p-4 text-xs text-slate-700 space-y-1.5">
-          <div className="font-semibold text-slate-900">Expected Local Folder Structure</div>
-          <p>Drop all files directly in one folder or organize them into subfolders:</p>
-          <ul className="list-disc pl-5 space-y-0.5 font-mono text-[11px]">
-            <li>statements/*.pdf — ICICI Bank Corpus & Operating statement PDFs</li>
-            <li>register/*.xlsx or *.csv — Expense Tracker (Expense Entry 2026 / 2026 tab)</li>
-            <li>All Bills/April/, May/, ... — Receipt photos (.jpg/.png) & vendor/CC PDFs</li>
-          </ul>
-          <p className="text-slate-600 pt-1">
-            Original files are strictly read-only and never modified.
-          </p>
-        </div>
-      )}
-
-      {/* Recent Workspaces Switcher (Fixes F14) */}
+      {/* Recent Workspaces Switcher */}
       {recentWorkspaces.length > 0 && (
         <section
           aria-label="Recent workspaces"
@@ -191,26 +266,65 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                     {ws.workspace_dir}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onWorkspaceReady(ws.id, ws.name)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Resume Audit
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSocietyName(ws.name);
+                      setFy(ws.financial_year);
+                      setWorkspaceDir(ws.workspace_dir);
+                      setSetupMode("folder");
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
+                  >
+                    Re-Scan / Add Month
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onWorkspaceReady(ws.id, ws.name)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Resume Audit
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </section>
       )}
 
-      {/* New / Update Workspace Form */}
+      {/* Main Setup Card */}
       <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
-        <h2 className="text-sm font-semibold text-slate-900">Open or Import a Society Folder</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-slate-900">New or Updated Audit Import</h2>
+          <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-xs">
+            <button
+              type="button"
+              aria-pressed={setupMode === "folder"}
+              onClick={() => setSetupMode("folder")}
+              className={`px-3 py-1.5 font-medium ${
+                setupMode === "folder" ? "bg-slate-900 text-white" : "bg-white text-slate-700"
+              }`}
+            >
+              Scan One Society Folder
+            </button>
+            <button
+              type="button"
+              aria-pressed={setupMode === "slots"}
+              onClick={() => setSetupMode("slots")}
+              className={`px-3 py-1.5 font-medium ${
+                setupMode === "slots" ? "bg-slate-900 text-white" : "bg-white text-slate-700"
+              }`}
+            >
+              Pick Files Directly (3-Step)
+            </button>
+          </div>
+        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
+        {/* Society Name & Financial Year */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="md:col-span-2">
             <label htmlFor="society-name" className="block text-xs font-semibold text-slate-700 mb-1">
               Society / RWA Name
             </label>
@@ -218,84 +332,209 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
               id="society-name"
               value={societyName}
               onChange={(e) => setSocietyName(e.target.value)}
-              placeholder="e.g. Phase-1 Owners Association"
+              placeholder="e.g. Sowparnika Sanvi Ph-1 Owners Association"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="financial-year" className="block text-xs font-semibold text-slate-700 mb-1">
-                Financial Year
-              </label>
-              <select
-                id="financial-year"
-                value={fy}
-                onChange={(e) => setFy(e.target.value)}
-                className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                {FY_OPTIONS.map((o) => (
-                  <option key={o.label} value={o.label}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="opening-petty-cash" className="block text-xs font-semibold text-slate-700 mb-1">
-                Opening Cash (₹)
-              </label>
-              <input
-                id="opening-petty-cash"
-                type="number"
-                min="0"
-                value={openingCash}
-                onChange={(e) => setOpeningCash(e.target.value)}
-                className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-            <div>
-              <label htmlFor="approval-threshold" className="block text-xs font-semibold text-slate-700 mb-1">
-                Approval Limit (₹)
-              </label>
-              <input
-                id="approval-threshold"
-                type="number"
-                min="0"
-                value={approvalThreshold}
-                onChange={(e) => setApprovalThreshold(e.target.value)}
-                className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
+          <div>
+            <label htmlFor="financial-year" className="block text-xs font-semibold text-slate-700 mb-1">
+              Financial Year
+            </label>
+            <select
+              id="financial-year"
+              value={fy}
+              onChange={(e) => setFy(e.target.value)}
+              className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            >
+              {FY_OPTIONS.map((o) => (
+                <option key={o.label} value={o.label}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
-        <div>
-          <label htmlFor="workspace-dir" className="block text-xs font-semibold text-slate-700 mb-1">
-            Local Workspace Folder Path
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="workspace-dir"
-              value={workspaceDir}
-              onChange={(e) => {
-                setWorkspaceDir(e.target.value);
-                setDetected(null);
-                setImportRes(null);
-              }}
-              placeholder="Select or paste full path to your local society folder"
-              className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-            {window.desktopBridge?.pickFolder && (
-              <button
-                type="button"
-                onClick={pickFolder}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm font-medium text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-              >
-                <FolderOpen className="w-4 h-4" aria-hidden="true" /> Browse
-              </button>
-            )}
+        {setupMode === "folder" ? (
+          <div className="space-y-2">
+            <label htmlFor="workspace-dir" className="block text-xs font-semibold text-slate-700">
+              Local Workspace Folder Path
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="workspace-dir"
+                value={workspaceDir}
+                onChange={(e) => {
+                  setWorkspaceDir(e.target.value);
+                  setDetected(null);
+                  setImportRes(null);
+                }}
+                placeholder="Select your dedicated society folder (do not pick Downloads directly)"
+                className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              {window.desktopBridge?.pickFolder && (
+                <button
+                  type="button"
+                  onClick={() => pickFolderInto(setWorkspaceDir)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm font-medium text-slate-800 hover:bg-slate-100"
+                >
+                  <FolderOpen className="w-4 h-4" aria-hidden="true" /> Browse
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-slate-600">
+              Tip: Using Google Sheets? Click <strong>File → Download → Microsoft Excel (.xlsx)</strong>{" "}
+              and save it inside your folder.
+            </p>
           </div>
+        ) : (
+          /* Guided 3-Slot Source Picker (Fixes F1) */
+          <div className="space-y-3 border border-slate-200 rounded-xl p-4 bg-slate-50">
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+                1. ICICI Bank Statement PDFs (Corpus & Operating)
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {window.desktopBridge?.pickFiles ? (
+                  <button
+                    type="button"
+                    onClick={pickBankPdfs}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Select Bank PDF(s)...
+                  </button>
+                ) : (
+                  <input
+                    aria-label="Bank PDF paths comma separated"
+                    value={bankPdfPaths.join(", ")}
+                    onChange={(e) =>
+                      setBankPdfPaths(
+                        e.target.value
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                      )
+                    }
+                    placeholder="Full path(s) to ICICI statement PDFs"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono bg-white"
+                  />
+                )}
+                {bankPdfPaths.length > 0 && (
+                  <span className="text-xs text-emerald-800 font-medium">
+                    {bankPdfPaths.length} PDF(s): {bankPdfPaths.map((p) => p.split(/[\\/]/).pop()).join(", ")}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-slate-200">
+              <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                2. Expense Tracker (.xlsx or .csv)
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {window.desktopBridge?.pickFiles ? (
+                  <button
+                    type="button"
+                    onClick={pickTrackerFile}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Select Expense File...
+                  </button>
+                ) : (
+                  <input
+                    aria-label="Expense tracker file path"
+                    value={trackerPath}
+                    onChange={(e) => setTrackerPath(e.target.value)}
+                    placeholder="Full path to Expense_tracker_2026.xlsx"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono bg-white"
+                  />
+                )}
+                {trackerPath && (
+                  <span className="text-xs text-emerald-800 font-medium">
+                    {trackerPath.split(/[\\/]/).pop()}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600">
+                From Google Sheets: <strong>File → Download → Microsoft Excel (.xlsx)</strong>.
+              </p>
+            </div>
+
+            <div className="space-y-1 pt-2 border-t border-slate-200">
+              <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <FolderOpen className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                3. Monthly Receipts / All Bills Folder (Optional)
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  aria-label="Receipts folder path"
+                  value={billsDirPath}
+                  onChange={(e) => setBillsDirPath(e.target.value)}
+                  placeholder="Optional: unzipped All Bills or Receipts folder"
+                  className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono bg-white"
+                />
+                {window.desktopBridge?.pickFolder && (
+                  <button
+                    type="button"
+                    onClick={() => pickFolderInto(setBillsDirPath)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    Browse...
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Optional Audit Policy (Fixes F8 — prevents entering Bank Balance in Opening Cash) */}
+        <div className="border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => setShowAdvancedPolicy((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900"
+          >
+            {showAdvancedPolicy ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+            Optional Audit Settings (Petty Cash Box &amp; MC Approval Limit)
+          </button>
+          {showAdvancedPolicy && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div>
+                <label htmlFor="opening-petty-cash" className="block text-xs font-semibold text-slate-800 mb-1">
+                  Opening Cash (₹)
+                </label>
+                <input
+                  id="opening-petty-cash"
+                  type="number"
+                  min="0"
+                  value={openingCash}
+                  onChange={(e) => setOpeningCash(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white tabular-nums"
+                />
+                <p className="text-[11px] text-slate-600 mt-1">
+                  Physical petty cash box on 1st April (<strong>NOT</strong> your bank balance).
+                </p>
+              </div>
+              <div>
+                <label htmlFor="approval-threshold" className="block text-xs font-semibold text-slate-800 mb-1">
+                  Approval Limit (₹)
+                </label>
+                <input
+                  id="approval-threshold"
+                  type="number"
+                  min="0"
+                  value={approvalThreshold}
+                  onChange={(e) => setApprovalThreshold(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white tabular-nums"
+                />
+                <p className="text-[11px] text-slate-600 mt-1">
+                  Flag expenses ≥ this amount if &apos;Approved By&apos; is blank (default ₹25,000).
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         {error && (
@@ -307,61 +546,48 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
           </div>
         )}
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={runOneClickSetup}
-            disabled={busy || !workspaceDir.trim()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
-          >
-            <Play className="w-4 h-4" aria-hidden="true" />
-            {busy ? busyLabel || "Processing..." : "Import, Verify & Reconcile All Months"}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={runOneClickSetup}
+          disabled={busy || !canRun}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+        >
+          <Play className="w-4 h-4" aria-hidden="true" />
+          {busy ? busyLabel || "Processing..." : "Import, Verify & Reconcile All Months"}
+        </button>
       </section>
 
-      {/* Expandable Detected Files Summary */}
+      {/* Detected Files Summary (Expanded by default — Fixes F14) */}
       {detected && (
         <section className="bg-white border border-slate-200 rounded-xl p-4 text-xs space-y-2">
-          <button
-            type="button"
-            onClick={() => setShowFilesList((v) => !v)}
-            className="flex items-center gap-1.5 font-semibold text-slate-800 hover:text-blue-700"
-          >
-            {showFilesList ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-            Detected: {detected.bank_pdfs.length} Bank PDF(s), {detected.trackers.length} Expense
-            Tracker(s), Bills: {detected.bills_dir ? "Found" : "None"}
-          </button>
-          {showFilesList && (
-            <ul className="pl-6 list-disc text-slate-600 font-mono space-y-0.5">
-              {detected.bank_pdfs.map((f) => (
-                <li key={f}>{f.split(/[\\/]/).pop()}</li>
+          <div className="font-semibold text-slate-900">
+            Imported Sources: {detected.bank_pdfs.length} Bank PDF(s) · {detected.trackers.length}{" "}
+            Expense Tracker(s) · Bills: {detected.bills_dir ? "Found" : "Not linked"}
+          </div>
+          {detected.warnings && detected.warnings.length > 0 && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 space-y-1">
+              {detected.warnings.map((w, i) => (
+                <div key={i}>⚠ {w}</div>
               ))}
-              {detected.trackers.map((f) => (
-                <li key={f}>{f.split(/[\\/]/).pop()}</li>
-              ))}
-              {detected.bills_dir && <li>Bills folder: {detected.bills_dir}</li>}
-            </ul>
+            </div>
           )}
         </section>
       )}
 
-      {/* Import & Verification Result Card (Fixes F2 & F9) */}
+      {/* Honest Import Result Card (Fixes F2, F4, F9, F11) */}
       {importRes && (
         <section
           aria-live="polite"
           className={`border rounded-2xl p-5 space-y-4 ${
-            hasLockedPdfs || hasUnverifiedBank
-              ? "bg-amber-50 border-amber-300"
-              : "bg-emerald-50 border-emerald-200"
+            needsAttention ? "bg-amber-50 border-amber-300" : "bg-emerald-50 border-emerald-200"
           }`}
         >
           <div
             className={`flex items-center gap-2 font-semibold text-sm ${
-              hasLockedPdfs || hasUnverifiedBank ? "text-amber-900" : "text-emerald-900"
+              needsAttention ? "text-amber-950" : "text-emerald-900"
             }`}
           >
-            {hasLockedPdfs || hasUnverifiedBank ? (
+            {needsAttention ? (
               <>
                 <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
                 Action Required Before Proceeding
@@ -369,15 +595,23 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
             ) : (
               <>
                 <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
-                Balances Verified & {reconciledCount} Month(s) Reconciled
+                Balances Verified &amp; {reconciledCount} Month(s) Reconciled
               </>
             )}
           </div>
 
+          {hasZeroExpenses && (
+            <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-900 text-xs">
+              <strong>0 expense rows were loaded.</strong> Make sure your Excel/CSV has{" "}
+              <code>Date</code> and <code>Amount</code> columns on its main expense tab (e.g.,{" "}
+              <code>Expense Entry 2026</code>).
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {importRes.bank_statements.map((b: any) => (
+            {importRes.bank_statements.map((b: any, idx: number) => (
               <div
-                key={b.account_no}
+                key={`${b.account_no}-${idx}`}
                 className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1"
               >
                 <div className="font-semibold text-slate-900">
@@ -400,10 +634,13 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
           </div>
 
           <div className="text-xs text-slate-800 tabular-nums">
-            Expense entries loaded:{" "}
-            <strong>{importRes.expense_rows_imported + importRes.expense_rows_updated}</strong> ·
-            Receipts indexed:{" "}
+            Expense entries loaded: <strong>{totalExpLoaded}</strong> · Receipts indexed:{" "}
             <strong>{importRes.vouchers_added + importRes.vouchers_existing}</strong>
+            {(importRes.skipped_unsupported_files ?? 0) > 0 && (
+              <span className="ml-2 text-amber-900">
+                ({importRes.skipped_unsupported_files} unsupported file(s), e.g. iPhone .HEIC, skipped)
+              </span>
+            )}
           </div>
 
           {hasLockedPdfs && (
@@ -441,7 +678,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                 disabled={busy}
                 className="px-3.5 py-1.5 rounded-lg bg-amber-800 text-white font-semibold hover:bg-amber-900 disabled:opacity-50"
               >
-                Unlock & Re-Scan PDFs
+                Unlock &amp; Re-Scan PDFs
               </button>
             </div>
           )}
@@ -451,9 +688,15 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
             onClick={() =>
               onWorkspaceReady(detected!.societyId, societyName.trim() || "RWA Society")
             }
-            className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+            className={
+              needsAttention
+                ? "px-4 py-2 rounded-lg border border-slate-400 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                : "px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+            }
           >
-            Open Monthly Audit Workbench →
+            {needsAttention
+              ? "Skip Warnings & Open Workbench Anyway →"
+              : "Open Monthly Audit Workbench →"}
           </button>
         </section>
       )}

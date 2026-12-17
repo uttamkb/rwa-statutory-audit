@@ -45,9 +45,11 @@ def _normalize_date(val: Any) -> str | None:
         num = float(raw)
         if num > 20000:
             return (_EXCEL_EPOCH + timedelta(days=int(num))).strftime("%Y-%m-%d")
+    # Strip trailing time component if present (e.g. "2026-04-02 10:30:00" or ISO "2026-04-02T10:30:00")
+    date_part = raw.split("T")[0].split()[0].strip() if (" " in raw and not any(m in raw.lower() for m in ("jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"))) else raw
     for fmt in _DATE_FORMATS:
         try:
-            return datetime.strptime(raw[:12].strip(), fmt).strftime("%Y-%m-%d")
+            return datetime.strptime(date_part, fmt).strftime("%Y-%m-%d")
         except ValueError:
             continue
     return None
@@ -181,7 +183,11 @@ class ExpenseTrackerImporter(RegisterImporter):
             for row_idx, raw in enumerate(reader, start=2):
                 norm = {k.strip().lower(): v for k, v in raw.items() if k}
                 txn_date = _normalize_date(norm.get("date"))
-                amt = to_paise(norm.get("amount"))
+                amt_raw = norm.get("amount") if norm.get("amount") not in (None, "") else norm.get("amount (₹)")
+                try:
+                    amt = to_paise(amt_raw)
+                except ValueError:
+                    continue
                 if not txn_date or amt == 0:
                     continue
                 records.append(
@@ -220,11 +226,14 @@ class ExpenseTrackerImporter(RegisterImporter):
             for row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
                 if not hmap:
                     candidate = _header_map(list(row))
-                    if "date" in candidate and "amount" in candidate:
+                    if "date" in candidate and ("amount" in candidate or "amount (₹)" in candidate):
                         hmap = candidate
                     continue
                 txn_date = _normalize_date(_get_col(row, hmap, "date"))
-                amt = to_paise(_get_col(row, hmap, "amount", "amount (₹)"))
+                try:
+                    amt = to_paise(_get_col(row, hmap, "amount", "amount (₹)"))
+                except ValueError:
+                    continue
                 if not txn_date or amt == 0:
                     continue
                 expense_records.append(

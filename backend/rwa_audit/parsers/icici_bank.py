@@ -10,7 +10,7 @@ import sqlite3
 import pdfplumber
 
 from rwa_audit.db import content_hash
-from rwa_audit.money import to_paise
+from rwa_audit.money import format_inr, to_paise
 from rwa_audit.parsers.base import (
     BankParser,
     BankStatementResult,
@@ -61,14 +61,18 @@ def _clean_narration(raw: str) -> str:
     return re.sub(r"\s+", " ", joined).strip()
 
 
-def verify_running_balances(txns: list[ParsedBankTxn]) -> tuple[int, int, int, int]:
+def verify_running_balances(txns: list[ParsedBankTxn], source_name: str = "") -> tuple[int, int, int, int]:
     """Verify every consecutive transaction row to 0 paise.
 
     Returns (opening_balance_paise, closing_balance_paise, total_debits_paise, total_credits_paise).
     Raises BalanceMismatchError on any variance != 0.
     """
+    prefix = f"[{source_name}] " if source_name else ""
     if not txns:
-        raise BalanceMismatchError("No transactions extracted from bank statement PDF")
+        raise BalanceMismatchError(
+            f"{prefix}No transactions could be read from this PDF. "
+            "Ensure it is an original ICICI Bank digital statement PDF (not a scanned image)."
+        )
 
     first = txns[0]
     opening = first.running_balance_paise - first.credit_paise + first.debit_paise
@@ -81,16 +85,17 @@ def verify_running_balances(txns: list[ParsedBankTxn]) -> tuple[int, int, int, i
         if expected_bal != txn.running_balance_paise:
             diff = txn.running_balance_paise - expected_bal
             raise BalanceMismatchError(
-                f"Running balance mismatch at S.no {txn.sno} (page {txn.source_page}, "
-                f"date {txn.txn_date}): expected {expected_bal} paise, got "
-                f"{txn.running_balance_paise} paise (diff {diff} paise)"
+                f"{prefix}Running balance mismatch at row #{txn.sno} (page {txn.source_page}, "
+                f"date {txn.txn_date}): expected {format_inr(expected_bal)}, got "
+                f"{format_inr(txn.running_balance_paise)} (diff {format_inr(diff)}). "
+                "Re-download the original PDF directly from ICICI NetBanking."
             )
         total_debits += txn.debit_paise
         total_credits += txn.credit_paise
 
     closing = txns[-1].running_balance_paise
     if opening + total_credits - total_debits != closing:
-        raise BalanceMismatchError("Summary opening + credits - debits != closing")
+        raise BalanceMismatchError(f"{prefix}Summary opening + credits - debits != closing")
     return opening, closing, total_debits, total_credits
 
 
@@ -106,10 +111,10 @@ class IciciBankParser(BankParser):
                     return False
                 first_text = pdf.pages[0].extract_text() or ""
                 return (
-                    "ICIC0" in first_text
-                    or "ICICI Bank" in first_text
-                    or "Account statement" in first_text
-                ) and "Account number:" in first_text
+                    "icic0" in first_text.lower()
+                    or "icici bank" in first_text.lower()
+                    or "account statement" in first_text.lower()
+                ) and "account number:" in first_text.lower()
         except Exception:
             return False
 
@@ -177,7 +182,7 @@ class IciciBankParser(BankParser):
                             )
                         )
 
-        opening, closing, total_debits, total_credits = verify_running_balances(txns)
+        opening, closing, total_debits, total_credits = verify_running_balances(txns, pdf_path.name)
         fund_type = "CORPUS" if "CORPUS" in account_name.upper() else "OPERATING"
         meta = ParsedAccountMeta(
             account_no=account_no,

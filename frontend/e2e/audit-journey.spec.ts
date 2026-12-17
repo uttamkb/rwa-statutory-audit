@@ -40,6 +40,7 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   await expect(page.getByRole("heading", { name: "Society Audit Workspace" })).toBeVisible();
   await page.getByLabel("Society / RWA Name").fill("E2E Test Owners Association");
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByRole("button", { name: /Optional Audit Settings/i }).click();
   await page.getByLabel("Opening Cash (₹)").fill("5000");
   await page.getByLabel("Approval Limit (₹)").fill("25000");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);

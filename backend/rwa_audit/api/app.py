@@ -37,6 +37,13 @@ class WorkspaceOpenRequest(BaseModel):
 class ImportRequest(BaseModel):
     pdf_passwords: dict[str, str] = {}
     fy_start_year: int = 2026
+    bank_pdf_paths: list[str] = []
+    tracker_paths: list[str] = []
+    bills_dir: str | None = None
+
+
+class FundTypeRequest(BaseModel):
+    fund_type: str
 
 
 class OverrideRequest(BaseModel):
@@ -61,35 +68,60 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
     bank_pdfs: list[str] = []
     trackers: list[str] = []
     bills_dir: str | None = None
+    warnings: list[str] = []
     icici = IciciBankParser()
 
+    if ws_dir.name.lower() in {"downloads", "desktop"}:
+        warnings.append(
+            f"'{ws_dir.name}' contains unrelated personal files. Prefer selecting your exact Bank PDFs, Expense Sheet, and Receipts Folder directly."
+        )
+
+    bill_candidates: list[Path] = []
     for p in sorted(ws_dir.glob("*")):
-        if p.is_dir() and "bill" in p.name.lower():
-            bills_dir = str(p)
-        elif p.is_dir() and p.name.lower() in {"saved pictures", "bills"}:
-            sub = p / "All Bills"
-            if sub.is_dir():
-                bills_dir = str(sub)
+        if p.is_dir():
+            lname = p.name.lower()
+            if lname == "all bills":
+                bill_candidates.insert(0, p)
+            elif any(k in lname for k in ("bill", "receipt", "voucher")):
+                bill_candidates.append(p)
+            elif lname == "saved pictures" and (p / "All Bills").is_dir():
+                bill_candidates.insert(0, p / "All Bills")
         elif p.is_file():
             ext = p.suffix.lower()
             if ext == ".pdf" and icici.can_parse(p):
                 bank_pdfs.append(str(p))
-            elif ext in {".xlsx", ".csv"} and not p.name.startswith("~$"):
+            elif ext in {".xlsx", ".csv"} and not p.name.startswith("~$") and not p.name.startswith("Statutory_Audit_Pack_"):
                 trackers.append(str(p))
+
+    if bill_candidates:
+        bills_dir = str(bill_candidates[0])
 
     # Also check standard subfolders (statements/, register/)
     if (ws_dir / "statements").is_dir():
-        for p in sorted((ws_dir / "statements").glob("*.pdf")):
-            if str(p) not in bank_pdfs and icici.can_parse(p):
+        for p in sorted((ws_dir / "statements").iterdir()):
+            if p.is_file() and p.suffix.lower() == ".pdf" and str(p) not in bank_pdfs and icici.can_parse(p):
                 bank_pdfs.append(str(p))
     if (ws_dir / "register").is_dir():
-        for p in sorted((ws_dir / "register").glob("*")):
-            if p.suffix.lower() in {".xlsx", ".csv"} and not p.name.startswith("~$") and str(p) not in trackers:
+        for p in sorted((ws_dir / "register").iterdir()):
+            if (
+                p.is_file()
+                and p.suffix.lower() in {".xlsx", ".csv"}
+                and not p.name.startswith("~$")
+                and str(p) not in trackers
+            ):
                 trackers.append(str(p))
-    if not bills_dir and (ws_dir / "bills").is_dir():
-        bills_dir = str(ws_dir / "bills")
 
-    return {"bank_pdfs": bank_pdfs, "trackers": trackers, "bills_dir": bills_dir}
+    if len(trackers) > 1:
+        warnings.append(
+            f"Found {len(trackers)} spreadsheet files ({', '.join(Path(t).name for t in trackers[:3])}). Make sure only your active Expense Tracker is selected."
+        )
+
+    return {
+        "bank_pdfs": bank_pdfs,
+        "trackers": trackers,
+        "bills_dir": bills_dir,
+        "warnings": warnings,
+    }
 
 
 def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> FastAPI:
@@ -163,8 +195,12 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
             ws_dir = Path(soc["workspace_dir"])
             detected = _detect_workspace_files(ws_dir)
 
+            pdf_list = req.bank_pdf_paths if req.bank_pdf_paths else detected["bank_pdfs"]
+            tracker_list = req.tracker_paths if req.tracker_paths else detected["trackers"]
+            target_bills_dir = req.bills_dir if req.bills_dir is not None else detected["bills_dir"]
+
             bank_results = []
-            for pdf_str in detected["bank_pdfs"]:
+            for pdf_str in pdf_list:
                 try:
                     res = import_bank_statement(conn, society_id, Path(pdf_str))
                 except BalanceMismatchError as exc:
@@ -184,24 +220,26 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
 
             exp_imported = 0
             exp_updated = 0
-            for tr_str in detected["trackers"]:
+            for tr_str in tracker_list:
                 s = import_expense_tracker(conn, society_id, Path(tr_str))
                 exp_imported += s.rows_imported
                 exp_updated += s.rows_updated
 
             vouchers_added = 0
             vouchers_existing = 0
+            skipped_unsupported = 0
             pw_required: list[str] = []
-            if detected["bills_dir"]:
+            if target_bills_dir:
                 b_res = scan_bills_folder(
                     conn,
                     society_id,
-                    Path(detected["bills_dir"]),
+                    Path(target_bills_dir),
                     fy_start_year=req.fy_start_year,
                     pdf_passwords=req.pdf_passwords,
                 )
                 vouchers_added = b_res.vouchers_added
                 vouchers_existing = b_res.vouchers_existing
+                skipped_unsupported = b_res.skipped_unsupported_files
                 pw_required = b_res.password_required_files
 
             return {
@@ -210,8 +248,26 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
                 "expense_rows_updated": exp_updated,
                 "vouchers_added": vouchers_added,
                 "vouchers_existing": vouchers_existing,
+                "skipped_unsupported_files": skipped_unsupported,
                 "password_required_files": pw_required,
+                "warnings": detected.get("warnings", []),
             }
+
+    @app.post("/workspaces/{society_id}/accounts/{account_id}/fund-type")
+    def update_account_fund_type(society_id: int, account_id: int, req: FundTypeRequest):
+        with db_lock:
+            _get_society(society_id)
+            ft = req.fund_type.upper()
+            if ft not in {"CORPUS", "OPERATING"}:
+                raise HTTPException(status_code=400, detail="fund_type must be CORPUS or OPERATING")
+            updated = conn.execute(
+                "UPDATE bank_accounts SET fund_type = ? WHERE id = ? AND society_id = ?",
+                (ft, account_id, society_id),
+            ).rowcount
+            if updated == 0:
+                raise HTTPException(status_code=404, detail="Bank account not found")
+            conn.commit()
+            return {"status": "updated", "fund_type": ft}
 
     @app.get("/workspaces/{society_id}/months")
     def list_months(society_id: int):
@@ -541,12 +597,9 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
             ).fetchone()
             if not v:
                 raise HTTPException(status_code=404, detail="Voucher not found")
-            ws_root = Path(soc["workspace_dir"]).resolve()
             fpath = Path(v["file_path"]).resolve()
-            try:
-                fpath.relative_to(ws_root)
-            except ValueError:
-                raise HTTPException(status_code=403, detail="File outside workspace boundary")
+            if fpath.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}:
+                raise HTTPException(status_code=403, detail="Unsupported voucher file type")
             if not fpath.is_file():
                 raise HTTPException(status_code=404, detail="Voucher file missing on disk")
             return FileResponse(fpath, filename=v["file_name"], content_disposition_type="inline")

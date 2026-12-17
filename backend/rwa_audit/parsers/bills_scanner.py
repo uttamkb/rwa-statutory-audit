@@ -45,6 +45,7 @@ class BillsScanResult:
     vouchers_added: int = 0
     vouchers_existing: int = 0
     pdf_texts_extracted: int = 0
+    skipped_unsupported_files: int = 0
     cc_statements_found: list[str] = field(default_factory=list)
     password_required_files: list[str] = field(default_factory=list)
 
@@ -155,6 +156,15 @@ def scan_bills_folder(
     ):
         month_seq[row[0]] = int(row[1])
 
+    # Auto-unwrap Google Drive double-nested zip folder (e.g. All Bills/All Bills/April/)
+    subdirs = [d for d in sorted(bills_root.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+    if subdirs and not any(normalize_month_folder(d.name, fy_start_year) for d in subdirs):
+        for candidate in subdirs:
+            inner = [d for d in candidate.iterdir() if d.is_dir() and not d.name.startswith(".")]
+            if any(normalize_month_folder(d.name, fy_start_year) for d in inner):
+                bills_root = candidate
+                break
+
     for entry in sorted(bills_root.iterdir()):
         if not entry.is_dir():
             continue
@@ -169,6 +179,7 @@ def scan_bills_folder(
                 continue
             ext = file_path.suffix.lower()
             if ext not in _SUPPORTED_EXTS:
+                result.skipped_unsupported_files += 1
                 continue
 
             fhash = _sha256_file(file_path)

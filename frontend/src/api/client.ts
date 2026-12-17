@@ -1,6 +1,10 @@
 export interface DesktopBridge {
   getApiBaseUrl?: () => string;
   pickFolder?: () => Promise<string | null>;
+  pickFiles?: (options?: {
+    multi?: boolean;
+    filters?: Array<{ name: string; extensions: string[] }>;
+  }) => Promise<string[]>;
   openPath?: (targetPath: string) => Promise<void>;
 }
 
@@ -144,7 +148,12 @@ export class AuditApiClient {
   importWorkspace(
     societyId: number,
     pdfPasswords: Record<string, string> = {},
-    fyStartYear = 2026
+    fyStartYear = 2026,
+    explicitSources?: {
+      bank_pdf_paths?: string[];
+      tracker_paths?: string[];
+      bills_dir?: string | null;
+    }
   ) {
     return this.request<{
       bank_statements: any[];
@@ -152,10 +161,18 @@ export class AuditApiClient {
       expense_rows_updated: number;
       vouchers_added: number;
       vouchers_existing: number;
+      skipped_unsupported_files?: number;
       password_required_files: string[];
+      warnings?: string[];
     }>(`/workspaces/${societyId}/import`, {
       method: "POST",
-      body: JSON.stringify({ pdf_passwords: pdfPasswords, fy_start_year: fyStartYear }),
+      body: JSON.stringify({
+        pdf_passwords: pdfPasswords,
+        fy_start_year: fyStartYear,
+        bank_pdf_paths: explicitSources?.bank_pdf_paths || [],
+        tracker_paths: explicitSources?.tracker_paths || [],
+        bills_dir: explicitSources?.bills_dir ?? null,
+      }),
     });
   }
 

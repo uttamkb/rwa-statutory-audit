@@ -46,6 +46,7 @@ export function App() {
     () => sessionStorage.getItem("rwa_society_name") || ""
   );
   const [exportMonths, setExportMonths] = useState<string[]>([]);
+  const [showGuide, setShowGuide] = useState(false);
 
   useEffect(() => {
     sessionStorage.setItem("rwa_screen", screen);
@@ -114,8 +115,52 @@ export function App() {
                 </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setShowGuide((v) => !v)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-600 text-slate-200 hover:bg-slate-800 ml-1"
+            >
+              ? Quick Guide
+            </button>
           </nav>
         </header>
+
+        {showGuide && (
+          <aside
+            aria-label="Quick start guide"
+            className="bg-blue-50 border-b border-blue-200 px-6 py-4 text-xs text-slate-800"
+          >
+            <div className="max-w-5xl mx-auto flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="font-bold text-blue-950 text-sm">3-Minute First-Run Checklist</div>
+                <ol className="list-decimal pl-5 space-y-1">
+                  <li>
+                    <strong>Bank Statements:</strong> Download original digital PDFs from ICICI
+                    NetBanking (Corpus &amp; Operating).
+                  </li>
+                  <li>
+                    <strong>Expense Tracker:</strong> In Google Sheets, click{" "}
+                    <strong>File → Download → Microsoft Excel (.xlsx)</strong> (keep{" "}
+                    <code>Date</code>, <code>Amount</code>, <code>Payment Method</code>,{" "}
+                    <code>Vendor Name</code>, <code>Approved By</code> columns).
+                  </li>
+                  <li>
+                    <strong>Receipts Folder:</strong> Download &amp; unzip <code>All Bills</code>{" "}
+                    from Google Drive (with monthly folders <code>April/</code>, <code>May/</code>
+                    ...). Put Corporate Credit Card statement PDFs inside the relevant month folder.
+                  </li>
+                </ol>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGuide(false)}
+                className="px-3 py-1 rounded border border-blue-300 bg-white text-blue-900 font-semibold"
+              >
+                Close Guide
+              </button>
+            </div>
+          </aside>
+        )}
 
         <div className="flex-1">
           {screen === "home" && (

@@ -187,3 +187,47 @@ def test_excel_tab2_does_not_double_sum_split_bank_debits_and_static_ui_mounts(t
     r = client.get("/")
     assert r.status_code == 200
     assert "RWA UI" in r.text
+
+
+def test_day1_onboarding_amount_inr_header_nested_drive_bills_and_3slot_import(tmp_path: Path):
+    from rwa_audit.parsers.bills_scanner import scan_bills_folder
+
+    # 1. Nested Google Drive zip layout: All Bills/All Bills/April/ + skipped .heic
+    bills_root = tmp_path / "All Bills"
+    nested_apr = bills_root / "All Bills" / "April"
+    nested_apr.mkdir(parents=True)
+    (nested_apr / "receipt1.jpg").write_bytes(b"\xff\xd8\xff\xe0jpg1")
+    (nested_apr / "iphone_photo.heic").write_bytes(b"fakeheic")
+
+    # 2. Tracker with "Amount (₹)" header + full timestamp date
+    tracker_csv = tmp_path / "sheet_export.csv"
+    tracker_csv.write_text(
+        "Date,Month,Quarter,Category,Subcategory,Description,Amount (₹),Payment Method,Vendor Name,Receipt Number,Approved By\n"
+        "2026-04-05 10:30:00,April,Q2,Utilities,Electricity,Bescom,12500,NEFT,BESCOM,,Treasurer\n",
+        encoding="utf-8",
+    )
+
+    ws_out = tmp_path / "society_workspace"
+    ws_out.mkdir()
+
+    app = create_app(data_dir=tmp_path / "appdata")
+    client = TestClient(app)
+    soc_id = client.post(
+        "/workspaces/open",
+        json={"workspace_dir": str(ws_out), "society_name": "Ramesh RWA", "financial_year": "FY 2026-27"},
+    ).json()["society_id"]
+
+    # 3-slot explicit paths import (files outside ws_out!)
+    imp = client.post(
+        f"/workspaces/{soc_id}/import",
+        json={
+            "tracker_paths": [str(tracker_csv)],
+            "bills_dir": str(bills_root),
+            "fy_start_year": 2026,
+        },
+    )
+    assert imp.status_code == 200
+    data = imp.json()
+    assert data["expense_rows_imported"] == 1
+    assert data["vouchers_added"] == 1
+    assert data["skipped_unsupported_files"] == 1
