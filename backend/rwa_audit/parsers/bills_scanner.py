@@ -18,18 +18,18 @@ _SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 _JUNK_NAMES = {"desktop.ini", ".ds_store", "thumbs.db"}
 
 _MONTH_PATTERNS: list[tuple[re.Pattern[str], int]] = [
-    (re.compile(r"jan(?:uary)?", re.I), 1),
-    (re.compile(r"feb(?:ruary)?", re.I), 2),
-    (re.compile(r"mar(?:ch)?", re.I), 3),
-    (re.compile(r"apr(?:il)?", re.I), 4),
-    (re.compile(r"may", re.I), 5),
-    (re.compile(r"jun(?:e)?", re.I), 6),
-    (re.compile(r"jul(?:y)?", re.I), 7),
-    (re.compile(r"aug(?:ust)?", re.I), 8),
-    (re.compile(r"sep(?:t(?:ember)?)?", re.I), 9),
-    (re.compile(r"oct(?:ober)?", re.I), 10),
-    (re.compile(r"nov(?:e[mn]ber)?", re.I), 11),
-    (re.compile(r"dec(?:ember)?", re.I), 12),
+    (re.compile(r"(?<![a-z])jan(?:uary)?(?![a-z])", re.I), 1),
+    (re.compile(r"(?<![a-z])feb(?:ruary)?(?![a-z])", re.I), 2),
+    (re.compile(r"(?<![a-z])mar(?:ch)?(?![a-z])", re.I), 3),
+    (re.compile(r"(?<![a-z])apr(?:il)?(?![a-z])", re.I), 4),
+    (re.compile(r"(?<![a-z])may(?![a-z])", re.I), 5),
+    (re.compile(r"(?<![a-z])jun(?:e)?(?![a-z])", re.I), 6),
+    (re.compile(r"(?<![a-z])jul(?:y)?(?![a-z])", re.I), 7),
+    (re.compile(r"(?<![a-z])aug(?:ust)?(?![a-z])", re.I), 8),
+    (re.compile(r"(?<![a-z])sep(?:t(?:ember)?)?(?![a-z])", re.I), 9),
+    (re.compile(r"(?<![a-z])oct(?:ober)?(?![a-z])", re.I), 10),
+    (re.compile(r"(?<![a-z])nov(?:e[mn]ber)?(?![a-z])", re.I), 11),
+    (re.compile(r"(?<![a-z])dec(?:ember)?(?![a-z])", re.I), 12),
 ]
 
 _AMOUNT_RE = re.compile(

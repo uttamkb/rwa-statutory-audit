@@ -1,136 +1,419 @@
-import React, { useState } from "react";
-import { formatInrFromPaise } from "../api/client";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  formatDisplayDate,
+  formatInrFromPaise,
+  formatMatchTier,
+  isNonExpenseMatchTier,
+} from "../api/client";
+import { ArrowUpDown, RotateCcw, Unlink } from "lucide-react";
 
 interface Props {
   title: string;
   rows: any[];
   kind: "unrecorded" | "unmatched" | "matched";
+  unmatchedExpensesPool?: any[];
   selectedExpenseId: number | null;
-  onSelectExpense: (id: number, label: string) => void;
-  onResolveBankDebit?: (bankTxnId: number, resolutionType: string, note: string) => Promise<void>;
+  onSelectExpense: (id: number, label: string, voucherId?: number | null) => void;
+  onResolveBankDebit?: (
+    bankTxnId: number,
+    resolutionType: string,
+    note: string,
+    linkedId?: number
+  ) => Promise<void>;
+  onRevertOverride?: (overrideId: number) => Promise<void>;
+  onUnlinkVoucher?: (expenseEntryId: number) => Promise<void>;
 }
+
+const RESOLUTION_HELP: Record<string, string> = {
+  MATCH_REGISTER: "Links this bank debit directly to an existing unmatched row in your Expense Tracker.",
+  NON_EXPENSE_TRANSFER: "Marks this outflow as a non-expense (e.g., FD creation, refundable deposit, CC top-up).",
+  INTERNAL_TRANSFER: "Marks this outflow as an inter-account transfer between society bank accounts.",
+  VERIFIED_EXCEPTION: "Acknowledges this gap on the Treasurer Action List to be entered in the tracker.",
+};
 
 export const ExceptionTable: React.FC<Props> = ({
   title,
   rows,
   kind,
+  unmatchedExpensesPool = [],
   selectedExpenseId,
   onSelectExpense,
   onResolveBankDebit,
+  onRevertOverride,
+  onUnlinkVoucher,
 }) => {
   const [query, setQuery] = useState("");
-  const [resolvingId, setResolvingId] = useState<number | null>(null);
-  const [note, setNote] = useState("");
-  const [resType, setResType] = useState("NON_EXPENSE_TRANSFER");
+  const [missingReceiptOnly, setMissingReceiptOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<"date" | "amount">("date");
+  const [sortAsc, setSortAsc] = useState(true);
 
-  const filtered = rows.filter((r) =>
-    JSON.stringify(r).toLowerCase().includes(query.toLowerCase())
+  const [resolvingRow, setResolvingRow] = useState<any | null>(null);
+  const [resType, setResType] = useState("NON_EXPENSE_TRANSFER");
+  const [linkedExpId, setLinkedExpId] = useState<string>("");
+  const [note, setNote] = useState("");
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const noteInputRef = useRef<HTMLInputElement>(null);
+
+  // Reset transient UI state whenever tab or month rows change (Fixes F6)
+  useEffect(() => {
+    setQuery("");
+    setMissingReceiptOnly(false);
+    setResolvingRow(null);
+    setFormError("");
+    setNote("");
+    setLinkedExpId("");
+  }, [kind, title]);
+
+  useEffect(() => {
+    if (resolvingRow) {
+      noteInputRef.current?.focus();
+    }
+  }, [resolvingRow]);
+
+  const filteredAndSorted = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const qDigits = q.replace(/[₹,\s]/g, "");
+
+    const list = rows.filter((r) => {
+      if (kind === "matched" && missingReceiptOnly) {
+        if (r.voucher_code || isNonExpenseMatchTier(r.match_tier, r.status)) return false;
+      }
+      if (!q) return true;
+      const amt = kind === "unmatched" ? r.amount_paise : r.debit_paise || r.amount_paise || 0;
+      const inrText = formatInrFromPaise(amt).toLowerCase();
+      const plainRupees = (amt / 100).toFixed(2);
+      const wholeRupees = String(Math.round(amt / 100));
+      const haystack = [
+        r.txn_date,
+        r.bank_date,
+        r.txn_id,
+        r.fund_type,
+        r.narration,
+        r.vendor_name,
+        r.category,
+        r.description,
+        r.payment_method,
+        r.approved_by,
+        r.voucher_code,
+        formatMatchTier(r.match_tier || ""),
+        inrText,
+        plainRupees,
+        wholeRupees,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q) || (qDigits.length >= 2 && (plainRupees.includes(qDigits) || wholeRupees.includes(qDigits)));
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "amount") {
+        const av = kind === "unmatched" ? a.amount_paise : a.debit_paise || a.amount_paise || 0;
+        const bv = kind === "unmatched" ? b.amount_paise : b.debit_paise || b.amount_paise || 0;
+        return sortAsc ? av - bv : bv - av;
+      }
+      const ad = a.txn_date || a.bank_date || "";
+      const bd = b.txn_date || b.bank_date || "";
+      return sortAsc ? ad.localeCompare(bd) : bd.localeCompare(ad);
+    });
+  }, [rows, query, kind, missingReceiptOnly, sortBy, sortAsc]);
+
+  const totalPaise = useMemo(
+    () =>
+      filteredAndSorted.reduce(
+        (acc, r) => acc + (kind === "unmatched" ? r.amount_paise : r.debit_paise || r.amount_paise || 0),
+        0
+      ),
+    [filteredAndSorted, kind]
   );
 
+  function toggleSort(col: "date" | "amount") {
+    if (sortBy === col) {
+      setSortAsc((v) => !v);
+    } else {
+      setSortBy(col);
+      setSortAsc(col === "date");
+    }
+  }
+
   async function submitResolution() {
-    if (resolvingId === null || !onResolveBankDebit) return;
-    await onResolveBankDebit(resolvingId, resType, note);
-    setResolvingId(null);
-    setNote("");
+    if (!resolvingRow || !onResolveBankDebit) return;
+    if (!note.trim()) {
+      setFormError("Please enter a short audit note before saving.");
+      return;
+    }
+    if (resType === "MATCH_REGISTER" && !linkedExpId) {
+      setFormError("Select the matching Expense Tracker entry to link.");
+      return;
+    }
+    setFormError("");
+    setSubmitting(true);
+    try {
+      const apiResType = resType === "MATCH_REGISTER" ? "MATCHED" : resType;
+      await onResolveBankDebit(
+        resolvingRow.id,
+        apiResType,
+        note.trim(),
+        resType === "MATCH_REGISTER" ? Number(linkedExpId) : undefined
+      );
+      setResolvingRow(null);
+      setNote("");
+      setLinkedExpId("");
+    } catch (err: any) {
+      setFormError(err.message || "Failed to save override.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
     <div className="border border-slate-200 rounded-xl bg-white overflow-hidden">
-      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-4 bg-slate-50">
-        <h3 className="text-sm font-semibold text-slate-800">
-          {title} <span className="text-slate-500 font-normal">({filtered.length})</span>
-        </h3>
+      <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+        <div className="flex items-center gap-3">
+          <h3 className="text-sm font-semibold text-slate-900">
+            {title}{" "}
+            <span className="text-slate-600 font-normal tabular-nums">
+              ({filteredAndSorted.length})
+            </span>
+          </h3>
+          {kind === "matched" && (
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={missingReceiptOnly}
+                onChange={(e) => setMissingReceiptOnly(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Missing Receipt only
+            </label>
+          )}
+        </div>
+
         <input
+          aria-label={`Filter ${title}`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter by vendor, narration, amount..."
-          className="text-xs px-3 py-1.5 border border-slate-300 rounded-lg w-64 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          placeholder="Search vendor, narration, or ₹ amount..."
+          className="text-xs px-3 py-1.5 border border-slate-300 rounded-lg flex-1 min-w-[200px] max-w-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
         />
       </div>
 
-      <div className="overflow-x-auto max-h-[520px]">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-100 text-slate-600 sticky top-0">
+      <div className="overflow-x-auto max-h-[540px]">
+        <table aria-label={title} className="w-full text-left text-xs">
+          <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
             <tr>
-              <th className="px-3 py-2">Date</th>
-              <th className="px-3 py-2">{kind === "unmatched" ? "Vendor / Category" : "Fund / Narration"}</th>
-              <th className="px-3 py-2 text-right">Amount</th>
-              <th className="px-3 py-2">Status / Voucher</th>
-              <th className="px-3 py-2 text-right">Action</th>
+              <th scope="col" className="px-3 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSort("date")}
+                  className="inline-flex items-center gap-1 font-semibold hover:text-slate-900"
+                >
+                  Date <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </th>
+              <th scope="col" className="px-3 py-2.5">
+                {kind === "unmatched" ? "Expense Entry (Vendor / Category)" : "Bank Transaction"}
+              </th>
+              {kind === "matched" && (
+                <th scope="col" className="px-3 py-2.5">
+                  Matched Register Entry
+                </th>
+              )}
+              <th scope="col" className="px-3 py-2.5 text-right">
+                <button
+                  type="button"
+                  onClick={() => toggleSort("amount")}
+                  className="inline-flex items-center gap-1 font-semibold hover:text-slate-900"
+                >
+                  Amount <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </th>
+              <th scope="col" className="px-3 py-2.5">
+                Status / Receipt
+              </th>
+              <th scope="col" className="px-3 py-2.5 text-right">
+                Action
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtered.map((r) => {
-              const expId = kind === "matched" ? r.expense_entry_id : kind === "unmatched" ? r.id : null;
+            {filteredAndSorted.map((r) => {
+              const expId =
+                kind === "matched" ? r.expense_entry_id : kind === "unmatched" ? r.id : null;
               const isSelected = expId !== null && expId === selectedExpenseId;
+              const isResolving = resolvingRow?.id === r.id && kind === "unrecorded";
               const amt = kind === "unmatched" ? r.amount_paise : r.debit_paise || r.amount_paise || 0;
+              const nonExp = kind === "matched" && isNonExpenseMatchTier(r.match_tier, r.status);
+              const pmLower = (r.payment_method || "").toLowerCase();
+              const isBridgedMethod = pmLower.includes("credit") || pmLower.includes("cash");
+
               return (
                 <tr
                   key={r.match_id || r.id}
-                  className={isSelected ? "bg-blue-50" : "hover:bg-slate-50"}
+                  aria-selected={isSelected || isResolving}
+                  className={
+                    isResolving
+                      ? "bg-amber-50"
+                      : isSelected
+                      ? "bg-blue-50"
+                      : "hover:bg-slate-50"
+                  }
                 >
-                  <td className="px-3 py-2 whitespace-nowrap font-mono">
-                    {r.txn_date || r.bank_date}
+                  <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-slate-700">
+                    {formatDisplayDate(r.txn_date || r.bank_date)}
                   </td>
-                  <td className="px-3 py-2 max-w-[320px]">
+
+                  <td className="px-3 py-2.5 max-w-[280px]">
                     {kind === "unmatched" ? (
                       <>
-                        <div className="font-medium text-slate-800">{r.vendor_name || "(No vendor)"}</div>
-                        <div className="text-slate-500 truncate">{r.category} — {r.description}</div>
+                        <div className="font-semibold text-slate-900">
+                          {r.vendor_name || "(No vendor)"}
+                          {r.source_row_no ? (
+                            <span className="ml-1.5 text-slate-500 font-normal">
+                              Row #{r.source_row_no}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="text-slate-600 truncate">
+                          {r.category} — {r.description}
+                        </div>
                       </>
                     ) : (
                       <>
-                        <span className="inline-block px-1.5 py-0.5 rounded bg-slate-200 text-[10px] font-semibold mr-1.5">
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[11px] font-semibold mr-1.5">
                           {r.fund_type || "BANK"}
                         </span>
-                        <span className="text-slate-800 break-words">{r.narration}</span>
+                        <span className="text-slate-900 break-words">{r.narration}</span>
                       </>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono font-semibold whitespace-nowrap">
+
+                  {kind === "matched" && (
+                    <td className="px-3 py-2.5 max-w-[240px]">
+                      {r.expense_entry_id ? (
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {r.vendor_name || "(No vendor)"}{" "}
+                            <span className="font-normal text-slate-600">
+                              (Row #{r.source_row_no})
+                            </span>
+                          </div>
+                          <div className="text-slate-600 truncate">
+                            {r.category} · {r.description}
+                          </div>
+                          {r.tds_paise > 0 && (
+                            <div className="text-indigo-700 font-medium tabular-nums">
+                              Gross {formatInrFromPaise(r.amount_paise)} · TDS{" "}
+                              {formatInrFromPaise(r.tds_paise)}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-600 italic">{r.notes || "Bank-side classification"}</span>
+                      )}
+                    </td>
+                  )}
+
+                  <td className="px-3 py-2.5 text-right tabular-nums font-semibold whitespace-nowrap text-slate-900">
                     {formatInrFromPaise(amt)}
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap">
+
+                  <td className="px-3 py-2.5 whitespace-nowrap">
                     {kind === "matched" ? (
                       <div className="flex flex-col gap-0.5">
-                        <span className="text-emerald-700 font-medium">{r.match_tier}</span>
-                        <span className="text-[11px] text-slate-500">
-                          {r.voucher_code ? `Receipt: ${r.voucher_code}` : "Receipt Missing"}
+                        <span className="text-emerald-800 font-semibold">
+                          {formatMatchTier(r.match_tier)}
+                        </span>
+                        <span className="text-slate-600">
+                          {nonExp
+                            ? "N/A (Transfer / Settlement)"
+                            : r.voucher_code
+                            ? `Receipt: ${r.voucher_code}`
+                            : "Receipt Missing"}
                         </span>
                       </div>
                     ) : kind === "unrecorded" ? (
-                      <span className="text-rose-700 font-semibold">Unrecorded Outflow</span>
+                      <span className="text-rose-800 font-semibold">Unrecorded Outflow</span>
+                    ) : isBridgedMethod ? (
+                      <span className="text-blue-800 font-medium">
+                        Bridged ({r.payment_method})
+                      </span>
                     ) : (
-                      <span className="text-amber-700">{r.payment_method || "Unmatched"}</span>
+                      <span className="text-amber-900 font-medium">
+                        {r.payment_method || "Unmatched"}
+                      </span>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
-                    {kind === "unrecorded" && onResolveBankDebit && (
-                      <button
-                        onClick={() => setResolvingId(r.id)}
-                        className="px-2.5 py-1 rounded bg-slate-800 text-white hover:bg-slate-700"
-                      >
-                        Resolve
-                      </button>
-                    )}
-                    {expId && (
-                      <button
-                        onClick={() =>
-                          onSelectExpense(expId, r.vendor_name || `Row #${r.source_row_no || expId}`)
-                        }
-                        className="px-2.5 py-1 rounded border border-blue-600 text-blue-700 hover:bg-blue-50"
-                      >
-                        {isSelected ? "Selected" : "Attach Bill"}
-                      </button>
-                    )}
+
+                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1.5">
+                      {kind === "unrecorded" && onResolveBankDebit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResolvingRow(r);
+                            setFormError("");
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-slate-900 text-white font-medium hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                        >
+                          Resolve
+                        </button>
+                      )}
+                      {kind === "matched" && r.override_id && onRevertOverride && (
+                        <button
+                          type="button"
+                          onClick={() => onRevertOverride(r.override_id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-300 text-rose-800 hover:bg-rose-50"
+                          title="Revert manual override"
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" /> Undo
+                        </button>
+                      )}
+                      {expId && !nonExp && (
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() =>
+                            onSelectExpense(
+                              expId,
+                              r.vendor_name || `Row #${r.source_row_no || expId}`,
+                              r.voucher_id
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-md border font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                            isSelected
+                              ? "border-blue-700 bg-blue-600 text-white"
+                              : "border-blue-600 text-blue-800 hover:bg-blue-50"
+                          }`}
+                        >
+                          {isSelected
+                            ? "Selected"
+                            : r.voucher_code
+                            ? "View / Change Bill"
+                            : "Attach Bill"}
+                        </button>
+                      )}
+                      {kind === "matched" && r.voucher_code && expId && onUnlinkVoucher && (
+                        <button
+                          type="button"
+                          aria-label={`Unlink receipt ${r.voucher_code}`}
+                          onClick={() => onUnlinkVoucher(expId)}
+                          className="p-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                          title="Unlink receipt"
+                        >
+                          <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               );
             })}
-            {filtered.length === 0 && (
+            {filteredAndSorted.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                  No items in this view.
+                <td colSpan={kind === "matched" ? 6 : 5} className="px-4 py-8 text-center text-slate-600">
+                  No items match the current view.
                 </td>
               </tr>
             )}
@@ -138,35 +421,106 @@ export const ExceptionTable: React.FC<Props> = ({
         </table>
       </div>
 
-      {resolvingId !== null && (
-        <div className="p-4 border-t border-slate-200 bg-amber-50 flex flex-wrap items-center gap-3">
-          <select
-            value={resType}
-            onChange={(e) => setResType(e.target.value)}
-            className="text-xs px-2.5 py-1.5 rounded border border-slate-300 bg-white"
-          >
-            <option value="NON_EXPENSE_TRANSFER">Mark as Non-Expense Transfer</option>
-            <option value="INTERNAL_TRANSFER">Mark as Internal Transfer</option>
-            <option value="VERIFIED_EXCEPTION">Acknowledge for Treasurer Entry</option>
-          </select>
-          <input
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Auditor note..."
-            className="text-xs px-2.5 py-1.5 rounded border border-slate-300 bg-white flex-1 min-w-[180px]"
-          />
-          <button
-            onClick={submitResolution}
-            className="text-xs px-3 py-1.5 rounded bg-emerald-600 text-white font-medium hover:bg-emerald-700"
-          >
-            Save Override
-          </button>
-          <button
-            onClick={() => setResolvingId(null)}
-            className="text-xs px-3 py-1.5 rounded border border-slate-300 bg-white"
-          >
-            Cancel
-          </button>
+      {/* Filtered Total Footer (F21) */}
+      <div className="px-4 py-2 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs text-slate-700">
+        <span>Showing {filteredAndSorted.length} row(s)</span>
+        <span className="font-semibold tabular-nums text-slate-900">
+          Total: {formatInrFromPaise(totalPaise)}
+        </span>
+      </div>
+
+      {/* Inline Resolution Drawer (Fixes F6, F8, F18, F25) */}
+      {kind === "unrecorded" && resolvingRow && (
+        <div
+          role="region"
+          aria-label="Resolve unrecorded bank debit"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setResolvingRow(null);
+          }}
+          className="p-4 border-t border-amber-300 bg-amber-50 space-y-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-amber-950">
+              Resolving: {formatDisplayDate(resolvingRow.txn_date)} ·{" "}
+              <span className="tabular-nums">{formatInrFromPaise(resolvingRow.debit_paise)}</span> ·{" "}
+              <span className="font-normal">{resolvingRow.narration}</span>
+            </div>
+            <span className="text-amber-900">Press Esc to cancel</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label htmlFor="res-type-select" className="sr-only">
+              Resolution type
+            </label>
+            <select
+              id="res-type-select"
+              value={resType}
+              onChange={(e) => setResType(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900"
+            >
+              <option value="MATCH_REGISTER">Match to Register Entry</option>
+              <option value="NON_EXPENSE_TRANSFER">Mark as Non-Expense Transfer</option>
+              <option value="INTERNAL_TRANSFER">Mark as Internal Transfer</option>
+              <option value="VERIFIED_EXCEPTION">Acknowledge for Treasurer Entry</option>
+            </select>
+
+            {resType === "MATCH_REGISTER" && (
+              <>
+                <label htmlFor="res-expense-select" className="sr-only">
+                  Matching register entry
+                </label>
+                <select
+                  id="res-expense-select"
+                  value={linkedExpId}
+                  onChange={(e) => setLinkedExpId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 max-w-sm"
+                >
+                  <option value="">-- Select unmatched register entry --</option>
+                  {unmatchedExpensesPool.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      Row #{e.source_row_no} · {formatDisplayDate(e.txn_date)} ·{" "}
+                      {formatInrFromPaise(e.amount_paise)} · {e.vendor_name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            <label htmlFor="res-note-input" className="sr-only">
+              Auditor note
+            </label>
+            <input
+              id="res-note-input"
+              ref={noteInputRef}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Required audit note (e.g. FD renewal / approved by MC)..."
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white flex-1 min-w-[200px]"
+            />
+
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={submitResolution}
+              className="px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-50"
+            >
+              {submitting ? "Saving..." : "Save Override"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setResolvingRow(null)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <p className="text-amber-950">{RESOLUTION_HELP[resType]}</p>
+          {formError && (
+            <div role="alert" className="text-rose-800 font-semibold">
+              {formError}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -13,6 +13,14 @@ declare global {
 export function resolveApiBaseUrl(bridge?: DesktopBridge): string {
   const fromBridge = bridge?.getApiBaseUrl?.();
   if (fromBridge) return fromBridge.replace(/\/$/, "");
+  if (
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(window.location.origin) &&
+    window.location.port !== "5173"
+  ) {
+    return window.location.origin;
+  }
   return "http://127.0.0.1:8000";
 }
 
@@ -37,11 +45,66 @@ export function formatInrFromPaise(paise: number): string {
   return `${sign}₹${grouped}.${String(rem).padStart(2, "0")}`;
 }
 
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function formatMonthLabel(monthKey: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey || "");
+  if (!m) return monthKey || "—";
+  const idx = Number(m[2]) - 1;
+  return `${MONTH_NAMES[idx] ?? m[2]} ${m[1]}`;
+}
+
+export function formatDisplayDate(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || "");
+  if (!m) return isoDate || "—";
+  const idx = Number(m[2]) - 1;
+  return `${m[3]} ${MONTH_NAMES[idx] ?? m[2]} ${m[1]}`;
+}
+
+const TIER_LABELS: Record<string, string> = {
+  TIER1_EXACT: "Exact Match",
+  TIER2_WINDOW: "Date-Window Match",
+  TIER3_SPLIT_CC: "Split / Card Match",
+  TIER3_TDS_NET: "Net-of-TDS Match",
+  CROSS_MONTH_TIMING: "Cross-Month Timing",
+  INTERNAL_TRANSFER: "Internal Transfer",
+  REVERSAL: "Auto-Reversal",
+  NON_EXPENSE_FD: "Fixed Deposit Transfer",
+  PETTY_CASH: "Petty Cash Withdrawal",
+  TDS_CHALLAN: "TDS Challan Remittance",
+  MANUAL_OVERRIDE: "Auditor Override",
+};
+
+export function formatMatchTier(tier: string): string {
+  return TIER_LABELS[tier] || tier;
+}
+
+export function isNonExpenseMatchTier(tier: string, status: string): boolean {
+  return (
+    ["INTERNAL_TRANSFER", "REVERSAL", "NON_EXPENSE_FD", "PETTY_CASH", "TDS_CHALLAN"].includes(tier) ||
+    ["CC_BILL_PAYMENT", "NON_EXPENSE_TRANSFER", "INTERNAL_TRANSFER"].includes(status)
+  );
+}
+
+function parseErrorMessage(raw: string, status: number): string {
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.detail === "string") return parsed.detail;
+  } catch {
+    // plain text
+  }
+  if (status === 422) return `Statement balance verification failed: ${raw}`;
+  if (status === 404) return `Requested record was not found (${raw || "404"}).`;
+  return raw || `Request failed (HTTP ${status}). Verify the local audit engine is running.`;
+}
+
 export class AuditApiClient {
   readonly baseUrl: string;
 
   constructor(baseUrl?: string) {
-    this.baseUrl = (baseUrl || resolveApiBaseUrl(typeof window !== "undefined" ? window.desktopBridge : undefined)).replace(/\/$/, "");
+    this.baseUrl = (
+      baseUrl || resolveApiBaseUrl(typeof window !== "undefined" ? window.desktopBridge : undefined)
+    ).replace(/\/$/, "");
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -51,7 +114,7 @@ export class AuditApiClient {
     });
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(text || `HTTP ${res.status}`);
+      throw new Error(parseErrorMessage(text, res.status));
     }
     return res.json() as Promise<T>;
   }
@@ -60,11 +123,16 @@ export class AuditApiClient {
     return this.request<{ status: string; version: string }>("/health");
   }
 
+  listWorkspaces() {
+    return this.request<{ workspaces: Array<Record<string, any>> }>("/workspaces");
+  }
+
   openWorkspace(payload: {
     workspace_dir: string;
     society_name: string;
     financial_year: string;
     opening_petty_cash_inr: number;
+    approval_threshold_inr?: number;
   }) {
     return this.request<{
       society_id: number;
@@ -73,7 +141,11 @@ export class AuditApiClient {
     }>("/workspaces/open", { method: "POST", body: JSON.stringify(payload) });
   }
 
-  importWorkspace(societyId: number, pdfPasswords: Record<string, string> = {}) {
+  importWorkspace(
+    societyId: number,
+    pdfPasswords: Record<string, string> = {},
+    fyStartYear = 2026
+  ) {
     return this.request<{
       bank_statements: any[];
       expense_rows_imported: number;
@@ -83,8 +155,15 @@ export class AuditApiClient {
       password_required_files: string[];
     }>(`/workspaces/${societyId}/import`, {
       method: "POST",
-      body: JSON.stringify({ pdf_passwords: pdfPasswords }),
+      body: JSON.stringify({ pdf_passwords: pdfPasswords, fy_start_year: fyStartYear }),
     });
+  }
+
+  reconcileAll(societyId: number) {
+    return this.request<{ months_reconciled: string[]; results: any[] }>(
+      `/workspaces/${societyId}/reconcile-all`,
+      { method: "POST" }
+    );
   }
 
   listMonths(societyId: number) {
@@ -94,7 +173,11 @@ export class AuditApiClient {
         bank_debits_count: number;
         bank_debits_paise: number;
         unrecorded_count: number;
+        unrecorded_paise: number;
         vouchers_count: number;
+        vouched_count: number;
+        findings_count: number;
+        reconciled: boolean;
       }>;
     }>(`/workspaces/${societyId}/months`);
   }
@@ -115,6 +198,17 @@ export class AuditApiClient {
       unmatched_expenses: any[];
       vouchers: any[];
       findings: any[];
+      bridges: {
+        cc_bill_payments_paise: number;
+        cc_register_swipes_paise: number;
+        cc_variance_paise: number;
+        petty_cash_opening_paise: number;
+        petty_cash_withdrawals_paise: number;
+        petty_cash_expenses_paise: number;
+        petty_cash_closing_paise: number;
+        tds_deducted_paise: number;
+        tds_challans_paise: number;
+      };
     }>(`/workspaces/${societyId}/months/${monthKey}`);
   }
 
@@ -135,8 +229,26 @@ export class AuditApiClient {
     );
   }
 
+  revertOverride(societyId: number, overrideId: number) {
+    return this.request<{ status: string; month_key: string }>(
+      `/workspaces/${societyId}/overrides/${overrideId}`,
+      { method: "DELETE" }
+    );
+  }
+
+  unlinkVoucher(societyId: number, expenseEntryId: number) {
+    return this.request<{ status: string }>(`/workspaces/${societyId}/vouchers/unlink`, {
+      method: "POST",
+      body: JSON.stringify({ expense_entry_id: expenseEntryId }),
+    });
+  }
+
   voucherFileUrl(societyId: number, voucherId: number): string {
     return `${this.baseUrl}/workspaces/${societyId}/vouchers/${voucherId}/file`;
+  }
+
+  exportDownloadUrl(societyId: number, filename: string): string {
+    return `${this.baseUrl}/workspaces/${societyId}/exports/${encodeURIComponent(filename)}`;
   }
 
   exportPack(societyId: number, months: string[]) {
@@ -144,6 +256,9 @@ export class AuditApiClient {
       stitched: any;
       excel_path: string;
       report_path: string;
+      excel_filename: string;
+      report_filename: string;
+      report_markdown: string;
       output_dir: string;
     }>(`/workspaces/${societyId}/export`, {
       method: "POST",

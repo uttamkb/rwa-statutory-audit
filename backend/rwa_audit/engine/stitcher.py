@@ -111,6 +111,75 @@ def apply_override(
     return int(ov_id)
 
 
+def delete_override(conn: sqlite3.Connection, society_id: int, override_id: int) -> str:
+    """Remove a manual override and return its month_key so the caller can re-reconcile."""
+    ov = conn.execute(
+        "SELECT * FROM monthly_overrides WHERE id = ? AND society_id = ?",
+        (override_id, society_id),
+    ).fetchone()
+    if not ov:
+        raise ValueError(f"Override id={override_id} not found")
+    month_key = ov["month_key"]
+    if ov["target_type"] == "BANK_TXN":
+        b = conn.execute(
+            """
+            SELECT bt.id FROM bank_transactions bt
+            JOIN bank_accounts ba ON ba.id = bt.account_id
+            WHERE ba.society_id = ? AND bt.content_key = ?
+            """,
+            (society_id, ov["target_content_key"]),
+        ).fetchone()
+        if b:
+            conn.execute(
+                "DELETE FROM reconciliation_matches WHERE society_id = ? AND bank_txn_id = ? AND match_tier = 'MANUAL_OVERRIDE'",
+                (society_id, b["id"]),
+            )
+            conn.execute(
+                "UPDATE bank_transactions SET classification = 'UNMATCHED' WHERE id = ?",
+                (b["id"],),
+            )
+    elif ov["target_type"] == "EXPENSE_VOUCHER":
+        e = conn.execute(
+            "SELECT id FROM expense_entries WHERE society_id = ? AND content_key = ?",
+            (society_id, ov["target_content_key"]),
+        ).fetchone()
+        if e:
+            conn.execute(
+                "UPDATE reconciliation_matches SET voucher_id = NULL WHERE society_id = ? AND expense_entry_id = ?",
+                (society_id, e["id"]),
+            )
+            conn.execute(
+                "DELETE FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id = ? AND bank_txn_id IS NULL AND voucher_id IS NULL",
+                (society_id, e["id"]),
+            )
+    conn.execute("DELETE FROM monthly_overrides WHERE id = ?", (override_id,))
+    conn.commit()
+    return month_key
+
+
+def unlink_voucher(conn: sqlite3.Connection, society_id: int, expense_entry_id: int) -> None:
+    """Unlink any voucher attached to an expense entry and remove its EXPENSE_VOUCHER override."""
+    e = conn.execute(
+        "SELECT content_key FROM expense_entries WHERE id = ? AND society_id = ?",
+        (expense_entry_id, society_id),
+    ).fetchone()
+    if not e:
+        raise ValueError(f"Expense entry id={expense_entry_id} not found")
+    conn.execute(
+        "DELETE FROM monthly_overrides WHERE society_id = ? AND target_type = 'EXPENSE_VOUCHER' AND target_content_key = ?",
+        (society_id, e["content_key"]),
+    )
+    conn.execute(
+        "UPDATE reconciliation_matches SET voucher_id = NULL WHERE society_id = ? AND expense_entry_id = ?",
+        (society_id, expense_entry_id),
+    )
+    conn.execute(
+        "DELETE FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id = ? AND bank_txn_id IS NULL AND voucher_id IS NULL",
+        (society_id, expense_entry_id),
+    )
+    conn.commit()
+
+
 def stitch_period(
     conn: sqlite3.Connection, society_id: int, months: list[str]
 ) -> dict:
