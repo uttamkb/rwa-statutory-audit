@@ -50,7 +50,10 @@ def test_gdrive_auth_manager_redacts_secrets_and_sets_0600(tmp_path: Path):
     cfg_path = tmp_path / "gdrive_client_config.json"
     assert cfg_path.exists()
     mode = stat.S_IMODE(os.stat(cfg_path).st_mode)
-    assert mode == 0o600
+    if os.name == "nt":
+        assert mode & stat.S_IREAD
+    else:
+        assert mode == 0o600
 
     st1 = mgr.status()
     assert st1["client_configured"] is True
