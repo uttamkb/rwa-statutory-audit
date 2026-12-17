@@ -261,7 +261,7 @@
 
   <h2>5. Exporting the Statutory Audit Pack</h2>
   <ol>
-    <li>Click <strong>3. Export Pack</strong> in the top bar (or <strong>Stitch &amp; Export Audit Pack →</strong>).</li>
+    <li>Click <strong>4. Export Pack</strong> in the top bar (or <strong>Stitch &amp; Export Audit Pack →</strong>).</li>
     <li>Confirm the months checked and click <strong>Stitch Period &amp; Generate Statutory Audit Pack</strong>. Cross-month timing differences (e.g., paid 30 Apr, booked 01 May) are resolved automatically.</li>
     <li>Review the <strong>Management-Letter Report Preview</strong> inside the app, then click <strong>Open Output Folder</strong> (or Download).</li>
   </ol>
@@ -296,13 +296,31 @@
     </tbody>
   </table>
 
-  <h2>7. Pre-Audit Handover Checklist (Before Meeting the CA)</h2>
+  <h2>7. Daily Expense Logger &amp; Excel Register Export (Tab 2)</h2>
+  <p>Instead of editing a spreadsheet manually every day, the Society Manager can record expenses directly inside the app under <strong>2. Log Expense</strong>:</p>
+  <ol>
+    <li>Enter the <strong>Expense Date</strong>, <strong>Amount (₹)</strong>, <strong>Category / Subcategory</strong>, <strong>Payment Method</strong>, <strong>Vendor / Payee</strong>, <strong>Invoice No.</strong>, and <strong>Approved By</strong>.</li>
+    <li>Optionally attach the receipt photo (<code>.jpg/.png</code>) or PDF. The app automatically saves a safe copy into <code>All Bills/&lt;Month&gt;/</code> (without overwriting existing files), assigns a Voucher Code (<code>VCH-YYYY-MM-NNN</code>), and pre-links it to that expense.</li>
+    <li>Click <strong>Export Updated Excel Register (.xlsx)</strong> any time to generate a clean Excel workbook (<code>Expense_tracker_&lt;FY&gt;_AppExport.xlsx</code>) in the exact <code>Expense Entry 2026</code> format for sharing or uploading to Google Sheets.</li>
+  </ol>
+
+  <h2>8. One-Click Society Google Drive Backup &amp; Restore (Tab 5)</h2>
+  <p>To keep a safe off-laptop copy of your audit database, Excel Audit Packs, bank statements, and receipts in the <strong>Society&apos;s own Google Drive</strong> (100% free, zero cloud servers):</p>
+  <ol>
+    <li><strong>Paste Backup Folder URL:</strong> Open your Society&apos;s backup folder in Google Drive (for example, <code>Audit Backups</code>), copy the link from the browser address bar, paste it in <strong>5. Drive Backup → Step 1</strong>, and click <strong>Save Folder Link</strong>.</li>
+    <li><strong>One-Time Society Sign-In:</strong> Enter your Society&apos;s free Google Cloud Desktop OAuth <strong>Client ID</strong> and <strong>Client Secret</strong> once (stored strictly on your computer with restricted <code>0600</code> permissions — never uploaded or shared), then click <strong>Connect Society Google Drive</strong> and sign in with the Society&apos;s official Gmail.</li>
+    <li><strong>Sync Backup Now:</strong> Click <strong>Sync Backup Now</strong> after each monthly close. The app takes an atomic SQLite snapshot and uploads only new or changed files (verified by SHA-256 hash).</li>
+    <li><strong>Restore on a New Laptop:</strong> If the manager&apos;s laptop is replaced, install the app, paste the same Drive folder URL, sign in with the Society Gmail, and click <strong>Restore Latest DB from Drive</strong>.</li>
+  </ol>
+
+  <h2>9. Pre-Audit Handover Checklist (Before Meeting the CA)</h2>
   <ul class="checklist">
     <li><span class="box"></span> Both Corpus and Operating bank statements show <strong>Verified ₹0.00</strong> running-balance variance.</li>
     <li><span class="box"></span> Every item on <strong>Unrecorded Bank Outflows</strong> has been entered in the tracker or resolved with an Auditor Override note.</li>
     <li><span class="box"></span> Any <strong>Fund Separation</strong> findings (routine expenses paid from Corpus) have an MC note or reimbursement plan.</li>
     <li><span class="box"></span> All payments <strong>≥ ₹25,000</strong> have MC / Treasurer sign-off recorded in <code>Approved By</code>.</li>
     <li><span class="box"></span> Monthly receipt folders in <code>All Bills/</code> are packed alongside <code>Statutory_Audit_Pack_&lt;FY&gt;.xlsx</code> for visual vouching.</li>
+    <li><span class="box"></span> Clicked <strong>Sync Backup Now</strong> in <strong>5. Drive Backup</strong> so the Society&apos;s Google Drive holds the latest snapshot.</li>
   </ul>
 </body>
 </html>

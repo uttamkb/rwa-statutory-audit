@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, Callable
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,12 +18,26 @@ from rwa_audit.db import init_db
 from rwa_audit.engine.controls import run_rwa_controls
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
+from rwa_audit.expenses.logger import (
+    DEFAULT_RWA_CATEGORIES,
+    delete_logged_expense,
+    export_expense_register_xlsx,
+    log_expense,
+    update_logged_expense,
+)
 from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.bills_scanner import scan_bills_folder
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
 from rwa_audit.parsers.icici_bank import BalanceMismatchError, IciciBankParser, import_bank_statement
+from rwa_audit.sync.auth import GDriveAuthManager
+from rwa_audit.sync.drive_client import GoogleDriveTransport
+from rwa_audit.sync.engine import (
+    download_and_verify_db_from_drive,
+    sync_workspace_to_drive,
+)
+from rwa_audit.sync.url_parser import extract_drive_folder_id
 
 
 class WorkspaceOpenRequest(BaseModel):
@@ -62,6 +76,29 @@ class ExportRequest(BaseModel):
 
 class UnlinkVoucherRequest(BaseModel):
     expense_entry_id: int
+
+
+class ExpenseUpdateRequest(BaseModel):
+    txn_date: str | None = None
+    category: str | None = None
+    subcategory: str | None = None
+    description: str | None = None
+    amount_inr: float | str | None = None
+    payment_method: str | None = None
+    vendor_name: str | None = None
+    receipt_no: str | None = None
+    approved_by: str | None = None
+    notes: str | None = None
+
+
+class GDriveConfigRequest(BaseModel):
+    folder_url: str | None = None
+    client_id: str | None = None
+    client_secret: str | None = None
+
+
+class GDriveSyncRequest(BaseModel):
+    include_source_files: bool = True
 
 
 def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
@@ -124,7 +161,11 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
     }
 
 
-def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path | None = None,
+    static_dir: Path | None = None,
+    drive_transport_factory: Callable[[Any], Any] | None = None,
+) -> FastAPI:
     app = FastAPI(title="RWA Statutory Audit API", version=__version__)
     app.add_middleware(
         CORSMiddleware,
@@ -138,6 +179,45 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
     db_path = root_data / "rwa_audit.db"
     conn = init_db(db_path)
     db_lock = threading.RLock()
+    auth_mgr = GDriveAuthManager(root_data)
+
+    def _build_drive_transport() -> Any:
+        if drive_transport_factory is not None:
+            return drive_transport_factory(None)
+        try:
+            creds = auth_mgr.get_credentials()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=401,
+                detail=f"Google Drive session expired or revoked ({exc}). Click 'Connect Society Google Drive' to sign in again.",
+            ) from exc
+        if not creds:
+            raise HTTPException(
+                status_code=401,
+                detail="Not connected to Society Google Drive. Click 'Connect Society Google Drive' first.",
+            )
+        return GoogleDriveTransport(creds)
+
+    def _gdrive_status_payload(society_id: int) -> dict[str, Any]:
+        soc = _get_society(society_id)
+        st = auth_mgr.status()
+        history = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM sync_log WHERE society_id = ? ORDER BY id DESC LIMIT 15",
+                (society_id,),
+            )
+        ]
+        manifest_count = conn.execute(
+            "SELECT COUNT(*) FROM sync_manifest WHERE society_id = ?",
+            (society_id,),
+        ).fetchone()[0]
+        return {
+            **st,
+            "drive_folder_id": soc["drive_folder_id"] or "",
+            "tracked_files_count": int(manifest_count),
+            "sync_history": history,
+        }
 
     def _get_society(society_id: int) -> sqlite3.Row:
         soc = conn.execute("SELECT * FROM societies WHERE id = ?", (society_id,)).fetchone()
@@ -317,7 +397,12 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
                     (society_id, mk),
                 ).fetchone()[0]
                 has_matches = conn.execute(
-                    "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
+                    """
+                    SELECT 1 FROM reconciliation_matches
+                    WHERE society_id = ? AND month_key = ?
+                      AND (bank_txn_id IS NOT NULL OR match_tier != 'MANUAL_OVERRIDE')
+                    LIMIT 1
+                    """,
                     (society_id, mk),
                 ).fetchone() is not None
                 reconciled = has_matches or (f_cnt > 0) or (int(dr["cnt"]) == 0)
@@ -624,7 +709,12 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
             # Auto-reconcile any month that has not been reconciled yet (fixes F3!)
             for mk in months:
                 has_rec = conn.execute(
-                    "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
+                    """
+                    SELECT 1 FROM reconciliation_matches
+                    WHERE society_id = ? AND month_key = ?
+                      AND (bank_txn_id IS NOT NULL OR match_tier != 'MANUAL_OVERRIDE')
+                    LIMIT 1
+                    """,
                     (society_id, mk),
                 ).fetchone() is not None
                 if not has_rec:
@@ -659,6 +749,264 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
             if not target.is_file():
                 raise HTTPException(status_code=404, detail="Export file not found")
             return FileResponse(target, filename=target.name)
+
+    @app.get("/workspaces/{society_id}/expenses")
+    def list_expenses(
+        society_id: int,
+        month_key: str | None = None,
+        source: str | None = None,
+    ):
+        with db_lock:
+            _get_society(society_id)
+            clauses = ["ee.society_id = ?"]
+            params: list[Any] = [society_id]
+            if month_key:
+                clauses.append("ee.month_key = ?")
+                params.append(month_key)
+            if source:
+                clauses.append("ee.source = ?")
+                params.append(source)
+            where_sql = " AND ".join(clauses)
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT ee.*,
+                           (SELECT rm.voucher_id FROM reconciliation_matches rm
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_id,
+                           (SELECT v.voucher_code FROM reconciliation_matches rm
+                            JOIN vouchers v ON v.id = rm.voucher_id
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_code,
+                           (SELECT v.file_name FROM reconciliation_matches rm
+                            JOIN vouchers v ON v.id = rm.voucher_id
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_file_name
+                    FROM expense_entries ee
+                    WHERE {where_sql}
+                    ORDER BY ee.txn_date DESC, ee.id DESC
+                    """,
+                    params,
+                )
+            ]
+            return {"expenses": rows, "categories": DEFAULT_RWA_CATEGORIES}
+
+    @app.post("/workspaces/{society_id}/expenses")
+    def create_expense(
+        society_id: int,
+        txn_date: str = Form(...),
+        category: str = Form(...),
+        subcategory: str = Form(""),
+        description: str = Form(""),
+        amount_inr: str = Form(...),
+        payment_method: str = Form("UPI"),
+        vendor_name: str = Form(""),
+        receipt_no: str = Form(""),
+        approved_by: str = Form(""),
+        notes: str = Form(""),
+        receipt: UploadFile | None = File(default=None),
+    ):
+        with db_lock:
+            _get_society(society_id)
+            receipt_bytes: bytes | None = None
+            receipt_filename: str | None = None
+            if receipt is not None and receipt.filename:
+                receipt_bytes = receipt.file.read()
+                receipt_filename = receipt.filename
+            try:
+                result = log_expense(
+                    conn,
+                    society_id,
+                    {
+                        "txn_date": txn_date,
+                        "category": category,
+                        "subcategory": subcategory,
+                        "description": description,
+                        "amount_inr": amount_inr,
+                        "payment_method": payment_method,
+                        "vendor_name": vendor_name,
+                        "receipt_no": receipt_no,
+                        "approved_by": approved_by,
+                        "notes": notes,
+                    },
+                    receipt_bytes=receipt_bytes,
+                    receipt_filename=receipt_filename,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return result
+
+    @app.put("/workspaces/{society_id}/expenses/{expense_id}")
+    def edit_expense(society_id: int, expense_id: int, req: ExpenseUpdateRequest):
+        with db_lock:
+            _get_society(society_id)
+            payload = {k: v for k, v in req.model_dump().items() if v is not None}
+            try:
+                updated = update_logged_expense(conn, society_id, expense_id, payload)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"expense": updated}
+
+    @app.delete("/workspaces/{society_id}/expenses/{expense_id}")
+    def remove_expense(society_id: int, expense_id: int):
+        with db_lock:
+            _get_society(society_id)
+            try:
+                delete_logged_expense(conn, society_id, expense_id)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"status": "deleted", "expense_id": expense_id}
+
+    @app.post("/workspaces/{society_id}/expenses/export-xlsx")
+    def export_expenses_xlsx(society_id: int):
+        with db_lock:
+            soc = _get_society(society_id)
+            out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
+            safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
+            filename = f"Expense_tracker_{safe_fy}_AppExport.xlsx"
+            out_path = export_expense_register_xlsx(conn, society_id, out_dir / filename)
+            return {
+                "excel_path": str(out_path),
+                "filename": filename,
+                "output_dir": str(out_dir),
+            }
+
+    @app.get("/workspaces/{society_id}/gdrive/status")
+    def gdrive_status(society_id: int):
+        with db_lock:
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/config")
+    def gdrive_save_config(society_id: int, req: GDriveConfigRequest):
+        with db_lock:
+            _get_society(society_id)
+            if req.folder_url is not None:
+                raw_url = req.folder_url.strip()
+                if raw_url:
+                    try:
+                        fid = extract_drive_folder_id(raw_url)
+                    except ValueError as exc:
+                        raise HTTPException(status_code=400, detail=str(exc)) from exc
+                else:
+                    fid = ""
+                conn.execute("UPDATE societies SET drive_folder_id = ? WHERE id = ?", (fid, society_id))
+                conn.commit()
+            if req.client_id is not None or req.client_secret is not None:
+                try:
+                    auth_mgr.save_client_config(req.client_id or "", req.client_secret or "")
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/connect")
+    def gdrive_connect(society_id: int):
+        with db_lock:
+            _get_society(society_id)
+        try:
+            auth_mgr.start_oauth_flow(open_browser=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Google sign-in failed: {exc}") from exc
+        with db_lock:
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/disconnect")
+    def gdrive_disconnect(society_id: int):
+        with db_lock:
+            _get_society(society_id)
+            auth_mgr.disconnect()
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/sync")
+    def gdrive_sync(society_id: int, req: GDriveSyncRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            folder_id = (soc["drive_folder_id"] or "").strip()
+            if not folder_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Paste your Society Google Drive backup folder URL and click Save Settings first.",
+                )
+            transport = _build_drive_transport()
+            try:
+                result = sync_workspace_to_drive(
+                    conn,
+                    society_id,
+                    folder_id,
+                    transport,
+                    include_source_files=req.include_source_files,
+                )
+            except Exception as exc:
+                conn.execute(
+                    "INSERT INTO sync_log (society_id, drive_folder_id, files_uploaded, status) VALUES (?, ?, 0, ?)",
+                    (society_id, folder_id, f"FAILED: {str(exc)[:180]}"),
+                )
+                conn.commit()
+                raise HTTPException(status_code=502, detail=f"Google Drive backup failed: {exc}") from exc
+            return result
+
+    @app.post("/workspaces/{society_id}/gdrive/restore")
+    def gdrive_restore(society_id: int):
+        nonlocal conn
+        import os
+        import shutil
+
+        with db_lock:
+            soc = _get_society(society_id)
+            folder_id = (soc["drive_folder_id"] or "").strip()
+            if not folder_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No Google Drive backup folder URL configured for this society.",
+                )
+            soc_name = soc["name"]
+            soc_fy = soc["financial_year"]
+            transport = _build_drive_transport()
+
+            # 1. Download & verify PRAGMA integrity_check BEFORE touching live DB or WAL sidecars
+            tmp_restore = db_path.with_suffix(".restore.tmp")
+            try:
+                verified_path, file_id = download_and_verify_db_from_drive(
+                    folder_id=folder_id,
+                    transport=transport,
+                    staging_path=tmp_restore,
+                    society_name=soc_name,
+                    financial_year=soc_fy,
+                )
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Restore failed: {exc}") from exc
+
+            # 2. Checkpoint & close live DB, remove WAL sidecars, backup previous DB, swap atomically
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except Exception:
+                pass
+            conn.close()
+            for suffix in ("-wal", "-shm"):
+                Path(str(db_path) + suffix).unlink(missing_ok=True)
+            backup_path: Path | None = None
+            if db_path.exists():
+                backup_path = db_path.with_suffix(".pre_restore.bak")
+                shutil.copy2(db_path, backup_path)
+            os.replace(verified_path, db_path)
+            conn = init_db(db_path)
+            restored_workspaces = [dict(r) for r in conn.execute("SELECT * FROM societies ORDER BY id DESC")]
+            return {
+                "status": "RESTORED",
+                "integrity_ok": True,
+                "restored_to": str(db_path),
+                "previous_backup": str(backup_path) if backup_path else "",
+                "drive_file_id": file_id,
+                "workspaces": restored_workspaces,
+            }
 
     if static_dir and Path(static_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")

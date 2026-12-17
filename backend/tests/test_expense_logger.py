@@ -1,0 +1,214 @@
+from pathlib import Path
+import openpyxl
+
+from rwa_audit.db import init_db
+from rwa_audit.expenses.logger import (
+    delete_logged_expense,
+    export_expense_register_xlsx,
+    log_expense,
+    update_logged_expense,
+)
+from rwa_audit.parsers.expense_tracker import import_expense_tracker
+
+
+def test_log_expense_with_receipt_collision_and_excel_roundtrip(tmp_path: Path):
+    ws = tmp_path / "sanvi_ws"
+    ws.mkdir()
+    db = init_db(tmp_path / "test.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi RWA", "FY 2026-27", str(ws)),
+    ).lastrowid
+    db.commit()
+
+    # 1. Log first expense with photo.jpg
+    r1 = log_expense(
+        db,
+        soc_id,
+        {
+            "txn_date": "2026-04-12",
+            "category": "Utilities",
+            "subcategory": "Generator Fuel (Diesel)",
+            "description": "Diesel refill",
+            "amount_inr": "36396.50",
+            "payment_method": "NEFT",
+            "vendor_name": "Surya Power",
+            "receipt_no": "INV-101",
+            "approved_by": "Treasurer",
+        },
+        receipt_bytes=b"\xff\xd8\xff\xe0receipt_one",
+        receipt_filename="photo.jpg",
+    )
+    assert r1["expense"]["amount_paise"] == 3639650
+    assert r1["expense"]["source"] == "APP_LOGGED"
+    assert r1["voucher"] is not None
+    assert Path(r1["voucher"]["file_path"]).exists()
+    assert Path(r1["voucher"]["file_path"]).parent.name == "April"
+
+    # 2. Log second expense with SAME filename photo.jpg (different bytes) — must NOT overwrite!
+    r2 = log_expense(
+        db,
+        soc_id,
+        {
+            "txn_date": "2026-04-15",
+            "category": "Housekeeping",
+            "subcategory": "Cleaning Supplies",
+            "description": "Phenyl & mops",
+            "amount_inr": 2500,
+            "payment_method": "UPI",
+            "vendor_name": "Blue Mart",
+            "receipt_no": "INV-102",
+            "approved_by": "Manager",
+        },
+        receipt_bytes=b"\xff\xd8\xff\xe0receipt_two",
+        receipt_filename="photo.jpg",
+    )
+    assert r2["voucher"]["file_path"] != r1["voucher"]["file_path"]
+    assert Path(r1["voucher"]["file_path"]).read_bytes() == b"\xff\xd8\xff\xe0receipt_one"
+    assert Path(r2["voucher"]["file_path"]).read_bytes() == b"\xff\xd8\xff\xe0receipt_two"
+
+    # 3. Edit & Delete
+    updated = update_logged_expense(db, soc_id, r2["expense"]["id"], {"approved_by": "President"})
+    assert updated["approved_by"] == "President"
+
+    # 4. Export to Excel and verify exact Expense Entry 2026 columns + 0-duplicate round-trip re-import
+    out_xlsx = export_expense_register_xlsx(db, soc_id, tmp_path / "exported_register.xlsx")
+    wb = openpyxl.load_workbook(out_xlsx)
+    assert "Expense Entry 2026" in wb.sheetnames
+    ws_xl = wb["Expense Entry 2026"]
+    assert ws_xl.max_row == 3  # header + 2 rows
+    wb.close()
+
+    # Round-trip re-import into same DB must insert 0 duplicates
+    summary = import_expense_tracker(db, soc_id, out_xlsx)
+    assert summary.rows_imported == 0
+
+    delete_logged_expense(db, soc_id, r2["expense"]["id"])
+    remaining = db.execute("SELECT COUNT(*) FROM expense_entries WHERE society_id = ?", (soc_id,)).fetchone()[0]
+    assert remaining == 1
+    db.close()
+
+
+def test_expense_logger_api_endpoints(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from rwa_audit.api.app import create_app
+
+    ws = tmp_path / "sanvi_api_ws"
+    ws.mkdir()
+    app = create_app(data_dir=tmp_path / "data")
+    client = TestClient(app)
+
+    open_resp = client.post(
+        "/workspaces/open",
+        json={"workspace_dir": str(ws), "society_name": "Sanvi RWA", "financial_year": "FY 2026-27"},
+    )
+    assert open_resp.status_code == 200
+    soc_id = open_resp.json()["society_id"]
+
+    # Create expense with multipart receipt upload
+    create_resp = client.post(
+        f"/workspaces/{soc_id}/expenses",
+        data={
+            "txn_date": "2026-05-08",
+            "category": "Utilities",
+            "subcategory": "Electricity (BESCOM)",
+            "description": "Common area power bill",
+            "amount_inr": "14250.75",
+            "payment_method": "NEFT",
+            "vendor_name": "BESCOM",
+            "receipt_no": "BILL-501",
+            "approved_by": "Treasurer",
+        },
+        files={"receipt": ("bescom_may.jpg", b"\xff\xd8\xff\xe0bescom_receipt", "image/jpeg")},
+    )
+    assert create_resp.status_code == 200, create_resp.text
+    created = create_resp.json()
+    exp_id = created["expense"]["id"]
+    assert created["expense"]["amount_paise"] == 1425075
+    assert created["voucher"]["file_name"] == "bescom_may.jpg"
+
+    # List expenses + categories
+    list_resp = client.get(f"/workspaces/{soc_id}/expenses", params={"month_key": "2026-05", "source": "APP_LOGGED"})
+    assert list_resp.status_code == 200
+    body = list_resp.json()
+    assert len(body["expenses"]) == 1
+    assert "Utilities" in body["categories"]
+    assert body["expenses"][0]["voucher_code"] == created["voucher"]["voucher_code"]
+
+    # Update expense
+    upd_resp = client.put(
+        f"/workspaces/{soc_id}/expenses/{exp_id}",
+        json={"approved_by": "Secretary", "amount_inr": "14300.00"},
+    )
+    assert upd_resp.status_code == 200
+    assert upd_resp.json()["expense"]["approved_by"] == "Secretary"
+    assert upd_resp.json()["expense"]["amount_paise"] == 1430000
+
+    # Export Excel register & download it
+    exp_resp = client.post(f"/workspaces/{soc_id}/expenses/export-xlsx")
+    assert exp_resp.status_code == 200
+    exp_data = exp_resp.json()
+    assert exp_data["filename"].endswith(".xlsx")
+    assert Path(exp_data["excel_path"]).is_file()
+
+    dl_resp = client.get(f"/workspaces/{soc_id}/exports/{exp_data['filename']}")
+    assert dl_resp.status_code == 200
+    assert len(dl_resp.content) > 500
+
+    # Delete expense
+    del_resp = client.delete(f"/workspaces/{soc_id}/expenses/{exp_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["status"] == "deleted"
+
+    after_list = client.get(f"/workspaces/{soc_id}/expenses").json()
+    assert len(after_list["expenses"]) == 0
+
+
+def test_review_fixes_edit_roundtrip_and_receipt_extension_allowlist(tmp_path: Path):
+    ws = tmp_path / "sanvi_review_ws"
+    ws.mkdir()
+    db = init_db(tmp_path / "review.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi RWA", "FY 2026-27", str(ws)),
+    ).lastrowid
+    db.commit()
+
+    # 1. Unsupported receipt extension (.svg) is rejected
+    import pytest
+    with pytest.raises(ValueError, match="Unsupported receipt file type"):
+        log_expense(
+            db,
+            soc_id,
+            {"txn_date": "2026-06-10", "category": "Utilities", "amount_inr": "1000"},
+            receipt_bytes=b"<svg/>",
+            receipt_filename="evil.svg",
+        )
+
+    # 2. Log + edit amount_inr -> export -> re-import produces 0 duplicates
+    r1 = log_expense(
+        db,
+        soc_id,
+        {
+            "txn_date": "2026-06-10",
+            "category": "Utilities",
+            "description": "Power bill",
+            "amount_inr": "1000.00",
+            "payment_method": "NEFT",
+            "vendor_name": "BESCOM",
+        },
+        receipt_bytes=b"\xff\xd8\xff\xe0img",
+        receipt_filename="bill.jpg",
+    )
+    updated = update_logged_expense(db, soc_id, r1["expense"]["id"], {"amount_inr": "1250.00"})
+    assert updated["amount_paise"] == 125000
+    assert updated["content_key"] != r1["expense"]["content_key"]
+
+    out_xlsx = export_expense_register_xlsx(db, soc_id, tmp_path / "edited.xlsx")
+    summary = import_expense_tracker(db, soc_id, out_xlsx)
+    assert summary.rows_imported == 0
+
+    # 3. Negative/zero amount rejected on edit
+    with pytest.raises(ValueError, match="greater than 0"):
+        update_logged_expense(db, soc_id, r1["expense"]["id"], {"amount_inr": "0"})
+    db.close()

@@ -78,15 +78,42 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   await expect(page.getByText("Petty Cash Imprest")).toBeVisible();
   await expect(page.getByText("Credit Card Cut-Off Bridge")).toBeVisible();
 
-  // 3. Consolidated Export — Pre-export checkboxes, inline Management Report preview & download links
-  await page.getByRole("button", { name: /3\. Export Pack/i }).click();
+  // 3. Daily Expense Logger — log a new expense with receipt attachment & export Excel register
+  await page.getByRole("button", { name: /2\. Log Expense/i }).click();
+  await expect(page.getByRole("heading", { name: "Daily Expense Logger" })).toBeVisible();
+  await page.getByLabel("Expense Date *").fill("2026-06-10");
+  await page.getByLabel("Amount (₹) *").fill("4250.50");
+  await page.getByLabel("Vendor / Payee").fill("Aqua Water Tankers");
+  await page.getByLabel("Approved By").fill("Treasurer");
+  await page.getByLabel("Description / Remarks").fill("Emergency water tanker load");
+  await page
+    .getByLabel(/Attach Receipt Photo or PDF/i)
+    .setInputFiles(path.join(wsDir, "All Bills", "April", "bescom_april.jpg"));
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(page.getByText(/Expense saved \(₹4,250\.50\)/i)).toBeVisible();
+  await expect(page.getByRole("table").getByText("Aqua Water Tankers")).toBeVisible();
+  await page.getByRole("button", { name: /Export Updated Excel Register/i }).click();
+  await expect(page.getByText(/Updated Excel Register exported/i)).toBeVisible();
+  await expect(page.getByRole("link", { name: /Download \.xlsx/i })).toBeVisible();
+
+  // 4. Consolidated Export — Pre-export checkboxes, inline Management Report preview & download links
+  await page.getByRole("button", { name: /4\. Export Pack/i }).click();
   await expect(page.getByRole("heading", { name: /Consolidated Stitch/i })).toBeVisible();
   await page.getByRole("button", { name: /Stitch Period & Generate Statutory Audit Pack/i }).click();
   await expect(page.getByText("Management-Letter Report Preview")).toBeVisible();
   await expect(page.getByRole("link", { name: /Download Excel Pack/i })).toBeVisible();
   await expect(page.getByRole("link", { name: /Download Management Report/i })).toBeVisible();
 
-  // 4. Reload persistence & Recent Workspaces (Fixes F14!)
+  // 5. Society Google Drive Backup — validate & save Drive folder URL
+  await page.getByRole("button", { name: /5\. Drive Backup/i }).click();
+  await expect(page.getByRole("heading", { name: "Society Google Drive Backup", exact: true })).toBeVisible();
+  await page
+    .getByLabel("Society Google Drive Backup Folder URL")
+    .fill("https://drive.google.com/drive/u/0/folders/1q9SkI3x1D-Qmj_wzASiWdk6Ywl8UhbTl?usp=sharing");
+  await page.getByRole("button", { name: "Save Folder Link" }).click();
+  await expect(page.getByText(/Backup folder saved \(Folder ID: 1q9SkI3x1D-Qmj_wzASiWdk6Ywl8UhbTl\)/i)).toBeVisible();
+
+  // 6. Reload persistence & Recent Workspaces (Fixes F14!)
   await page.getByRole("button", { name: /1\. Workspace/i }).click();
   await expect(page.getByText("Resume Recent Society Audit")).toBeVisible();
   await expect(

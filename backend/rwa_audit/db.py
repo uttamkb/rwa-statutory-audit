@@ -160,10 +160,23 @@ CREATE TABLE IF NOT EXISTS sync_log (
     status TEXT NOT NULL DEFAULT 'PENDING'
 );
 
+CREATE TABLE IF NOT EXISTS sync_manifest (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    relative_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    drive_file_id TEXT NOT NULL,
+    drive_folder_id TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    synced_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(society_id, relative_path)
+);
+
 CREATE INDEX IF NOT EXISTS idx_bank_txns_month ON bank_transactions(account_id, month_key);
 CREATE INDEX IF NOT EXISTS idx_expenses_month ON expense_entries(society_id, month_key);
 CREATE INDEX IF NOT EXISTS idx_vouchers_month ON vouchers(society_id, month_key);
 CREATE INDEX IF NOT EXISTS idx_matches_month ON reconciliation_matches(society_id, month_key);
+CREATE INDEX IF NOT EXISTS idx_sync_manifest_soc ON sync_manifest(society_id);
 """
 
 

@@ -1,8 +1,10 @@
 import React, { Component, useEffect, useMemo, useState } from "react";
 import { AuditApiClient } from "./api/client";
 import { WorkspaceHome } from "./pages/WorkspaceHome";
+import { LogExpense } from "./pages/LogExpense";
 import { MonthlyAudit } from "./pages/MonthlyAudit";
 import { ConsolidatedExport } from "./pages/ConsolidatedExport";
+import { DriveBackup } from "./pages/DriveBackup";
 
 class AppErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -34,9 +36,11 @@ class AppErrorBoundary extends Component<
 
 export function App() {
   const api = useMemo(() => new AuditApiClient(), []);
-  const [screen, setScreen] = useState<"home" | "monthly" | "export">(() => {
+  const [screen, setScreen] = useState<"home" | "log" | "monthly" | "export" | "backup">(() => {
     const saved = sessionStorage.getItem("rwa_screen");
-    return saved === "monthly" || saved === "export" ? saved : "home";
+    return saved === "log" || saved === "monthly" || saved === "export" || saved === "backup"
+      ? saved
+      : "home";
   });
   const [societyId, setSocietyId] = useState<number | null>(() => {
     const saved = sessionStorage.getItem("rwa_society_id");
@@ -85,6 +89,18 @@ export function App() {
               <>
                 <button
                   type="button"
+                  aria-current={screen === "log" ? "page" : undefined}
+                  onClick={() => setScreen("log")}
+                  className={`px-3 py-1.5 rounded-lg font-medium ${
+                    screen === "log"
+                      ? "bg-white text-slate-900"
+                      : "text-slate-200 hover:bg-slate-800"
+                  }`}
+                >
+                  2. Log Expense
+                </button>
+                <button
+                  type="button"
                   aria-current={screen === "monthly" ? "page" : undefined}
                   onClick={() => setScreen("monthly")}
                   className={`px-3 py-1.5 rounded-lg font-medium ${
@@ -93,16 +109,14 @@ export function App() {
                       : "text-slate-200 hover:bg-slate-800"
                   }`}
                 >
-                  2. Monthly Audit
+                  3. Monthly Audit
                 </button>
                 <button
                   type="button"
                   aria-current={screen === "export" ? "page" : undefined}
                   onClick={async () => {
-                    if (exportMonths.length === 0) {
-                      const res = await api.listMonths(societyId).catch(() => ({ months: [] }));
-                      setExportMonths(res.months.map((m) => m.month_key));
-                    }
+                    const res = await api.listMonths(societyId).catch(() => ({ months: [] }));
+                    setExportMonths(res.months.map((m) => m.month_key));
                     setScreen("export");
                   }}
                   className={`px-3 py-1.5 rounded-lg font-medium ${
@@ -111,7 +125,19 @@ export function App() {
                       : "text-slate-200 hover:bg-slate-800"
                   }`}
                 >
-                  3. Export Pack
+                  4. Export Pack
+                </button>
+                <button
+                  type="button"
+                  aria-current={screen === "backup" ? "page" : undefined}
+                  onClick={() => setScreen("backup")}
+                  className={`px-3 py-1.5 rounded-lg font-medium ${
+                    screen === "backup"
+                      ? "bg-white text-slate-900"
+                      : "text-slate-200 hover:bg-slate-800"
+                  }`}
+                >
+                  5. Drive Backup
                 </button>
               </>
             )}
@@ -174,6 +200,9 @@ export function App() {
               }}
             />
           )}
+          {screen === "log" && societyId !== null && (
+            <LogExpense api={api} societyId={societyId} />
+          )}
           {screen === "monthly" && societyId !== null && (
             <MonthlyAudit
               api={api}
@@ -191,6 +220,9 @@ export function App() {
               months={exportMonths}
               onBack={() => setScreen("monthly")}
             />
+          )}
+          {screen === "backup" && societyId !== null && (
+            <DriveBackup api={api} societyId={societyId} />
           )}
         </div>
       </div>
