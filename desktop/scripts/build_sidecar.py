@@ -41,6 +41,18 @@ def main():
         "uvicorn.protocols.http.auto",
         "--hidden-import",
         "uvicorn.lifespan.on",
+        "--hidden-import",
+        "googleapiclient.discovery",
+        "--hidden-import",
+        "googleapiclient.http",
+        "--hidden-import",
+        "google_auth_oauthlib.flow",
+        "--hidden-import",
+        "google.auth.transport.requests",
+        "--hidden-import",
+        "google.oauth2.credentials",
+        "--collect-data",
+        "googleapiclient",
         str(entry_py),
     ]
     print("Running:", " ".join(cmd))
