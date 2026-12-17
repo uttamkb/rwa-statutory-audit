@@ -1,0 +1,315 @@
+"""8-tab Statutory Audit Pack Excel exporter using openpyxl."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sqlite3
+
+import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
+
+from rwa_audit.money import from_paise
+
+_HEADER_FILL = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+_HEADER_FONT = Font(color="FFFFFF", bold=True, size=10)
+_TITLE_FONT = Font(bold=True, size=13, color="1F4E78")
+_INR_FMT = '₹#,##,##0.00'
+
+
+def _style_headers(ws, row_idx: int, col_count: int):
+    for c in range(1, col_count + 1):
+        cell = ws.cell(row=row_idx, column=c)
+        cell.fill = _HEADER_FILL
+        cell.font = _HEADER_FONT
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.freeze_panes = f"A{row_idx + 1}"
+
+
+def _auto_widths(ws):
+    for col in ws.columns:
+        max_len = 10
+        col_letter = col[0].column_letter
+        for cell in col[:200]:
+            val = str(cell.value or "")
+            if len(val) > max_len:
+                max_len = min(len(val), 48)
+        ws.column_dimensions[col_letter].width = max_len + 3
+
+
+def export_excel_audit_pack(
+    conn: sqlite3.Connection,
+    society_id: int,
+    months: list[str],
+    out_path: Path,
+) -> Path:
+    """Export the 8-tab Statutory Audit Pack Excel workbook."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    placeholders = ",".join("?" for _ in months) if months else "''"
+    month_args = tuple(months) if months else ()
+
+    soc = conn.execute("SELECT * FROM societies WHERE id = ?", (society_id,)).fetchone()
+    soc_name = soc["name"] if soc else "RWA Society"
+    fy = soc["financial_year"] if soc else "FY 2026-27"
+
+    wb = openpyxl.Workbook()
+
+    # Tab 1: Executive Summary & Tie-Out
+    ws1 = wb.active
+    ws1.title = "Executive Summary & Tie-Out"
+    ws1["A1"] = f"{soc_name} — Statutory Expense Audit Pack ({fy})"
+    ws1["A1"].font = _TITLE_FONT
+    ws1["A2"] = f"Audit Period Months: {', '.join(months)}"
+    ws1.append([])
+    ws1.append([
+        "Fund Type", "Account Number", "Account Name",
+        "Opening Balance (₹)", "Total Credits (₹)", "Total Debits (₹)",
+        "Closing Balance (₹)", "Balance Verified (₹0.00)",
+    ])
+    _style_headers(ws1, 4, 8)
+    for acct in conn.execute("SELECT * FROM bank_accounts WHERE society_id = ? ORDER BY fund_type", (society_id,)):
+        sums = conn.execute(
+            f"""
+            SELECT COALESCE(SUM(credit_paise), 0) as cr, COALESCE(SUM(debit_paise), 0) as dr
+            FROM bank_transactions
+            WHERE account_id = ? AND month_key IN ({placeholders})
+            """,
+            (acct["id"], *month_args),
+        ).fetchone()
+        ws1.append([
+            acct["fund_type"],
+            acct["account_no"],
+            acct["account_name"],
+            float(from_paise(acct["opening_balance_paise"])),
+            float(from_paise(sums["cr"])),
+            float(from_paise(sums["dr"])),
+            float(from_paise(acct["closing_balance_paise"])),
+            "YES (0.00 variance)" if acct["balance_verified"] else "NO",
+        ])
+        for col_i in (4, 5, 6, 7):
+            ws1.cell(row=ws1.max_row, column=col_i).number_format = _INR_FMT
+    _auto_widths(ws1)
+
+    # Tab 2: Bank-to-Book Ledger
+    ws2 = wb.create_sheet("Bank-to-Book Ledger")
+    ws2.append([
+        "Month", "Fund", "Bank Date", "Txn ID", "Narration",
+        "Debit (₹)", "Classification", "Match Tier", "TDS (₹)",
+        "Register Row#", "Vendor", "Category", "Voucher Code", "Notes",
+    ])
+    _style_headers(ws2, 1, 14)
+    ledger_rows = conn.execute(
+        f"""
+        SELECT bt.month_key, ba.fund_type, bt.txn_date, bt.txn_id, bt.narration,
+               bt.debit_paise, bt.classification,
+               COALESCE(rm.match_tier, 'UNMATCHED') as match_tier,
+               COALESCE(rm.tds_paise, 0) as tds_paise,
+               ee.source_row_no, ee.vendor_name, ee.category,
+               v.voucher_code, rm.notes
+        FROM bank_transactions bt
+        JOIN bank_accounts ba ON ba.id = bt.account_id
+        LEFT JOIN reconciliation_matches rm ON rm.bank_txn_id = bt.id
+        LEFT JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+        LEFT JOIN vouchers v ON v.id = rm.voucher_id
+        WHERE ba.society_id = ? AND bt.month_key IN ({placeholders}) AND bt.debit_paise > 0
+        ORDER BY bt.txn_date, bt.id
+        """,
+        (society_id, *month_args),
+    ).fetchall()
+    for r in ledger_rows:
+        ws2.append([
+            r["month_key"], r["fund_type"], r["txn_date"], r["txn_id"], r["narration"],
+            float(from_paise(r["debit_paise"])), r["classification"], r["match_tier"],
+            float(from_paise(r["tds_paise"])), r["source_row_no"] or "",
+            r["vendor_name"] or "", r["category"] or "", r["voucher_code"] or "", r["notes"] or "",
+        ])
+        ws2.cell(row=ws2.max_row, column=6).number_format = _INR_FMT
+        ws2.cell(row=ws2.max_row, column=9).number_format = _INR_FMT
+    _auto_widths(ws2)
+
+    # Tab 3: Unrecorded Bank Outflows
+    ws3 = wb.create_sheet("Unrecorded Bank Outflows")
+    ws3.append(["Month", "Fund", "Bank Date", "Txn ID", "Debit (₹)", "Narration", "Source Page"])
+    _style_headers(ws3, 1, 7)
+    for r in conn.execute(
+        f"""
+        SELECT bt.month_key, ba.fund_type, bt.txn_date, bt.txn_id,
+               bt.debit_paise, bt.narration, bt.source_page
+        FROM bank_transactions bt
+        JOIN bank_accounts ba ON ba.id = bt.account_id
+        WHERE ba.society_id = ? AND bt.month_key IN ({placeholders})
+          AND bt.debit_paise > 0 AND bt.classification = 'UNMATCHED'
+        ORDER BY bt.txn_date, bt.id
+        """,
+        (society_id, *month_args),
+    ):
+        ws3.append([
+            r["month_key"], r["fund_type"], r["txn_date"], r["txn_id"],
+            float(from_paise(r["debit_paise"])), r["narration"], r["source_page"],
+        ])
+        ws3.cell(row=ws3.max_row, column=5).number_format = _INR_FMT
+    _auto_widths(ws3)
+
+    # Tab 4: Unmatched Register Entries
+    ws4 = wb.create_sheet("Unmatched Register Entries")
+    ws4.append([
+        "Month", "Row#", "Date", "Category", "Vendor", "Description",
+        "Payment Method", "Amount (₹)", "Approved By", "Likely Reason",
+    ])
+    _style_headers(ws4, 1, 10)
+    matched_e = {
+        r[0]
+        for r in conn.execute(
+            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id IS NOT NULL",
+            (society_id,),
+        )
+    }
+    for e in conn.execute(
+        f"""
+        SELECT * FROM expense_entries
+        WHERE society_id = ? AND month_key IN ({placeholders})
+        ORDER BY txn_date, source_row_no
+        """,
+        (society_id, *month_args),
+    ):
+        if e["id"] in matched_e:
+            continue
+        pm = (e["payment_method"] or "").lower()
+        reason = "Credit Card Swipe (see CC Bridge)" if "credit" in pm else (
+            "Cash Expense (see Petty Cash)" if "cash" in pm else "No matching bank debit"
+        )
+        ws4.append([
+            e["month_key"], e["source_row_no"], e["txn_date"], e["category"],
+            e["vendor_name"], e["description"], e["payment_method"],
+            float(from_paise(e["amount_paise"])), e["approved_by"], reason,
+        ])
+        ws4.cell(row=ws4.max_row, column=8).number_format = _INR_FMT
+    _auto_widths(ws4)
+
+    # Tab 5: Credit Card & Cut-Off Bridge
+    ws5 = wb.create_sheet("Credit Card & Cut-Off Bridge")
+    ws5.append([
+        "Month", "Bank CC Bill Payments (₹)", "Register CC Swipes (₹)",
+        "Variance / Unpaid Payable (₹)", "Notes",
+    ])
+    _style_headers(ws5, 1, 5)
+    for mk in months:
+        cc_bank = conn.execute(
+            """
+            SELECT COALESCE(SUM(bt.debit_paise), 0)
+            FROM bank_transactions bt
+            JOIN bank_accounts ba ON ba.id = bt.account_id
+            WHERE ba.society_id = ? AND bt.month_key = ? AND bt.classification = 'CC_BILL_PAYMENT'
+            """,
+            (society_id, mk),
+        ).fetchone()[0]
+        cc_reg = conn.execute(
+            """
+            SELECT COALESCE(SUM(amount_paise), 0)
+            FROM expense_entries
+            WHERE society_id = ? AND month_key = ? AND is_non_expense_transfer = 0
+              AND LOWER(payment_method) LIKE '%credit%'
+            """,
+            (society_id, mk),
+        ).fetchone()[0]
+        ws5.append([
+            mk,
+            float(from_paise(cc_bank)),
+            float(from_paise(cc_reg)),
+            float(from_paise(cc_bank - cc_reg)),
+            "Timing / billing-cycle carry-forward",
+        ])
+        for c in (2, 3, 4):
+            ws5.cell(row=ws5.max_row, column=c).number_format = _INR_FMT
+    _auto_widths(ws5)
+
+    # Tab 6: Petty Cash Roll-Forward
+    ws6 = wb.create_sheet("Petty Cash Roll-Forward")
+    ws6.append(["Month", "Opening Cash (₹)", "Bank Cash Withdrawals (₹)", "Cash Expenses (₹)", "Closing Cash (₹)"])
+    _style_headers(ws6, 1, 5)
+    running_pc = int(soc["opening_petty_cash_paise"]) if soc else 0
+    for mk in months:
+        wd = conn.execute(
+            """
+            SELECT COALESCE(SUM(bt.debit_paise), 0)
+            FROM bank_transactions bt
+            JOIN bank_accounts ba ON ba.id = bt.account_id
+            WHERE ba.society_id = ? AND bt.month_key = ? AND bt.classification = 'PETTY_CASH_WITHDRAWAL'
+            """,
+            (society_id, mk),
+        ).fetchone()[0]
+        ce = conn.execute(
+            """
+            SELECT COALESCE(SUM(amount_paise), 0)
+            FROM expense_entries
+            WHERE society_id = ? AND month_key = ? AND is_non_expense_transfer = 0
+              AND LOWER(payment_method) LIKE '%cash%'
+            """,
+            (society_id, mk),
+        ).fetchone()[0]
+        closing = running_pc + wd - ce
+        ws6.append([
+            mk,
+            float(from_paise(running_pc)),
+            float(from_paise(wd)),
+            float(from_paise(ce)),
+            float(from_paise(closing)),
+        ])
+        for c in (2, 3, 4, 5):
+            ws6.cell(row=ws6.max_row, column=c).number_format = _INR_FMT
+        running_pc = closing
+    _auto_widths(ws6)
+
+    # Tab 7: Voucher Index
+    ws7 = wb.create_sheet("Voucher Index")
+    ws7.append([
+        "Voucher Code", "Month", "File Name", "Type", "Extraction Mode",
+        "PDF Invoice #", "PDF Amount (₹)", "Linked Status", "Local Path / Drive Link",
+    ])
+    _style_headers(ws7, 1, 9)
+    linked_v = {
+        r[0]
+        for r in conn.execute(
+            "SELECT voucher_id FROM reconciliation_matches WHERE society_id = ? AND voucher_id IS NOT NULL",
+            (society_id,),
+        )
+    }
+    for v in conn.execute(
+        f"""
+        SELECT * FROM vouchers
+        WHERE society_id = ? AND month_key IN ({placeholders})
+        ORDER BY month_key, voucher_code
+        """,
+        (society_id, *month_args),
+    ):
+        link_val = v["drive_url"] or v["file_path"]
+        ws7.append([
+            v["voucher_code"], v["month_key"], v["file_name"], v["file_type"],
+            v["ocr_confidence"], v["ocr_invoice_no"], float(from_paise(v["ocr_amount_paise"])),
+            "LINKED" if v["id"] in linked_v else "ORPHAN / UNLINKED",
+            link_val,
+        ])
+        ws7.cell(row=ws7.max_row, column=7).number_format = _INR_FMT
+    _auto_widths(ws7)
+
+    # Tab 8: Audit Findings & Controls
+    ws8 = wb.create_sheet("Audit Findings & Controls")
+    ws8.append(["Month", "Severity", "Area", "Finding", "Impact (₹)", "Evidence", "Status"])
+    _style_headers(ws8, 1, 7)
+    for f in conn.execute(
+        f"""
+        SELECT * FROM audit_findings
+        WHERE society_id = ? AND month_key IN ({placeholders})
+        ORDER BY month_key, severity, id
+        """,
+        (society_id, *month_args),
+    ):
+        ws8.append([
+            f["month_key"], f["severity"], f["area"], f["finding"],
+            float(from_paise(f["impact_paise"])), f["evidence"], f["status"],
+        ])
+        ws8.cell(row=ws8.max_row, column=5).number_format = _INR_FMT
+    _auto_widths(ws8)
+
+    wb.save(out_path)
+    return out_path

@@ -155,7 +155,7 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
     matched_exp_ids: set[int] = {
         r[0]
         for r in conn.execute(
-            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND month_key = ? AND expense_entry_id IS NOT NULL",
+            "SELECT expense_entry_id FROM reconciliation_matches WHERE society_id = ? AND month_key = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
             (society_id, month_key),
         )
     }
