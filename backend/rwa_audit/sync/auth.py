@@ -120,6 +120,7 @@ class GDriveAuthManager:
             open_browser=open_browser,
             prompt="consent",
             access_type="offline",
+            timeout_seconds=180,
         )
         _write_secure_json(self.token_path, json.loads(creds.to_json()))
 

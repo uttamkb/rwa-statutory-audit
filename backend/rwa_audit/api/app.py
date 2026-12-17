@@ -33,7 +33,10 @@ from rwa_audit.parsers.expense_tracker import import_expense_tracker
 from rwa_audit.parsers.icici_bank import BalanceMismatchError, IciciBankParser, import_bank_statement
 from rwa_audit.sync.auth import GDriveAuthManager
 from rwa_audit.sync.drive_client import GoogleDriveTransport
-from rwa_audit.sync.engine import restore_db_from_drive, sync_workspace_to_drive
+from rwa_audit.sync.engine import (
+    download_and_verify_db_from_drive,
+    sync_workspace_to_drive,
+)
 from rwa_audit.sync.url_parser import extract_drive_folder_id
 
 
@@ -181,7 +184,13 @@ def create_app(
     def _build_drive_transport() -> Any:
         if drive_transport_factory is not None:
             return drive_transport_factory(None)
-        creds = auth_mgr.get_credentials()
+        try:
+            creds = auth_mgr.get_credentials()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=401,
+                detail=f"Google Drive session expired or revoked ({exc}). Click 'Connect Society Google Drive' to sign in again.",
+            ) from exc
         if not creds:
             raise HTTPException(
                 status_code=401,
@@ -388,7 +397,12 @@ def create_app(
                     (society_id, mk),
                 ).fetchone()[0]
                 has_matches = conn.execute(
-                    "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
+                    """
+                    SELECT 1 FROM reconciliation_matches
+                    WHERE society_id = ? AND month_key = ?
+                      AND (bank_txn_id IS NOT NULL OR match_tier != 'MANUAL_OVERRIDE')
+                    LIMIT 1
+                    """,
                     (society_id, mk),
                 ).fetchone() is not None
                 reconciled = has_matches or (f_cnt > 0) or (int(dr["cnt"]) == 0)
@@ -695,7 +709,12 @@ def create_app(
             # Auto-reconcile any month that has not been reconciled yet (fixes F3!)
             for mk in months:
                 has_rec = conn.execute(
-                    "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
+                    """
+                    SELECT 1 FROM reconciliation_matches
+                    WHERE society_id = ? AND month_key = ?
+                      AND (bank_txn_id IS NOT NULL OR match_tier != 'MANUAL_OVERRIDE')
+                    LIMIT 1
+                    """,
                     (society_id, mk),
                 ).fetchone() is not None
                 if not has_rec:
@@ -825,8 +844,10 @@ def create_app(
             payload = {k: v for k, v in req.model_dump().items() if v is not None}
             try:
                 updated = update_logged_expense(conn, society_id, expense_id, payload)
-            except ValueError as exc:
+            except LookupError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"expense": updated}
 
     @app.delete("/workspaces/{society_id}/expenses/{expense_id}")
@@ -835,8 +856,10 @@ def create_app(
             _get_society(society_id)
             try:
                 delete_logged_expense(conn, society_id, expense_id)
-            except ValueError as exc:
+            except LookupError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             return {"status": "deleted", "expense_id": expense_id}
 
     @app.post("/workspaces/{society_id}/expenses/export-xlsx")
@@ -931,6 +954,9 @@ def create_app(
     @app.post("/workspaces/{society_id}/gdrive/restore")
     def gdrive_restore(society_id: int):
         nonlocal conn
+        import os
+        import shutil
+
         with db_lock:
             soc = _get_society(society_id)
             folder_id = (soc["drive_folder_id"] or "").strip()
@@ -943,27 +969,44 @@ def create_app(
             soc_fy = soc["financial_year"]
             transport = _build_drive_transport()
 
-            # Close live connection and remove WAL sidecars before atomic file swap
-            conn.close()
-            for suffix in ("-wal", "-shm"):
-                sidecar = Path(str(db_path) + suffix)
-                sidecar.unlink(missing_ok=True)
+            # 1. Download & verify PRAGMA integrity_check BEFORE touching live DB or WAL sidecars
+            tmp_restore = db_path.with_suffix(".restore.tmp")
             try:
-                result = restore_db_from_drive(
+                verified_path, file_id = download_and_verify_db_from_drive(
                     folder_id=folder_id,
                     transport=transport,
-                    dest_db_path=db_path,
+                    staging_path=tmp_restore,
                     society_name=soc_name,
                     financial_year=soc_fy,
                 )
             except FileNotFoundError as exc:
-                conn = init_db(db_path)
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except Exception as exc:
-                conn = init_db(db_path)
                 raise HTTPException(status_code=502, detail=f"Restore failed: {exc}") from exc
+
+            # 2. Checkpoint & close live DB, remove WAL sidecars, backup previous DB, swap atomically
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except Exception:
+                pass
+            conn.close()
+            for suffix in ("-wal", "-shm"):
+                Path(str(db_path) + suffix).unlink(missing_ok=True)
+            backup_path: Path | None = None
+            if db_path.exists():
+                backup_path = db_path.with_suffix(".pre_restore.bak")
+                shutil.copy2(db_path, backup_path)
+            os.replace(verified_path, db_path)
             conn = init_db(db_path)
-            return result
+            restored_workspaces = [dict(r) for r in conn.execute("SELECT * FROM societies ORDER BY id DESC")]
+            return {
+                "status": "RESTORED",
+                "integrity_ok": True,
+                "restored_to": str(db_path),
+                "previous_backup": str(backup_path) if backup_path else "",
+                "drive_file_id": file_id,
+                "workspaces": restored_workspaces,
+            }
 
     if static_dir and Path(static_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")

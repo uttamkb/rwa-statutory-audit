@@ -73,6 +73,12 @@ export function LogExpense({ api, societyId }: Props) {
   };
 
   useEffect(() => {
+    setExportResult(null);
+    setNotice(null);
+    setError(null);
+  }, [societyId]);
+
+  useEffect(() => {
     loadExpenses(filterSource);
   }, [societyId, filterSource]);
 
@@ -88,7 +94,9 @@ export function LogExpense({ api, societyId }: Props) {
     e.preventDefault();
     setError(null);
     setNotice(null);
-    if (!amountInr.trim() || Number(amountInr) <= 0) {
+    setExportResult(null);
+    const parsedAmt = Number(amountInr);
+    if (!amountInr.trim() || !Number.isFinite(parsedAmt) || parsedAmt <= 0) {
       setError("Please enter a valid positive amount in ₹.");
       return;
     }
@@ -129,6 +137,7 @@ export function LogExpense({ api, societyId }: Props) {
   const handleDelete = async (expenseId: number) => {
     setError(null);
     setNotice(null);
+    setExportResult(null);
     try {
       await api.deleteExpense(societyId, expenseId);
       setNotice("Expense deleted.");
@@ -175,7 +184,11 @@ export function LogExpense({ api, societyId }: Props) {
       </div>
 
       {notice && (
-        <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-3"
+        >
           <span>{notice}</span>
           {exportResult && (
             <div className="flex items-center gap-2">
@@ -369,6 +382,7 @@ export function LogExpense({ api, societyId }: Props) {
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
               <button
                 type="button"
+                aria-pressed={filterSource === "APP_LOGGED"}
                 onClick={() => setFilterSource("APP_LOGGED")}
                 className={`px-2.5 py-1 rounded-md font-medium ${
                   filterSource === "APP_LOGGED"
@@ -380,6 +394,7 @@ export function LogExpense({ api, societyId }: Props) {
               </button>
               <button
                 type="button"
+                aria-pressed={filterSource === "ALL"}
                 onClick={() => setFilterSource("ALL")}
                 className={`px-2.5 py-1 rounded-md font-medium ${
                   filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"

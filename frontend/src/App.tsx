@@ -115,10 +115,8 @@ export function App() {
                   type="button"
                   aria-current={screen === "export" ? "page" : undefined}
                   onClick={async () => {
-                    if (exportMonths.length === 0) {
-                      const res = await api.listMonths(societyId).catch(() => ({ months: [] }));
-                      setExportMonths(res.months.map((m) => m.month_key));
-                    }
+                    const res = await api.listMonths(societyId).catch(() => ({ months: [] }));
+                    setExportMonths(res.months.map((m) => m.month_key));
                     setScreen("export");
                   }}
                   className={`px-3 py-1.5 rounded-lg font-medium ${

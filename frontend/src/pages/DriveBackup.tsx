@@ -35,12 +35,18 @@ export function DriveBackup({ api, societyId }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState(false);
 
-  const refresh = async () => {
+  const refresh = async (syncFolderInput = false) => {
     try {
       const st = await api.getGDriveStatus(societyId);
       setStatus(st);
-      if (st.drive_folder_id && !folderUrl) {
-        setFolderUrl(`https://drive.google.com/drive/folders/${st.drive_folder_id}`);
+      if (syncFolderInput) {
+        setFolderUrl((prev) =>
+          prev
+            ? prev
+            : st.drive_folder_id
+            ? `https://drive.google.com/drive/folders/${st.drive_folder_id}`
+            : ""
+        );
       }
       if (!st.client_configured) {
         setShowOauthForm(true);
@@ -51,7 +57,13 @@ export function DriveBackup({ api, societyId }: Props) {
   };
 
   useEffect(() => {
-    refresh();
+    setFolderUrl("");
+    setClientId("");
+    setClientSecret("");
+    setNotice(null);
+    setError(null);
+    setConfirmRestore(false);
+    refresh(true);
   }, [societyId]);
 
   const handleSaveFolder = async (e: React.FormEvent) => {
@@ -62,7 +74,11 @@ export function DriveBackup({ api, societyId }: Props) {
     try {
       const st = await api.saveGDriveConfig(societyId, { folder_url: folderUrl });
       setStatus(st);
-      setNotice(`Backup folder saved (Folder ID: ${st.drive_folder_id}).`);
+      setNotice(
+        st.drive_folder_id
+          ? `Backup folder saved (Folder ID: ${st.drive_folder_id}).`
+          : "Backup folder link cleared."
+      );
     } catch (err: any) {
       setError(err.message || "Invalid Google Drive folder URL.");
     } finally {
@@ -128,7 +144,7 @@ export function DriveBackup({ api, societyId }: Props) {
     try {
       const res = await api.syncGDrive(societyId, includeSourceFiles);
       await refresh();
-      const kb = Math.max(1, Math.round(res.bytes_uploaded / 1024));
+      const kb = res.bytes_uploaded === 0 ? 0 : Math.max(1, Math.round(res.bytes_uploaded / 1024));
       setNotice(
         `Backup complete to "${res.drive_folder_name || res.drive_folder_id}/${res.society_subfolder}": ${res.files_uploaded} uploaded (${kb} KB), ${res.files_skipped} unchanged skipped.`
       );
@@ -169,7 +185,11 @@ export function DriveBackup({ api, societyId }: Props) {
       </div>
 
       {notice && (
-        <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
           {notice}
         </div>
       )}
@@ -202,6 +222,7 @@ export function DriveBackup({ api, societyId }: Props) {
         <form onSubmit={handleSaveFolder} className="flex flex-wrap gap-2">
           <input
             type="text"
+            aria-label="Society Google Drive Backup Folder URL"
             value={folderUrl}
             onChange={(e) => setFolderUrl(e.target.value)}
             placeholder="https://drive.google.com/drive/folders/1aBcDeFgHiJkLmNoPqRs..."

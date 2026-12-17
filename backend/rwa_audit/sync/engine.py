@@ -196,14 +196,14 @@ def sync_workspace_to_drive(
     }
 
 
-def restore_db_from_drive(
+def download_and_verify_db_from_drive(
     folder_id: str,
     transport: DriveTransport,
-    dest_db_path: Path,
+    staging_path: Path,
     society_name: str,
     financial_year: str,
-) -> dict[str, Any]:
-    """Download latest SQLite backup from Drive, verify integrity, and replace dest_db_path."""
+) -> tuple[Path, str]:
+    """Download latest SQLite backup from Drive to staging_path and verify PRAGMA integrity_check."""
     transport.verify_folder_access(folder_id)
     soc_folder_name = _safe_folder_label(society_name, financial_year)
     soc_root_id = transport.ensure_subfolder(folder_id, soc_folder_name)
@@ -214,27 +214,51 @@ def restore_db_from_drive(
             f"No database backup (rwa_audit_latest.db) found in Drive folder '{soc_folder_name}/database/'."
         )
 
-    dest_db_path = Path(dest_db_path)
-    dest_db_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_restore = dest_db_path.with_suffix(".restore.tmp")
-    transport.download_file(file_id, tmp_restore)
+    staging_path = Path(staging_path)
+    staging_path.parent.mkdir(parents=True, exist_ok=True)
+    transport.download_file(file_id, staging_path)
 
-    # Verify SQLite integrity before replacing live DB
-    chk = sqlite3.connect(str(tmp_restore))
+    # Verify SQLite integrity before touching live DB
     try:
-        integrity = chk.execute("PRAGMA integrity_check").fetchone()[0]
-    finally:
-        chk.close()
+        chk = sqlite3.connect(str(staging_path))
+        try:
+            integrity = chk.execute("PRAGMA integrity_check").fetchone()[0]
+        finally:
+            chk.close()
+    except sqlite3.Error as exc:
+        staging_path.unlink(missing_ok=True)
+        raise ValueError(f"Downloaded backup is not a valid SQLite database: {exc}") from exc
+
     if integrity != "ok":
-        tmp_restore.unlink(missing_ok=True)
+        staging_path.unlink(missing_ok=True)
         raise ValueError(f"Downloaded backup failed SQLite integrity check: {integrity}")
+    return staging_path, file_id
+
+
+def restore_db_from_drive(
+    folder_id: str,
+    transport: DriveTransport,
+    dest_db_path: Path,
+    society_name: str,
+    financial_year: str,
+) -> dict[str, Any]:
+    """Download latest SQLite backup from Drive, verify integrity, and replace dest_db_path."""
+    dest_db_path = Path(dest_db_path)
+    tmp_restore = dest_db_path.with_suffix(".restore.tmp")
+    verified_path, file_id = download_and_verify_db_from_drive(
+        folder_id=folder_id,
+        transport=transport,
+        staging_path=tmp_restore,
+        society_name=society_name,
+        financial_year=financial_year,
+    )
 
     backup_path: Path | None = None
     if dest_db_path.exists():
         backup_path = dest_db_path.with_suffix(".pre_restore.bak")
         shutil.copy2(dest_db_path, backup_path)
 
-    os.replace(tmp_restore, dest_db_path)
+    os.replace(verified_path, dest_db_path)
     return {
         "status": "RESTORED",
         "integrity_ok": True,

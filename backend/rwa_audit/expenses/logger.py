@@ -96,22 +96,30 @@ def _next_occurrence_key(conn: sqlite3.Connection, base_sig: str) -> str:
         idx += 1
 
 
+_ALLOWED_RECEIPT_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
+
+
 def _save_receipt_file(
     ws_dir: Path, month_name: str, filename: str, data: bytes
 ) -> tuple[Path, str]:
     fhash = hashlib.sha256(data).hexdigest()
-    clean_name = _SAFE_NAME_RE.sub("_", Path(filename or "receipt.jpg").name).strip("._") or "receipt.jpg"
+    raw_name = Path(filename or "receipt.jpg").name
+    ext = Path(raw_name).suffix.lower()
+    if ext not in _ALLOWED_RECEIPT_EXTS:
+        raise ValueError(
+            f"Unsupported receipt file type '{ext or '(none)'}'. Upload a JPG, PNG, WebP, or PDF receipt."
+        )
+    clean_stem = _SAFE_NAME_RE.sub("_", Path(raw_name).stem).strip("._") or "receipt"
+    clean_name = f"{clean_stem}{ext}"
     dest_dir = ws_dir / "All Bills" / month_name
     dest_dir.mkdir(parents=True, exist_ok=True)
     candidate = dest_dir / clean_name
-    stem = candidate.stem
-    suffix = candidate.suffix or ".jpg"
     counter = 1
     while candidate.exists():
         # If identical bytes already exist on disk, reuse that path
         if hashlib.sha256(candidate.read_bytes()).hexdigest() == fhash:
             return candidate, fhash
-        candidate = dest_dir / f"{stem}_{counter}{suffix}"
+        candidate = dest_dir / f"{clean_stem}_{counter}{ext}"
         counter += 1
     candidate.write_bytes(data)
     return candidate, fhash
@@ -248,42 +256,88 @@ def update_logged_expense(
         (expense_id, society_id),
     ).fetchone()
     if not existing:
-        raise ValueError(f"Expense entry id={expense_id} not found")
+        raise LookupError(f"Expense entry id={expense_id} not found")
+    if existing["source"] != "APP_LOGGED":
+        raise ValueError("Only expenses logged in the app can be edited here.")
+
+    txn_date = str(payload.get("txn_date", existing["txn_date"])).strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", txn_date):
+        raise ValueError("txn_date must be YYYY-MM-DD")
+    month_key = txn_date[:7]
+    _, quarter = _month_name_and_quarter(txn_date)
 
     allowed = {
-        "category": payload.get("category", existing["category"]),
-        "subcategory": payload.get("subcategory", existing["subcategory"]),
-        "description": payload.get("description", existing["description"]),
-        "payment_method": payload.get("payment_method", existing["payment_method"]),
-        "vendor_name": payload.get("vendor_name", existing["vendor_name"]),
-        "receipt_no": payload.get("receipt_no", existing["receipt_no"]),
-        "approved_by": payload.get("approved_by", existing["approved_by"]),
+        "category": str(payload.get("category", existing["category"])).strip(),
+        "subcategory": str(payload.get("subcategory", existing["subcategory"])).strip(),
+        "description": str(payload.get("description", existing["description"])).strip(),
+        "payment_method": str(payload.get("payment_method", existing["payment_method"])).strip(),
+        "vendor_name": str(payload.get("vendor_name", existing["vendor_name"])).strip(),
+        "receipt_no": str(payload.get("receipt_no", existing["receipt_no"])).strip(),
+        "approved_by": str(payload.get("approved_by", existing["approved_by"])).strip(),
     }
     amount_paise = (
         to_paise(payload["amount_inr"])
         if "amount_inr" in payload and payload["amount_inr"] not in (None, "")
         else existing["amount_paise"]
     )
+    if amount_paise <= 0:
+        raise ValueError("amount_inr must be greater than 0")
+
+    base_sig = content_hash(
+        society_id,
+        txn_date,
+        amount_paise,
+        allowed["payment_method"],
+        allowed["vendor_name"],
+        allowed["description"],
+        existing["is_non_expense_transfer"],
+    )
+    idx = 1
+    while True:
+        new_ckey = content_hash(base_sig, idx)
+        conflict = conn.execute(
+            "SELECT 1 FROM expense_entries WHERE content_key = ? AND id != ?",
+            (new_ckey, expense_id),
+        ).fetchone()
+        if not conflict:
+            break
+        idx += 1
+
+    old_ckey = existing["content_key"]
     conn.execute(
         """
         UPDATE expense_entries
-        SET category = ?, subcategory = ?, description = ?, amount_paise = ?,
+        SET content_key = ?, txn_date = ?, month_key = ?, quarter = ?,
+            category = ?, subcategory = ?, description = ?, amount_paise = ?,
             payment_method = ?, vendor_name = ?, receipt_no = ?, approved_by = ?
         WHERE id = ? AND society_id = ?
         """,
         (
-            str(allowed["category"]).strip(),
-            str(allowed["subcategory"]).strip(),
-            str(allowed["description"]).strip(),
+            new_ckey,
+            txn_date,
+            month_key,
+            quarter,
+            allowed["category"],
+            allowed["subcategory"],
+            allowed["description"],
             amount_paise,
-            str(allowed["payment_method"]).strip(),
-            str(allowed["vendor_name"]).strip(),
-            str(allowed["receipt_no"]).strip(),
-            str(allowed["approved_by"]).strip(),
+            allowed["payment_method"],
+            allowed["vendor_name"],
+            allowed["receipt_no"],
+            allowed["approved_by"],
             expense_id,
             society_id,
         ),
     )
+    if new_ckey != old_ckey or month_key != existing["month_key"]:
+        conn.execute(
+            """
+            UPDATE monthly_overrides
+            SET target_content_key = ?, month_key = ?
+            WHERE society_id = ? AND target_content_key = ?
+            """,
+            (new_ckey, month_key, society_id, old_ckey),
+        )
     conn.commit()
     return dict(
         conn.execute("SELECT * FROM expense_entries WHERE id = ?", (expense_id,)).fetchone()
@@ -292,16 +346,31 @@ def update_logged_expense(
 
 def delete_logged_expense(conn: sqlite3.Connection, society_id: int, expense_id: int) -> None:
     existing = conn.execute(
-        "SELECT content_key FROM expense_entries WHERE id = ? AND society_id = ?",
+        "SELECT content_key, source FROM expense_entries WHERE id = ? AND society_id = ?",
         (expense_id, society_id),
     ).fetchone()
     if not existing:
-        raise ValueError(f"Expense entry id={expense_id} not found")
+        raise LookupError(f"Expense entry id={expense_id} not found")
+    if existing["source"] != "APP_LOGGED":
+        raise ValueError("Only expenses logged in the app can be deleted here.")
+    matched_bank_ids = [
+        r[0]
+        for r in conn.execute(
+            "SELECT bank_txn_id FROM reconciliation_matches WHERE society_id = ? AND expense_entry_id = ? AND bank_txn_id IS NOT NULL",
+            (society_id, expense_id),
+        )
+    ]
     conn.execute(
         "DELETE FROM monthly_overrides WHERE society_id = ? AND target_content_key = ?",
         (society_id, existing["content_key"]),
     )
     conn.execute("DELETE FROM expense_entries WHERE id = ? AND society_id = ?", (expense_id, society_id))
+    for bid in matched_bank_ids:
+        still_matched = conn.execute(
+            "SELECT 1 FROM reconciliation_matches WHERE bank_txn_id = ? LIMIT 1", (bid,)
+        ).fetchone()
+        if not still_matched:
+            conn.execute("UPDATE bank_transactions SET classification = 'UNMATCHED' WHERE id = ?", (bid,))
     conn.commit()
 
 

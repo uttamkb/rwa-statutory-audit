@@ -162,3 +162,53 @@ def test_expense_logger_api_endpoints(tmp_path: Path):
 
     after_list = client.get(f"/workspaces/{soc_id}/expenses").json()
     assert len(after_list["expenses"]) == 0
+
+
+def test_review_fixes_edit_roundtrip_and_receipt_extension_allowlist(tmp_path: Path):
+    ws = tmp_path / "sanvi_review_ws"
+    ws.mkdir()
+    db = init_db(tmp_path / "review.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi RWA", "FY 2026-27", str(ws)),
+    ).lastrowid
+    db.commit()
+
+    # 1. Unsupported receipt extension (.svg) is rejected
+    import pytest
+    with pytest.raises(ValueError, match="Unsupported receipt file type"):
+        log_expense(
+            db,
+            soc_id,
+            {"txn_date": "2026-06-10", "category": "Utilities", "amount_inr": "1000"},
+            receipt_bytes=b"<svg/>",
+            receipt_filename="evil.svg",
+        )
+
+    # 2. Log + edit amount_inr -> export -> re-import produces 0 duplicates
+    r1 = log_expense(
+        db,
+        soc_id,
+        {
+            "txn_date": "2026-06-10",
+            "category": "Utilities",
+            "description": "Power bill",
+            "amount_inr": "1000.00",
+            "payment_method": "NEFT",
+            "vendor_name": "BESCOM",
+        },
+        receipt_bytes=b"\xff\xd8\xff\xe0img",
+        receipt_filename="bill.jpg",
+    )
+    updated = update_logged_expense(db, soc_id, r1["expense"]["id"], {"amount_inr": "1250.00"})
+    assert updated["amount_paise"] == 125000
+    assert updated["content_key"] != r1["expense"]["content_key"]
+
+    out_xlsx = export_expense_register_xlsx(db, soc_id, tmp_path / "edited.xlsx")
+    summary = import_expense_tracker(db, soc_id, out_xlsx)
+    assert summary.rows_imported == 0
+
+    # 3. Negative/zero amount rejected on edit
+    with pytest.raises(ValueError, match="greater than 0"):
+        update_logged_expense(db, soc_id, r1["expense"]["id"], {"amount_inr": "0"})
+    db.close()

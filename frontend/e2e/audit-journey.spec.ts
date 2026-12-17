@@ -108,7 +108,7 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   await page.getByRole("button", { name: /5\. Drive Backup/i }).click();
   await expect(page.getByRole("heading", { name: "Society Google Drive Backup", exact: true })).toBeVisible();
   await page
-    .getByPlaceholder("https://drive.google.com/drive/folders/1aBcDeFgHiJkLmNoPqRs...")
+    .getByLabel("Society Google Drive Backup Folder URL")
     .fill("https://drive.google.com/drive/u/0/folders/1q9SkI3x1D-Qmj_wzASiWdk6Ywl8UhbTl?usp=sharing");
   await page.getByRole("button", { name: "Save Folder Link" }).click();
   await expect(page.getByText(/Backup folder saved \(Folder ID: 1q9SkI3x1D-Qmj_wzASiWdk6Ywl8UhbTl\)/i)).toBeVisible();

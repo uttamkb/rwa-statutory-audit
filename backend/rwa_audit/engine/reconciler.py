@@ -421,7 +421,24 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
                     """,
                     (v["id"], society_id, month_key, e["id"]),
                 ).rowcount
-                if updated == 0:
+                has_bank_match = conn.execute(
+                    """
+                    SELECT 1 FROM reconciliation_matches
+                    WHERE society_id = ? AND month_key = ? AND expense_entry_id = ? AND bank_txn_id IS NOT NULL
+                    LIMIT 1
+                    """,
+                    (society_id, month_key, e["id"]),
+                ).fetchone() is not None
+                if has_bank_match:
+                    conn.execute(
+                        """
+                        DELETE FROM reconciliation_matches
+                        WHERE society_id = ? AND month_key = ? AND expense_entry_id = ?
+                          AND bank_txn_id IS NULL AND match_tier = 'MANUAL_OVERRIDE'
+                        """,
+                        (society_id, month_key, e["id"]),
+                    )
+                elif updated == 0:
                     conn.execute(
                         """
                         INSERT INTO reconciliation_matches (
