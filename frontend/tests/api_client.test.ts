@@ -1,0 +1,17 @@
+import { describe, expect, it } from "vitest";
+import { formatInrFromPaise, resolveApiBaseUrl } from "../src/api/client";
+
+describe("api client helpers", () => {
+  it("formats paise to Indian rupee display", () => {
+    expect(formatInrFromPaise(10921700)).toBe("₹1,09,217.00");
+    expect(formatInrFromPaise(50001180)).toBe("₹5,00,011.80");
+    expect(formatInrFromPaise(0)).toBe("₹0.00");
+  });
+
+  it("uses desktopBridge API base URL when present, otherwise localhost fallback", () => {
+    expect(resolveApiBaseUrl(undefined)).toBe("http://127.0.0.1:8000");
+    expect(resolveApiBaseUrl({ getApiBaseUrl: () => "http://127.0.0.1:54321" })).toBe(
+      "http://127.0.0.1:54321"
+    );
+  });
+});
