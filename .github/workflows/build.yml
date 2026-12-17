@@ -1,0 +1,58 @@
+name: Build Cross-Platform Desktop Installers
+
+on:
+  push:
+    branches: [main, feat/rwa-audit-phase1]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            dist_cmd: dist:mac
+            artifact_glob: desktop/dist/*.dmg
+          - os: windows-latest
+            dist_cmd: dist:win
+            artifact_glob: desktop/dist/*.exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install backend & run Python tests
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "backend[dev]"
+          pytest backend/tests -v
+
+      - name: Build & test React frontend
+        run: |
+          npm --prefix frontend ci || npm --prefix frontend install
+          npm --prefix frontend test -- --run
+          npm --prefix frontend run build
+
+      - name: Build bundled Python sidecar
+        run: python desktop/scripts/build_sidecar.py
+
+      - name: Package Electron desktop installer
+        run: |
+          npm --prefix desktop ci || npm --prefix desktop install
+          npm --prefix desktop run ${{ matrix.dist_cmd }}
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rwa-audit-installer-${{ matrix.os }}
+          path: ${{ matrix.artifact_glob }}
