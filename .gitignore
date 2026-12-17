@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+build/
+*.db
+*.db-wal
+*.db-shm
+.superpowers/
+data/
+audit_output/
+desktop/resources/backend/
+desktop/dist/
+.DS_Store
