@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,6 +18,13 @@ from rwa_audit.db import init_db
 from rwa_audit.engine.controls import run_rwa_controls
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
+from rwa_audit.expenses.logger import (
+    DEFAULT_RWA_CATEGORIES,
+    delete_logged_expense,
+    export_expense_register_xlsx,
+    log_expense,
+    update_logged_expense,
+)
 from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
 from rwa_audit.money import to_paise
@@ -62,6 +69,19 @@ class ExportRequest(BaseModel):
 
 class UnlinkVoucherRequest(BaseModel):
     expense_entry_id: int
+
+
+class ExpenseUpdateRequest(BaseModel):
+    txn_date: str | None = None
+    category: str | None = None
+    subcategory: str | None = None
+    description: str | None = None
+    amount_inr: float | str | None = None
+    payment_method: str | None = None
+    vendor_name: str | None = None
+    receipt_no: str | None = None
+    approved_by: str | None = None
+    notes: str | None = None
 
 
 def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
@@ -659,6 +679,128 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
             if not target.is_file():
                 raise HTTPException(status_code=404, detail="Export file not found")
             return FileResponse(target, filename=target.name)
+
+    @app.get("/workspaces/{society_id}/expenses")
+    def list_expenses(
+        society_id: int,
+        month_key: str | None = None,
+        source: str | None = None,
+    ):
+        with db_lock:
+            _get_society(society_id)
+            clauses = ["ee.society_id = ?"]
+            params: list[Any] = [society_id]
+            if month_key:
+                clauses.append("ee.month_key = ?")
+                params.append(month_key)
+            if source:
+                clauses.append("ee.source = ?")
+                params.append(source)
+            where_sql = " AND ".join(clauses)
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT ee.*,
+                           (SELECT rm.voucher_id FROM reconciliation_matches rm
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_id,
+                           (SELECT v.voucher_code FROM reconciliation_matches rm
+                            JOIN vouchers v ON v.id = rm.voucher_id
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_code,
+                           (SELECT v.file_name FROM reconciliation_matches rm
+                            JOIN vouchers v ON v.id = rm.voucher_id
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_file_name
+                    FROM expense_entries ee
+                    WHERE {where_sql}
+                    ORDER BY ee.txn_date DESC, ee.id DESC
+                    """,
+                    params,
+                )
+            ]
+            return {"expenses": rows, "categories": DEFAULT_RWA_CATEGORIES}
+
+    @app.post("/workspaces/{society_id}/expenses")
+    def create_expense(
+        society_id: int,
+        txn_date: str = Form(...),
+        category: str = Form(...),
+        subcategory: str = Form(""),
+        description: str = Form(""),
+        amount_inr: str = Form(...),
+        payment_method: str = Form("UPI"),
+        vendor_name: str = Form(""),
+        receipt_no: str = Form(""),
+        approved_by: str = Form(""),
+        notes: str = Form(""),
+        receipt: UploadFile | None = File(default=None),
+    ):
+        with db_lock:
+            _get_society(society_id)
+            receipt_bytes: bytes | None = None
+            receipt_filename: str | None = None
+            if receipt is not None and receipt.filename:
+                receipt_bytes = receipt.file.read()
+                receipt_filename = receipt.filename
+            try:
+                result = log_expense(
+                    conn,
+                    society_id,
+                    {
+                        "txn_date": txn_date,
+                        "category": category,
+                        "subcategory": subcategory,
+                        "description": description,
+                        "amount_inr": amount_inr,
+                        "payment_method": payment_method,
+                        "vendor_name": vendor_name,
+                        "receipt_no": receipt_no,
+                        "approved_by": approved_by,
+                        "notes": notes,
+                    },
+                    receipt_bytes=receipt_bytes,
+                    receipt_filename=receipt_filename,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return result
+
+    @app.put("/workspaces/{society_id}/expenses/{expense_id}")
+    def edit_expense(society_id: int, expense_id: int, req: ExpenseUpdateRequest):
+        with db_lock:
+            _get_society(society_id)
+            payload = {k: v for k, v in req.model_dump().items() if v is not None}
+            try:
+                updated = update_logged_expense(conn, society_id, expense_id, payload)
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            return {"expense": updated}
+
+    @app.delete("/workspaces/{society_id}/expenses/{expense_id}")
+    def remove_expense(society_id: int, expense_id: int):
+        with db_lock:
+            _get_society(society_id)
+            try:
+                delete_logged_expense(conn, society_id, expense_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            return {"status": "deleted", "expense_id": expense_id}
+
+    @app.post("/workspaces/{society_id}/expenses/export-xlsx")
+    def export_expenses_xlsx(society_id: int):
+        with db_lock:
+            soc = _get_society(society_id)
+            out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
+            safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
+            filename = f"Expense_tracker_{safe_fy}_AppExport.xlsx"
+            out_path = export_expense_register_xlsx(conn, society_id, out_dir / filename)
+            return {
+                "excel_path": str(out_path),
+                "filename": filename,
+                "output_dir": str(out_dir),
+            }
 
     if static_dir and Path(static_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")

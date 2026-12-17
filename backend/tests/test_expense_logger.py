@@ -87,3 +87,78 @@ def test_log_expense_with_receipt_collision_and_excel_roundtrip(tmp_path: Path):
     remaining = db.execute("SELECT COUNT(*) FROM expense_entries WHERE society_id = ?", (soc_id,)).fetchone()[0]
     assert remaining == 1
     db.close()
+
+
+def test_expense_logger_api_endpoints(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from rwa_audit.api.app import create_app
+
+    ws = tmp_path / "sanvi_api_ws"
+    ws.mkdir()
+    app = create_app(data_dir=tmp_path / "data")
+    client = TestClient(app)
+
+    open_resp = client.post(
+        "/workspaces/open",
+        json={"workspace_dir": str(ws), "society_name": "Sanvi RWA", "financial_year": "FY 2026-27"},
+    )
+    assert open_resp.status_code == 200
+    soc_id = open_resp.json()["society_id"]
+
+    # Create expense with multipart receipt upload
+    create_resp = client.post(
+        f"/workspaces/{soc_id}/expenses",
+        data={
+            "txn_date": "2026-05-08",
+            "category": "Utilities",
+            "subcategory": "Electricity (BESCOM)",
+            "description": "Common area power bill",
+            "amount_inr": "14250.75",
+            "payment_method": "NEFT",
+            "vendor_name": "BESCOM",
+            "receipt_no": "BILL-501",
+            "approved_by": "Treasurer",
+        },
+        files={"receipt": ("bescom_may.jpg", b"\xff\xd8\xff\xe0bescom_receipt", "image/jpeg")},
+    )
+    assert create_resp.status_code == 200, create_resp.text
+    created = create_resp.json()
+    exp_id = created["expense"]["id"]
+    assert created["expense"]["amount_paise"] == 1425075
+    assert created["voucher"]["file_name"] == "bescom_may.jpg"
+
+    # List expenses + categories
+    list_resp = client.get(f"/workspaces/{soc_id}/expenses", params={"month_key": "2026-05", "source": "APP_LOGGED"})
+    assert list_resp.status_code == 200
+    body = list_resp.json()
+    assert len(body["expenses"]) == 1
+    assert "Utilities" in body["categories"]
+    assert body["expenses"][0]["voucher_code"] == created["voucher"]["voucher_code"]
+
+    # Update expense
+    upd_resp = client.put(
+        f"/workspaces/{soc_id}/expenses/{exp_id}",
+        json={"approved_by": "Secretary", "amount_inr": "14300.00"},
+    )
+    assert upd_resp.status_code == 200
+    assert upd_resp.json()["expense"]["approved_by"] == "Secretary"
+    assert upd_resp.json()["expense"]["amount_paise"] == 1430000
+
+    # Export Excel register & download it
+    exp_resp = client.post(f"/workspaces/{soc_id}/expenses/export-xlsx")
+    assert exp_resp.status_code == 200
+    exp_data = exp_resp.json()
+    assert exp_data["filename"].endswith(".xlsx")
+    assert Path(exp_data["excel_path"]).is_file()
+
+    dl_resp = client.get(f"/workspaces/{soc_id}/exports/{exp_data['filename']}")
+    assert dl_resp.status_code == 200
+    assert len(dl_resp.content) > 500
+
+    # Delete expense
+    del_resp = client.delete(f"/workspaces/{soc_id}/expenses/{exp_id}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["status"] == "deleted"
+
+    after_list = client.get(f"/workspaces/{soc_id}/expenses").json()
+    assert len(after_list["expenses"]) == 0
