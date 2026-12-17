@@ -65,6 +65,10 @@ def apply_override(
 
     if target_type == "BANK_TXN":
         conn.execute(
+            "DELETE FROM reconciliation_matches WHERE society_id = ? AND bank_txn_id = ?",
+            (society_id, target_id),
+        )
+        conn.execute(
             "UPDATE bank_transactions SET classification = ? WHERE id = ?",
             (resolution_type, target_id),
         )
@@ -166,6 +170,7 @@ def stitch_period(
             f"""
             SELECT * FROM expense_entries
             WHERE society_id = ? AND month_key IN ({placeholders})
+              AND is_non_expense_transfer = 0
               AND LOWER(payment_method) NOT LIKE '%credit%'
               AND LOWER(payment_method) NOT LIKE '%cash%'
             ORDER BY txn_date, id

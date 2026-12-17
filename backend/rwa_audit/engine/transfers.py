@@ -8,6 +8,11 @@ import sqlite3
 
 _REVERSAL_HINT_RE = re.compile(r"\b(rev|reversal|refund|return|bounce|failed|reject)\b", re.I)
 _FD_HINT_RE = re.compile(r"\b(fd|fixed\s*deposit|term\s*deposit|tdr)\b", re.I)
+_INTERNAL_TRF_HINT_RE = re.compile(
+    r"(inf/inft|internal\s*trf|self\s*trf|corpus|sowparnika|sanvi|owners\s*assoc|74300100046[89])",
+    re.I,
+)
+_EXTERNAL_UPI_RE = re.compile(r"^upi/", re.I)
 
 
 def _days_between(d1: str, d2: str) -> int:
@@ -39,10 +44,19 @@ def pair_internal_transfers_and_reversals(
     reversal_count = 0
     fd_count = 0
 
-    # 1. Corpus <-> Operating internal transfers (different accounts, exact amount, <=2 days)
+    # 1. Corpus <-> Operating internal transfers (different accounts, exact amount, <=2 days, internal transfer indicator)
     for d in debits:
+        if _EXTERNAL_UPI_RE.search(d["narration"] or ""):
+            continue
         for c in credits:
             if c["id"] in used_credits or c["account_id"] == d["account_id"]:
+                continue
+            if _EXTERNAL_UPI_RE.search(c["narration"] or ""):
+                continue
+            if not (
+                _INTERNAL_TRF_HINT_RE.search(d["narration"] or "")
+                and _INTERNAL_TRF_HINT_RE.search(c["narration"] or "")
+            ):
                 continue
             if c["credit_paise"] == d["debit_paise"] and _days_between(d["txn_date"], c["txn_date"]) <= 2:
                 used_debits.add(d["id"])

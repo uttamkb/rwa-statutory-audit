@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from itertools import combinations
 import re
 import sqlite3
 
@@ -14,8 +15,15 @@ _STOPWORDS = {
     "bank", "ltd", "hdfc", "icici", "axis", "sbi", "state", "kotak", "paytm", "sent",
     "using", "transfer", "for", "the", "and", "bill", "society", "sanvi", "sowparnika",
 }
-_CC_BANK_RE = re.compile(r"(credit\s*card|cc\s*bill|card\s*payment|pvc|pavc|icici\s*card)", re.I)
-_CASH_BANK_RE = re.compile(r"(\bvat\b|\bmat\b|\batm\b|cash\s*withdraw|self\s*cheque|petty\s*cash)", re.I)
+_CC_BANK_RE = re.compile(
+    r"(credit\s*card|i\s*cici\s*bank\s*cred|autodebitcc|cc\s*bill|card\s*payment|pvc|pavc|icici\s*card)",
+    re.I,
+)
+_CC_DESC_RE = re.compile(
+    r"(credit\s*card\s*bill|add\s*on.*credit\s*card|credit\s*card\s*charges)",
+    re.I,
+)
+_CASH_BANK_RE = re.compile(r"(\bvat\b|\bmat\b|\batm\b|cash\s*withdraw|self\s*cheque|petty\s*cash|pettycash)", re.I)
 _TDS_CHALLAN_RE = re.compile(r"(\bnsdl\b|\btds\b|\bdtax\b|\bgib\b|income\s*tax|challan)", re.I)
 _TDS_RATES = (1, 2, 10)  # Standard Indian Sec 194C (1%/2%) & 194J (10%)
 
@@ -168,6 +176,7 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
         if e["id"] not in matched_exp_ids
         and not _is_cc_method(e["payment_method"])
         and not _is_cash_method(e["payment_method"])
+        and not _CC_DESC_RE.search(e["description"] or "")
     ]
 
     # Step 2: Classify Credit Card bill payments & Petty Cash withdrawals on bank side
@@ -259,7 +268,59 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
             candidates.sort(key=lambda e: _days_between(b["txn_date"], e["txn_date"]))
             _record_match(b, candidates[0], "TIER2_WINDOW", note="Exact amount, date <=7d")
 
-    # Step 3C: Tier 3 TDS-Net (bank_debit == gross * (1 - rate/100) within ±100 paise for 1%/2%/10%)
+    # Step 3C: Tier 3 Split / Consolidated (1 bank debit covering 2..6 same-window register rows with exact sum)
+    for b in bank_debits:
+        if b["id"] in matched_bank_ids:
+            continue
+        window_exps = [
+            e for e in bank_eligible_expenses
+            if e["id"] not in matched_exp_ids
+            and e["amount_paise"] < b["debit_paise"]
+            and _days_between(b["txn_date"], e["txn_date"]) <= 4
+        ]
+        if len(window_exps) < 2:
+            continue
+        # Prioritize vendor-overlapping rows first so we never combine unrelated expenses
+        vendor_exps = [
+            e for e in window_exps
+            if _has_token_overlap(b["narration"], e["vendor_name"], e["description"])
+        ]
+        pool = vendor_exps if len(vendor_exps) >= 2 else window_exps[:12]
+        found_combo = None
+        for r_len in range(2, min(7, len(pool) + 1)):
+            for combo in combinations(pool, r_len):
+                if sum(e["amount_paise"] for e in combo) == b["debit_paise"]:
+                    if any(_has_token_overlap(b["narration"], e["vendor_name"], e["description"]) for e in combo):
+                        found_combo = combo
+                        break
+            if found_combo:
+                break
+        if found_combo:
+            matched_bank_ids.add(b["id"])
+            tier_counts["TIER3_SPLIT_CC"] = tier_counts.get("TIER3_SPLIT_CC", 0) + 1
+            conn.execute(
+                "UPDATE bank_transactions SET classification = 'MATCHED' WHERE id = ?",
+                (b["id"],),
+            )
+            for e in found_combo:
+                matched_exp_ids.add(e["id"])
+                conn.execute(
+                    """
+                    INSERT INTO reconciliation_matches (
+                        society_id, month_key, bank_txn_id, expense_entry_id,
+                        match_tier, tds_paise, status, notes
+                    ) VALUES (?, ?, ?, ?, 'TIER3_SPLIT_CC', 0, 'MATCHED', ?)
+                    """,
+                    (
+                        society_id,
+                        month_key,
+                        b["id"],
+                        e["id"],
+                        f"1-to-{len(found_combo)} split payment match (sum = ₹{b['debit_paise']/100:,.2f})",
+                    ),
+                )
+
+    # Step 3D: Tier 3 TDS-Net (requires vendor/narration token overlap & excludes Petty Cash)
     total_tds_deducted_paise = 0
     for b in bank_debits:
         if b["id"] in matched_bank_ids:
@@ -268,7 +329,11 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
         for e in bank_eligible_expenses:
             if e["id"] in matched_exp_ids or e["amount_paise"] <= b["debit_paise"]:
                 continue
+            if "petty" in (e["category"] or "").lower():
+                continue
             if _days_between(b["txn_date"], e["txn_date"]) > 7:
+                continue
+            if not _has_token_overlap(b["narration"], e["vendor_name"], e["description"]):
                 continue
             for rate in _TDS_RATES:
                 expected_tds = round(e["amount_paise"] * rate / 100)

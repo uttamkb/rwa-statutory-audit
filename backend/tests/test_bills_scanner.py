@@ -13,8 +13,8 @@ from rwa_audit.parsers.bills_scanner import (
 def test_normalize_month_folder_handles_typos_and_suffixes():
     assert normalize_month_folder("April", 2026) == "2026-04"
     assert normalize_month_folder("Novenber", 2026) == "2026-11"
-    assert normalize_month_folder("Feb bills", 2026) == "2026-02"
-    assert normalize_month_folder("January Bills", 2026) == "2026-01"
+    assert normalize_month_folder("Feb bills", 2026) == "2027-02"
+    assert normalize_month_folder("January Bills", 2026) == "2027-01"
     assert normalize_month_folder("October", 2026) == "2026-10"
     assert normalize_month_folder("random_stuff", 2026) is None
 

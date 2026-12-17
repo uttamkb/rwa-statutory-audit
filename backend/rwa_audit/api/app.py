@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -21,7 +22,7 @@ from rwa_audit.exporters.report_md import export_markdown_report
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.bills_scanner import scan_bills_folder
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
-from rwa_audit.parsers.icici_bank import IciciBankParser, import_bank_statement
+from rwa_audit.parsers.icici_bank import BalanceMismatchError, IciciBankParser, import_bank_statement
 
 
 class WorkspaceOpenRequest(BaseModel):
@@ -90,7 +91,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="RWA Statutory Audit API", version=__version__)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origin_regex=r"^(http://(localhost|127\.0\.0\.1)(:\d+)?|file://.*)$",
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -99,6 +100,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     root_data = Path(data_dir) if data_dir else Path.home() / ".rwa_audit"
     db_path = root_data / "rwa_audit.db"
     conn = init_db(db_path)
+    db_lock = threading.RLock()
 
     def _get_society(society_id: int) -> sqlite3.Row:
         soc = conn.execute("SELECT * FROM societies WHERE id = ?", (society_id,)).fetchone()
@@ -149,56 +151,60 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/workspaces/{society_id}/import")
     def import_workspace(society_id: int, req: ImportRequest):
-        soc = _get_society(society_id)
-        ws_dir = Path(soc["workspace_dir"])
-        detected = _detect_workspace_files(ws_dir)
+        with db_lock:
+            soc = _get_society(society_id)
+            ws_dir = Path(soc["workspace_dir"])
+            detected = _detect_workspace_files(ws_dir)
 
-        bank_results = []
-        for pdf_str in detected["bank_pdfs"]:
-            res = import_bank_statement(conn, society_id, Path(pdf_str))
-            bank_results.append(
-                {
-                    "file": res.source_file,
-                    "account_no": res.account.account_no,
-                    "fund_type": res.account.fund_type,
-                    "txns": len(res.transactions),
-                    "opening_balance_paise": res.opening_balance_paise,
-                    "closing_balance_paise": res.closing_balance_paise,
-                    "balance_verified": res.balance_verified,
-                    "variance_paise": res.variance_paise,
-                }
-            )
+            bank_results = []
+            for pdf_str in detected["bank_pdfs"]:
+                try:
+                    res = import_bank_statement(conn, society_id, Path(pdf_str))
+                except BalanceMismatchError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                bank_results.append(
+                    {
+                        "file": res.source_file,
+                        "account_no": res.account.account_no,
+                        "fund_type": res.account.fund_type,
+                        "txns": len(res.transactions),
+                        "opening_balance_paise": res.opening_balance_paise,
+                        "closing_balance_paise": res.closing_balance_paise,
+                        "balance_verified": res.balance_verified,
+                        "variance_paise": res.variance_paise,
+                    }
+                )
 
-        exp_imported = 0
-        exp_updated = 0
-        for tr_str in detected["trackers"]:
-            s = import_expense_tracker(conn, society_id, Path(tr_str))
-            exp_imported += s.rows_imported
-            exp_updated += s.rows_updated
+            exp_imported = 0
+            exp_updated = 0
+            for tr_str in detected["trackers"]:
+                s = import_expense_tracker(conn, society_id, Path(tr_str))
+                exp_imported += s.rows_imported
+                exp_updated += s.rows_updated
 
-        vouchers_added = 0
-        vouchers_existing = 0
-        pw_required: list[str] = []
-        if detected["bills_dir"]:
-            b_res = scan_bills_folder(
-                conn,
-                society_id,
-                Path(detected["bills_dir"]),
-                fy_start_year=req.fy_start_year,
-                pdf_passwords=req.pdf_passwords,
-            )
-            vouchers_added = b_res.vouchers_added
-            vouchers_existing = b_res.vouchers_existing
-            pw_required = b_res.password_required_files
+            vouchers_added = 0
+            vouchers_existing = 0
+            pw_required: list[str] = []
+            if detected["bills_dir"]:
+                b_res = scan_bills_folder(
+                    conn,
+                    society_id,
+                    Path(detected["bills_dir"]),
+                    fy_start_year=req.fy_start_year,
+                    pdf_passwords=req.pdf_passwords,
+                )
+                vouchers_added = b_res.vouchers_added
+                vouchers_existing = b_res.vouchers_existing
+                pw_required = b_res.password_required_files
 
-        return {
-            "bank_statements": bank_results,
-            "expense_rows_imported": exp_imported,
-            "expense_rows_updated": exp_updated,
-            "vouchers_added": vouchers_added,
-            "vouchers_existing": vouchers_existing,
-            "password_required_files": pw_required,
-        }
+            return {
+                "bank_statements": bank_results,
+                "expense_rows_imported": exp_imported,
+                "expense_rows_updated": exp_updated,
+                "vouchers_added": vouchers_added,
+                "vouchers_existing": vouchers_existing,
+                "password_required_files": pw_required,
+            }
 
     @app.get("/workspaces/{society_id}/months")
     def list_months(society_id: int):
@@ -372,7 +378,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="File outside workspace boundary")
         if not fpath.is_file():
             raise HTTPException(status_code=404, detail="Voucher file missing on disk")
-        return FileResponse(fpath, filename=v["file_name"])
+        return FileResponse(fpath, filename=v["file_name"], content_disposition_type="inline")
 
     @app.post("/workspaces/{society_id}/export")
     def export_pack(society_id: int, req: ExportRequest):

@@ -75,6 +75,10 @@ function startSidecar() {
       }
     });
 
+    sidecarProc.stderr.on("data", () => {
+      // Drain stderr to prevent OS pipe buffer deadlock on large PDF runs
+    });
+
     sidecarProc.on("error", (err) => {
       if (!resolved) reject(err);
     });
@@ -87,7 +91,11 @@ function startSidecar() {
 
 function stopSidecar() {
   if (sidecarProc && !sidecarProc.killed) {
-    sidecarProc.kill("SIGTERM");
+    if (process.platform === "win32" && sidecarProc.pid) {
+      spawn("taskkill", ["/pid", String(sidecarProc.pid), "/T", "/F"]);
+    } else {
+      sidecarProc.kill("SIGTERM");
+    }
     sidecarProc = null;
   }
 }
@@ -102,6 +110,11 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith("file://")) event.preventDefault();
   });
 
   const packagedIndex = path.join(__dirname, "renderer", "index.html");

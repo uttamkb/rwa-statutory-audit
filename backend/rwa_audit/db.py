@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
 CREATE TABLE IF NOT EXISTS bank_transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id INTEGER NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
-    content_key TEXT NOT NULL UNIQUE,
+    content_key TEXT NOT NULL,
     sno INTEGER,
     txn_date TEXT NOT NULL,
     txn_id TEXT NOT NULL DEFAULT '',
@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
     source_file TEXT NOT NULL DEFAULT '',
     source_page INTEGER NOT NULL DEFAULT 0,
     month_key TEXT NOT NULL,
-    classification TEXT NOT NULL DEFAULT 'UNMATCHED'
+    classification TEXT NOT NULL DEFAULT 'UNMATCHED',
+    UNIQUE(account_id, content_key)
 );
 
 CREATE TABLE IF NOT EXISTS expense_entries (
@@ -96,7 +97,7 @@ CREATE TABLE IF NOT EXISTS vouchers (
     month_key TEXT NOT NULL,
     file_path TEXT NOT NULL,
     file_name TEXT NOT NULL,
-    file_hash TEXT NOT NULL UNIQUE,
+    file_hash TEXT NOT NULL,
     file_type TEXT NOT NULL DEFAULT '',
     drive_url TEXT NOT NULL DEFAULT '',
     ocr_vendor TEXT NOT NULL DEFAULT '',
@@ -104,7 +105,8 @@ CREATE TABLE IF NOT EXISTS vouchers (
     ocr_invoice_no TEXT NOT NULL DEFAULT '',
     ocr_amount_paise INTEGER NOT NULL DEFAULT 0,
     ocr_confidence TEXT NOT NULL DEFAULT 'UNREAD',
-    ocr_raw_text TEXT NOT NULL DEFAULT ''
+    ocr_raw_text TEXT NOT NULL DEFAULT '',
+    UNIQUE(society_id, file_hash)
 );
 
 CREATE TABLE IF NOT EXISTS reconciliation_matches (
@@ -182,7 +184,7 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     """Open SQLite DB at db_path, enable WAL + FKs, and ensure all 10 tables exist."""
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")

@@ -1,0 +1,145 @@
+"""Regression tests pinning Critical & Important findings from whole-branch review."""
+
+from datetime import date
+from pathlib import Path
+import openpyxl
+import pytest
+from fastapi.testclient import TestClient
+
+from rwa_audit.api.app import create_app
+from rwa_audit.db import init_db, content_hash
+from rwa_audit.engine.controls import run_rwa_controls
+from rwa_audit.engine.reconciler import reconcile_month
+from rwa_audit.engine.stitcher import apply_override
+from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
+from rwa_audit.parsers.bills_scanner import normalize_month_folder
+from rwa_audit.parsers.expense_tracker import import_expense_tracker
+from rwa_audit.parsers.icici_bank import BalanceMismatchError, verify_running_balances
+
+
+def test_dot_separated_dates_imported_from_expense_tracker(tmp_path: Path):
+    db = init_db(tmp_path / "dot.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('S', 'FY 2026-27', ?)",
+        (str(tmp_path),),
+    ).lastrowid
+    xlsx = tmp_path / "tracker.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Expense Entry 2026"
+    ws.append(["date", "Month", "Quarter", "Category", "Subcategory", "Description", "Amount", "Payment Method", "Vendor Name", "Receipt Number", "Approved By"])
+    ws.append(["25.10.2026", "October", "Q3", "Utilities", "Water", "Tanker", 10000, "NEFT", "SRR", "", ""])
+    ws.append(["6.11.2026", "November", "Q3", "Security", "Guard", "Security bill", 50000, "NEFT", "SK Security", "", ""])
+    wb.save(xlsx)
+
+    summary = import_expense_tracker(db, soc_id, xlsx)
+    assert summary.rows_imported == 2
+    dates = [r[0] for r in db.execute("SELECT txn_date FROM expense_entries ORDER BY txn_date")]
+    assert dates == ["2026-10-25", "2026-11-06"]
+    db.close()
+
+
+def test_transfers_do_not_pair_unrelated_vendor_expense_with_resident_upi(tmp_path: Path):
+    db = init_db(tmp_path / "trf.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('S', 'FY 2026-27', ?)",
+        (str(tmp_path),),
+    ).lastrowid
+    corp_id = db.execute(
+        "INSERT INTO bank_accounts (society_id, account_no, account_name, fund_type) VALUES (?, '111', 'CORPUS', 'CORPUS')",
+        (soc_id,),
+    ).lastrowid
+    oper_id = db.execute(
+        "INSERT INTO bank_accounts (society_id, account_no, account_name, fund_type) VALUES (?, '222', 'OPER', 'OPERATING')",
+        (soc_id,),
+    ).lastrowid
+    # Unrelated Operating expense ₹1,500 vs Corpus resident PhonePe UPI ₹1,500 on same day
+    db.execute(
+        "INSERT INTO bank_transactions (account_id, content_key, sno, txn_date, txn_id, narration, debit_paise, credit_paise, running_balance_paise, month_key) VALUES (?, 'k1', 1, '2026-04-10', 'S1', 'MMT/IMPS/Gymrepair/GRKFITNESS', 150000, 0, 1000000, '2026-04')",
+        (oper_id,),
+    )
+    db.execute(
+        "INSERT INTO bank_transactions (account_id, content_key, sno, txn_date, txn_id, narration, debit_paise, credit_paise, running_balance_paise, month_key) VALUES (?, 'k2', 2, '2026-04-10', 'S2', 'UPI/826549/Payment from Ph/9739771245@ybl', 0, 150000, 1000000, '2026-04')",
+        (corp_id,),
+    )
+    db.commit()
+
+    res = pair_internal_transfers_and_reversals(db, soc_id, "2026-04")
+    assert res["internal_transfers"] == 0
+    db.close()
+
+
+def test_real_icici_cc_settlements_tds_vendor_check_and_1_to_many_split(tmp_path: Path):
+    db = init_db(tmp_path / "rec.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('S', 'FY 2026-27', ?)",
+        (str(tmp_path),),
+    ).lastrowid
+    oper_id = db.execute(
+        "INSERT INTO bank_accounts (society_id, account_no, account_name, fund_type) VALUES (?, '222', 'OPER', 'OPERATING')",
+        (soc_id,),
+    ).lastrowid
+
+    # 1. Real ICICI CC settlement narrations must classify as CC_BILL_PAYMENT
+    db.execute(
+        "INSERT INTO bank_transactions (account_id, content_key, sno, txn_date, txn_id, narration, debit_paise, credit_paise, running_balance_paise, month_key) VALUES (?, 'c1', 1, '2026-04-15', 'S1', 'BIL/BPAY/001/I CICI BANK CRED/001', 4272464, 0, 1000000, '2026-04')",
+        (oper_id,),
+    )
+    db.execute(
+        "INSERT INTO bank_transactions (account_id, content_key, sno, txn_date, txn_id, narration, debit_paise, credit_paise, running_balance_paise, month_key) VALUES (?, 'c2', 2, '2026-04-20', 'S2', 'ATD/AutoDebitCC1xx9375', 713300, 0, 1000000, '2026-04')",
+        (oper_id,),
+    )
+    # 2. Unrelated vendor must NOT falsely match as 10% TDS
+    db.execute(
+        "INSERT INTO bank_transactions (account_id, content_key, sno, txn_date, txn_id, narration, debit_paise, credit_paise, running_balance_paise, month_key) VALUES (?, 'c3', 3, '2026-04-01', 'S3', 'IMPS/PestControl/ABC', 450000, 0, 1000000, '2026-04')",
+        (oper_id,),
+    )
+    db.execute(
+        "INSERT INTO expense_entries (society_id, content_key, source_row_no, txn_date, month_key, category, description, amount_paise, payment_method, vendor_name) VALUES (?, 'e1', 5, '2026-04-04', '2026-04', 'Petty Cash', 'paid to manager', 500000, 'NEFT', 'M Murali')",
+        (soc_id,),
+    )
+    # 3. 1-to-many split match: single SK SECURITY bank transfer ₹3,17,193 covering 3 salary rows
+    db.execute(
+        "INSERT INTO bank_transactions (account_id, content_key, sno, txn_date, txn_id, narration, debit_paise, credit_paise, running_balance_paise, month_key) VALUES (?, 'c4', 4, '2026-04-07', 'S4', 'NEFT/SK SECURITY SERVICES', 31719300, 0, 1000000, '2026-04')",
+        (oper_id,),
+    )
+    for idx, amt in enumerate((15000000, 10000000, 6719300), start=1):
+        db.execute(
+            "INSERT INTO expense_entries (society_id, content_key, source_row_no, txn_date, month_key, category, description, amount_paise, payment_method, vendor_name) VALUES (?, ?, ?, '2026-04-07', '2026-04', 'Security', 'Salary', ?, 'NEFT', 'SK Security')",
+            (soc_id, f"sk{idx}", 10 + idx, amt),
+        )
+    db.commit()
+
+    rec = reconcile_month(db, soc_id, "2026-04")
+    assert rec["cc_bill_payments_paise"] == 4272464 + 713300
+    assert rec["tds_matches"] == 0  # PestControl did NOT falsely match M Murali!
+    assert rec["unrecorded_bank_debits_count"] == 1  # only PestControl; SK Security matched 1-to-many!
+    db.close()
+
+
+def test_indian_fy_month_normalization_and_empty_pdf_rejection():
+    assert normalize_month_folder("April", 2026) == "2026-04"
+    assert normalize_month_folder("04_April", 2026) == "2026-04"
+    assert normalize_month_folder("Novenber", 2026) == "2026-11"
+    assert normalize_month_folder("January Bills", 2026) == "2027-01"
+    assert normalize_month_folder("Feb bills", 2026) == "2027-02"
+    with pytest.raises(BalanceMismatchError):
+        verify_running_balances([])
+
+
+def test_corpus_cfo_compliance_not_flagged_and_inline_pdf_header(tmp_path: Path):
+    ws_dir = tmp_path / "ws"
+    (ws_dir / "All Bills" / "April").mkdir(parents=True)
+    (ws_dir / "All Bills" / "April" / "inv.pdf").write_bytes(b"%PDF-1.4\n%%EOF")
+
+    app = create_app(data_dir=tmp_path / "appdata")
+    client = TestClient(app)
+    soc_id = client.post(
+        "/workspaces/open",
+        json={"workspace_dir": str(ws_dir), "society_name": "S", "financial_year": "FY 2026-27"},
+    ).json()["society_id"]
+    client.post(f"/workspaces/{soc_id}/import", json={})
+    v_id = client.get(f"/workspaces/{soc_id}/months/2026-04").json()["vouchers"][0]["id"]
+    resp = client.get(f"/workspaces/{soc_id}/vouchers/{v_id}/file")
+    assert resp.status_code == 200
+    assert resp.headers.get("content-disposition", "").startswith("inline")

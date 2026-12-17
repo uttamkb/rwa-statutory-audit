@@ -68,7 +68,7 @@ def verify_running_balances(txns: list[ParsedBankTxn]) -> tuple[int, int, int, i
     Raises BalanceMismatchError on any variance != 0.
     """
     if not txns:
-        return 0, 0, 0, 0
+        raise BalanceMismatchError("No transactions extracted from bank statement PDF")
 
     first = txns[0]
     opening = first.running_balance_paise - first.credit_paise + first.debit_paise
@@ -260,6 +260,7 @@ def import_bank_statement(
 
     for txn in result.transactions:
         ckey = content_hash(
+            society_id,
             result.account.account_no,
             txn.txn_date,
             txn.txn_id,
@@ -275,7 +276,7 @@ def import_bank_statement(
                 source_file, source_page, month_key
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(content_key) DO UPDATE SET
+            ON CONFLICT(account_id, content_key) DO UPDATE SET
                 sno = excluded.sno,
                 narration = excluded.narration,
                 source_file = excluded.source_file,

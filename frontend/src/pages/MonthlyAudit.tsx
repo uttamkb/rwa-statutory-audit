@@ -145,9 +145,15 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               <div key={a.id} className="bg-white border border-slate-200 rounded-xl p-4">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-700">{a.fund_type} ({a.account_no})</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> ₹0.00 Tie-Out
-                  </span>
+                  {a.balance_verified ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> ₹0.00 Tie-Out
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-rose-700 font-semibold">
+                      <AlertTriangle className="w-3.5 h-3.5" /> Unverified
+                    </span>
+                  )}
                 </div>
                 <div className="text-lg font-bold font-mono text-slate-900 mt-1">
                   {formatInrFromPaise(a.closing_balance_paise)}

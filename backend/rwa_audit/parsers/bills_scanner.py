@@ -18,18 +18,18 @@ _SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 _JUNK_NAMES = {"desktop.ini", ".ds_store", "thumbs.db"}
 
 _MONTH_PATTERNS: list[tuple[re.Pattern[str], int]] = [
-    (re.compile(r"\bjan(?:uary)?\b", re.I), 1),
-    (re.compile(r"\bfeb(?:ruary)?\b", re.I), 2),
-    (re.compile(r"\bmar(?:ch)?\b", re.I), 3),
-    (re.compile(r"\bapr(?:il)?\b", re.I), 4),
-    (re.compile(r"\bmay\b", re.I), 5),
-    (re.compile(r"\bjun(?:e)?\b", re.I), 6),
-    (re.compile(r"\bjul(?:y)?\b", re.I), 7),
-    (re.compile(r"\baug(?:ust)?\b", re.I), 8),
-    (re.compile(r"\bsep(?:t(?:ember)?)?\b", re.I), 9),
-    (re.compile(r"\boct(?:ober)?\b", re.I), 10),
-    (re.compile(r"\bnov(?:e[mn]ber)?\b", re.I), 11),
-    (re.compile(r"\bdec(?:ember)?\b", re.I), 12),
+    (re.compile(r"jan(?:uary)?", re.I), 1),
+    (re.compile(r"feb(?:ruary)?", re.I), 2),
+    (re.compile(r"mar(?:ch)?", re.I), 3),
+    (re.compile(r"apr(?:il)?", re.I), 4),
+    (re.compile(r"may", re.I), 5),
+    (re.compile(r"jun(?:e)?", re.I), 6),
+    (re.compile(r"jul(?:y)?", re.I), 7),
+    (re.compile(r"aug(?:ust)?", re.I), 8),
+    (re.compile(r"sep(?:t(?:ember)?)?", re.I), 9),
+    (re.compile(r"oct(?:ober)?", re.I), 10),
+    (re.compile(r"nov(?:e[mn]ber)?", re.I), 11),
+    (re.compile(r"dec(?:ember)?", re.I), 12),
 ]
 
 _AMOUNT_RE = re.compile(
@@ -50,14 +50,18 @@ class BillsScanResult:
 
 
 def normalize_month_folder(folder_name: str, fy_start_year: int) -> str | None:
-    """Normalize folder names like 'April', 'Novenber', 'Feb bills' into 'YYYY-MM'."""
+    """Normalize folder names like 'April', 'Novenber', '04_April', 'Feb bills' into 'YYYY-MM'.
+
+    For Indian Financial Years (Apr fy_start_year -> Mar fy_start_year+1), Jan/Feb/Mar map to fy_start_year + 1.
+    """
     name = (folder_name or "").strip()
     m_ym = re.match(r"^(\d{4})-(\d{2})$", name)
     if m_ym:
         return f"{m_ym.group(1)}-{m_ym.group(2)}"
     for pattern, month_num in _MONTH_PATTERNS:
         if pattern.search(name):
-            return f"{fy_start_year}-{month_num:02d}"
+            year = fy_start_year + 1 if month_num <= 3 else fy_start_year
+            return f"{year}-{month_num:02d}"
     return None
 
 
@@ -169,7 +173,7 @@ def scan_bills_folder(
 
             fhash = _sha256_file(file_path)
             existing = conn.execute(
-                "SELECT id FROM vouchers WHERE file_hash = ?", (fhash,)
+                "SELECT id FROM vouchers WHERE society_id = ? AND file_hash = ?", (society_id, fhash)
             ).fetchone()
 
             ocr_raw = ""

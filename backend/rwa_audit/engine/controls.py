@@ -21,8 +21,8 @@ _CORPUS_ALLOWED_KEYWORDS = (
 )
 
 
-def _is_corpus_eligible(category: str, subcategory: str, description: str) -> bool:
-    blob = f"{category} {subcategory} {description}".lower()
+def _is_corpus_eligible(category: str, subcategory: str, description: str, narration: str = "", vendor: str = "") -> bool:
+    blob = f"{category} {subcategory} {description} {narration} {vendor}".lower()
     return any(k in blob for k in _CORPUS_ALLOWED_KEYWORDS)
 
 
@@ -63,7 +63,7 @@ def run_rwa_controls(
     corpus_matches = conn.execute(
         """
         SELECT bt.txn_date, bt.txn_id, bt.debit_paise, bt.narration,
-               ee.category, ee.subcategory, ee.description, ee.source_row_no
+               ee.category, ee.subcategory, ee.description, ee.vendor_name, ee.source_row_no
         FROM reconciliation_matches rm
         JOIN bank_transactions bt ON bt.id = rm.bank_txn_id
         JOIN bank_accounts ba ON ba.id = bt.account_id
@@ -74,7 +74,9 @@ def run_rwa_controls(
         (society_id, month_key),
     ).fetchall()
     for row in corpus_matches:
-        if not _is_corpus_eligible(row["category"], row["subcategory"], row["description"]):
+        if not _is_corpus_eligible(
+            row["category"], row["subcategory"], row["description"], row["narration"], row["vendor_name"]
+        ):
             _add(
                 "High",
                 "Fund Separation",
@@ -131,7 +133,11 @@ def run_rwa_controls(
         SELECT source_row_no, description, amount_paise
         FROM expense_entries
         WHERE society_id = ? AND month_key = ? AND is_non_expense_transfer = 0
-          AND (LOWER(description) LIKE '%credit card bill%' OR LOWER(description) LIKE '%add on%credit card%')
+          AND (
+              LOWER(description) LIKE '%credit card bill%'
+              OR LOWER(description) LIKE '%add on%credit card%'
+              OR LOWER(description) LIKE '%credit card charges%'
+          )
         """,
         (society_id, month_key),
     ).fetchall()

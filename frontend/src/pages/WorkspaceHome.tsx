@@ -19,6 +19,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     bills_dir: string | null;
   } | null>(null);
   const [importRes, setImportRes] = useState<any>(null);
+  const [pdfPasswords, setPdfPasswords] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -55,7 +56,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     setError("");
     setBusy(true);
     try {
-      const res = await api.importWorkspace(detected.societyId);
+      const res = await api.importWorkspace(detected.societyId, pdfPasswords);
       setImportRes(res);
     } catch (err: any) {
       setError(err.message || "Import failed");
@@ -173,6 +174,32 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
           <div className="text-xs text-slate-700">
             Expenses imported: <strong>{importRes.expense_rows_imported + importRes.expense_rows_updated}</strong> | Bills indexed: <strong>{importRes.vouchers_added + importRes.vouchers_existing}</strong>
           </div>
+          {importRes.password_required_files?.length > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2 text-xs">
+              <div className="font-semibold text-amber-900">
+                Password-protected PDF(s) detected (e.g. Corporate Credit Card statements):
+              </div>
+              {importRes.password_required_files.map((fp: string) => (
+                <div key={fp} className="flex items-center gap-2">
+                  <span className="font-mono truncate max-w-[260px]">{fp.split(/[\\/]/).pop()}</span>
+                  <input
+                    type="password"
+                    placeholder="Enter PDF password"
+                    value={pdfPasswords[fp] || ""}
+                    onChange={(e) => setPdfPasswords((p) => ({ ...p, [fp]: e.target.value }))}
+                    className="px-2 py-1 border border-amber-400 rounded bg-white flex-1"
+                  />
+                </div>
+              ))}
+              <button
+                onClick={handleImport}
+                disabled={busy}
+                className="px-3 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800"
+              >
+                Unlock & Re-Scan PDFs
+              </button>
+            </div>
+          )}
           <button
             onClick={() => onWorkspaceReady(detected!.societyId, societyName)}
             className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800"
