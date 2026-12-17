@@ -8,8 +8,10 @@ let sidecarProc = null;
 let apiBaseUrl = "http://127.0.0.1:8000";
 
 function getStaticDir() {
-  const packagedDir = path.join(__dirname, "renderer");
-  if (fs.existsSync(path.join(packagedDir, "index.html"))) return packagedDir;
+  const resourcesRenderer = path.join(process.resourcesPath || "", "renderer");
+  if (app.isPackaged && fs.existsSync(path.join(resourcesRenderer, "index.html"))) {
+    return resourcesRenderer;
+  }
   const devDir = path.join(__dirname, "..", "frontend", "dist");
   if (fs.existsSync(path.join(devDir, "index.html"))) return devDir;
   return "";

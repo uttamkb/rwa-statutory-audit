@@ -20,16 +20,16 @@
     },
     "files": [
       "main.js",
-      "preload.js",
-      {
-        "from": "../frontend/dist",
-        "to": "renderer"
-      }
+      "preload.js"
     ],
     "extraResources": [
       {
         "from": "resources/backend",
         "to": "backend"
+      },
+      {
+        "from": "../frontend/dist",
+        "to": "renderer"
       }
     ],
     "mac": {
