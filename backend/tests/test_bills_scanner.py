@@ -1,0 +1,56 @@
+from pathlib import Path
+from unittest.mock import patch
+
+from pdfminer.pdfdocument import PDFPasswordIncorrect
+
+from rwa_audit.db import init_db
+from rwa_audit.parsers.bills_scanner import (
+    normalize_month_folder,
+    scan_bills_folder,
+)
+
+
+def test_normalize_month_folder_handles_typos_and_suffixes():
+    assert normalize_month_folder("April", 2026) == "2026-04"
+    assert normalize_month_folder("Novenber", 2026) == "2026-11"
+    assert normalize_month_folder("Feb bills", 2026) == "2026-02"
+    assert normalize_month_folder("January Bills", 2026) == "2026-01"
+    assert normalize_month_folder("October", 2026) == "2026-10"
+    assert normalize_month_folder("random_stuff", 2026) is None
+
+
+def test_scan_bills_folder_indexes_images_ignores_junk_and_flags_encrypted_pdf(tmp_path: Path):
+    db = init_db(tmp_path / "test.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi", "FY 2026-27", str(tmp_path)),
+    ).lastrowid
+
+    bills = tmp_path / "All Bills"
+    apr = bills / "April"
+    nov = bills / "Novenber"
+    apr.mkdir(parents=True)
+    nov.mkdir(parents=True)
+
+    (apr / "photo_6136358598188142294_y.jpg").write_bytes(b"\xff\xd8\xff\xe0fakejpg1")
+    (apr / "desktop.ini").write_text("junk", encoding="utf-8")
+    (apr / "4102XXXXXXXX6000_Corporate_statement.pdf").write_bytes(b"%PDF-1.4 encrypted")
+    (nov / "photo_999.jpg").write_bytes(b"\xff\xd8\xff\xe0fakejpg2")
+
+    with patch("rwa_audit.parsers.bills_scanner.pdfplumber.open", side_effect=PDFPasswordIncorrect()):
+        res = scan_bills_folder(db, soc_id, bills, fy_start_year=2026)
+
+    assert res.vouchers_added == 3  # 2 jpgs + 1 pdf (desktop.ini ignored)
+    assert len(res.password_required_files) == 1
+    assert "4102XXXXXXXX6000_Corporate_statement.pdf" in res.password_required_files[0]
+
+    # Re-scanning is idempotent (0 new vouchers added)
+    with patch("rwa_audit.parsers.bills_scanner.pdfplumber.open", side_effect=PDFPasswordIncorrect()):
+        res2 = scan_bills_folder(db, soc_id, bills, fy_start_year=2026)
+    assert res2.vouchers_added == 0
+    assert res2.vouchers_existing == 3
+
+    codes = [r[0] for r in db.execute("SELECT voucher_code FROM vouchers ORDER BY voucher_code")]
+    assert "VCH-2026-04-001" in codes
+    assert "VCH-2026-11-001" in codes
+    db.close()
