@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,6 +31,10 @@ from rwa_audit.money import to_paise
 from rwa_audit.parsers.bills_scanner import scan_bills_folder
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
 from rwa_audit.parsers.icici_bank import BalanceMismatchError, IciciBankParser, import_bank_statement
+from rwa_audit.sync.auth import GDriveAuthManager
+from rwa_audit.sync.drive_client import GoogleDriveTransport
+from rwa_audit.sync.engine import restore_db_from_drive, sync_workspace_to_drive
+from rwa_audit.sync.url_parser import extract_drive_folder_id
 
 
 class WorkspaceOpenRequest(BaseModel):
@@ -82,6 +86,16 @@ class ExpenseUpdateRequest(BaseModel):
     receipt_no: str | None = None
     approved_by: str | None = None
     notes: str | None = None
+
+
+class GDriveConfigRequest(BaseModel):
+    folder_url: str | None = None
+    client_id: str | None = None
+    client_secret: str | None = None
+
+
+class GDriveSyncRequest(BaseModel):
+    include_source_files: bool = True
 
 
 def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
@@ -144,7 +158,11 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
     }
 
 
-def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path | None = None,
+    static_dir: Path | None = None,
+    drive_transport_factory: Callable[[Any], Any] | None = None,
+) -> FastAPI:
     app = FastAPI(title="RWA Statutory Audit API", version=__version__)
     app.add_middleware(
         CORSMiddleware,
@@ -158,6 +176,39 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
     db_path = root_data / "rwa_audit.db"
     conn = init_db(db_path)
     db_lock = threading.RLock()
+    auth_mgr = GDriveAuthManager(root_data)
+
+    def _build_drive_transport() -> Any:
+        if drive_transport_factory is not None:
+            return drive_transport_factory(None)
+        creds = auth_mgr.get_credentials()
+        if not creds:
+            raise HTTPException(
+                status_code=401,
+                detail="Not connected to Society Google Drive. Click 'Connect Society Google Drive' first.",
+            )
+        return GoogleDriveTransport(creds)
+
+    def _gdrive_status_payload(society_id: int) -> dict[str, Any]:
+        soc = _get_society(society_id)
+        st = auth_mgr.status()
+        history = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM sync_log WHERE society_id = ? ORDER BY id DESC LIMIT 15",
+                (society_id,),
+            )
+        ]
+        manifest_count = conn.execute(
+            "SELECT COUNT(*) FROM sync_manifest WHERE society_id = ?",
+            (society_id,),
+        ).fetchone()[0]
+        return {
+            **st,
+            "drive_folder_id": soc["drive_folder_id"] or "",
+            "tracked_files_count": int(manifest_count),
+            "sync_history": history,
+        }
 
     def _get_society(society_id: int) -> sqlite3.Row:
         soc = conn.execute("SELECT * FROM societies WHERE id = ?", (society_id,)).fetchone()
@@ -801,6 +852,118 @@ def create_app(data_dir: Path | None = None, static_dir: Path | None = None) -> 
                 "filename": filename,
                 "output_dir": str(out_dir),
             }
+
+    @app.get("/workspaces/{society_id}/gdrive/status")
+    def gdrive_status(society_id: int):
+        with db_lock:
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/config")
+    def gdrive_save_config(society_id: int, req: GDriveConfigRequest):
+        with db_lock:
+            _get_society(society_id)
+            if req.folder_url is not None:
+                raw_url = req.folder_url.strip()
+                if raw_url:
+                    try:
+                        fid = extract_drive_folder_id(raw_url)
+                    except ValueError as exc:
+                        raise HTTPException(status_code=400, detail=str(exc)) from exc
+                else:
+                    fid = ""
+                conn.execute("UPDATE societies SET drive_folder_id = ? WHERE id = ?", (fid, society_id))
+                conn.commit()
+            if req.client_id is not None or req.client_secret is not None:
+                try:
+                    auth_mgr.save_client_config(req.client_id or "", req.client_secret or "")
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/connect")
+    def gdrive_connect(society_id: int):
+        with db_lock:
+            _get_society(society_id)
+        try:
+            auth_mgr.start_oauth_flow(open_browser=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Google sign-in failed: {exc}") from exc
+        with db_lock:
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/disconnect")
+    def gdrive_disconnect(society_id: int):
+        with db_lock:
+            _get_society(society_id)
+            auth_mgr.disconnect()
+            return _gdrive_status_payload(society_id)
+
+    @app.post("/workspaces/{society_id}/gdrive/sync")
+    def gdrive_sync(society_id: int, req: GDriveSyncRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            folder_id = (soc["drive_folder_id"] or "").strip()
+            if not folder_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Paste your Society Google Drive backup folder URL and click Save Settings first.",
+                )
+            transport = _build_drive_transport()
+            try:
+                result = sync_workspace_to_drive(
+                    conn,
+                    society_id,
+                    folder_id,
+                    transport,
+                    include_source_files=req.include_source_files,
+                )
+            except Exception as exc:
+                conn.execute(
+                    "INSERT INTO sync_log (society_id, drive_folder_id, files_uploaded, status) VALUES (?, ?, 0, ?)",
+                    (society_id, folder_id, f"FAILED: {str(exc)[:180]}"),
+                )
+                conn.commit()
+                raise HTTPException(status_code=502, detail=f"Google Drive backup failed: {exc}") from exc
+            return result
+
+    @app.post("/workspaces/{society_id}/gdrive/restore")
+    def gdrive_restore(society_id: int):
+        nonlocal conn
+        with db_lock:
+            soc = _get_society(society_id)
+            folder_id = (soc["drive_folder_id"] or "").strip()
+            if not folder_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No Google Drive backup folder URL configured for this society.",
+                )
+            soc_name = soc["name"]
+            soc_fy = soc["financial_year"]
+            transport = _build_drive_transport()
+
+            # Close live connection and remove WAL sidecars before atomic file swap
+            conn.close()
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(str(db_path) + suffix)
+                sidecar.unlink(missing_ok=True)
+            try:
+                result = restore_db_from_drive(
+                    folder_id=folder_id,
+                    transport=transport,
+                    dest_db_path=db_path,
+                    society_name=soc_name,
+                    financial_year=soc_fy,
+                )
+            except FileNotFoundError as exc:
+                conn = init_db(db_path)
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except Exception as exc:
+                conn = init_db(db_path)
+                raise HTTPException(status_code=502, detail=f"Restore failed: {exc}") from exc
+            conn = init_db(db_path)
+            return result
 
     if static_dir and Path(static_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
