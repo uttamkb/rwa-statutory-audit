@@ -282,4 +282,125 @@ export class AuditApiClient {
       body: JSON.stringify({ months }),
     });
   }
+
+  listExpenses(societyId: number, params?: { month_key?: string; source?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.month_key) qs.set("month_key", params.month_key);
+    if (params?.source) qs.set("source", params.source);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<{
+      expenses: Array<Record<string, any>>;
+      categories: Record<string, string[]>;
+    }>(`/workspaces/${societyId}/expenses${suffix}`);
+  }
+
+  async logExpense(societyId: number, formData: FormData) {
+    const res = await fetch(`${this.baseUrl}/workspaces/${societyId}/expenses`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(parseErrorMessage(text, res.status));
+    }
+    return res.json() as Promise<{ expense: Record<string, any>; voucher: Record<string, any> | null }>;
+  }
+
+  updateExpense(societyId: number, expenseId: number, payload: Record<string, any>) {
+    return this.request<{ expense: Record<string, any> }>(
+      `/workspaces/${societyId}/expenses/${expenseId}`,
+      { method: "PUT", body: JSON.stringify(payload) }
+    );
+  }
+
+  deleteExpense(societyId: number, expenseId: number) {
+    return this.request<{ status: string; expense_id: number }>(
+      `/workspaces/${societyId}/expenses/${expenseId}`,
+      { method: "DELETE" }
+    );
+  }
+
+  exportExpensesXlsx(societyId: number) {
+    return this.request<{ excel_path: string; filename: string; output_dir: string }>(
+      `/workspaces/${societyId}/expenses/export-xlsx`,
+      { method: "POST" }
+    );
+  }
+
+  getGDriveStatus(societyId: number) {
+    return this.request<{
+      client_configured: boolean;
+      client_id_masked: string;
+      connected: boolean;
+      connected_email: string;
+      connected_name: string;
+      drive_folder_id: string;
+      tracked_files_count: number;
+      sync_history: Array<{
+        id: number;
+        synced_at: string;
+        drive_folder_id: string;
+        files_uploaded: number;
+        status: string;
+      }>;
+    }>(`/workspaces/${societyId}/gdrive/status`);
+  }
+
+  saveGDriveConfig(
+    societyId: number,
+    payload: { folder_url?: string; client_id?: string; client_secret?: string }
+  ) {
+    return this.request<{
+      client_configured: boolean;
+      client_id_masked: string;
+      connected: boolean;
+      connected_email: string;
+      connected_name: string;
+      drive_folder_id: string;
+      tracked_files_count: number;
+      sync_history: any[];
+    }>(`/workspaces/${societyId}/gdrive/config`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  connectGDrive(societyId: number) {
+    return this.request<Record<string, any>>(`/workspaces/${societyId}/gdrive/connect`, {
+      method: "POST",
+    });
+  }
+
+  disconnectGDrive(societyId: number) {
+    return this.request<Record<string, any>>(`/workspaces/${societyId}/gdrive/disconnect`, {
+      method: "POST",
+    });
+  }
+
+  syncGDrive(societyId: number, includeSourceFiles = true) {
+    return this.request<{
+      status: string;
+      drive_folder_id: string;
+      drive_folder_name: string;
+      society_subfolder: string;
+      files_uploaded: number;
+      files_skipped: number;
+      bytes_uploaded: number;
+    }>(`/workspaces/${societyId}/gdrive/sync`, {
+      method: "POST",
+      body: JSON.stringify({ include_source_files: includeSourceFiles }),
+    });
+  }
+
+  restoreGDrive(societyId: number) {
+    return this.request<{
+      status: string;
+      integrity_ok: boolean;
+      restored_to: string;
+      previous_backup: string;
+      drive_file_id: string;
+    }>(`/workspaces/${societyId}/gdrive/restore`, {
+      method: "POST",
+    });
+  }
 }
