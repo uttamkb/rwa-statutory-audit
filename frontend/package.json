@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "test": "vitest",
     "test:e2e": "playwright test",
+    "test:desktop": "playwright test -c playwright.electron.config.ts",
     "demo:record": "node e2e/record-demo.mjs"
   },
   "dependencies": {

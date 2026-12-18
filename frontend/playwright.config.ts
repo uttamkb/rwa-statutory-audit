@@ -10,6 +10,7 @@ const e2eDataDir = path.join(repoRoot, "frontend", "test-results", "e2e-appdata"
 
 export default defineConfig({
   testDir: "./e2e",
+  testIgnore: /electron-desktop\.spec\.ts/,
   timeout: 30_000,
   retries: 0,
   use: {
