@@ -212,3 +212,62 @@ def test_review_fixes_edit_roundtrip_and_receipt_extension_allowlist(tmp_path: P
     with pytest.raises(ValueError, match="greater than 0"):
         update_logged_expense(db, soc_id, r1["expense"]["id"], {"amount_inr": "0"})
     db.close()
+
+
+def test_expense_api_returns_approval_threshold_and_auto_reconciles_on_mutations(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from rwa_audit.api.app import create_app
+
+    ws = tmp_path / "sanvi_autorec_ws"
+    ws.mkdir()
+    app = create_app(data_dir=tmp_path / "appdata")
+    client = TestClient(app)
+
+    open_resp = client.post(
+        "/workspaces/open",
+        json={
+            "workspace_dir": str(ws),
+            "society_name": "AutoReconcile RWA",
+            "financial_year": "FY 2026-27",
+            "approval_threshold_inr": 25000,
+        },
+    )
+    assert open_resp.status_code == 200
+    soc_id = open_resp.json()["society_id"]
+
+    # 1. GET /expenses returns approval_threshold_paise
+    list_resp = client.get(f"/workspaces/{soc_id}/expenses")
+    assert list_resp.status_code == 200
+    assert list_resp.json()["approval_threshold_paise"] == 2500000
+
+    # 2. POST /expenses >= 25000 without approved_by automatically runs controls for that month
+    post_resp = client.post(
+        f"/workspaces/{soc_id}/expenses",
+        data={
+            "txn_date": "2026-07-05",
+            "category": "Utilities",
+            "amount_inr": "30000",
+            "payment_method": "NEFT",
+            "vendor_name": "Surya Power",
+            "approved_by": "",
+        },
+    )
+    assert post_resp.status_code == 200
+    exp_id = post_resp.json()["expense"]["id"]
+
+    detail_before = client.get(f"/workspaces/{soc_id}/months/2026-07").json()
+    assert any(f["area"] == "Approval Control" for f in detail_before["findings"])
+
+    # 3. PUT /expenses/{id} adding approved_by automatically clears the Approval Control finding
+    put_resp = client.put(
+        f"/workspaces/{soc_id}/expenses/{exp_id}",
+        json={"approved_by": "Treasurer"},
+    )
+    assert put_resp.status_code == 200
+    detail_after_edit = client.get(f"/workspaces/{soc_id}/months/2026-07").json()
+    assert not any(f["area"] == "Approval Control" for f in detail_after_edit["findings"])
+
+    # 4. DELETE /expenses/{id} cleanly re-runs controls
+    del_resp = client.delete(f"/workspaces/{soc_id}/expenses/{exp_id}")
+    assert del_resp.status_code == 200
+

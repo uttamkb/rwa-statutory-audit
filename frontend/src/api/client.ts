@@ -321,6 +321,7 @@ export class AuditApiClient {
     return this.request<{
       expenses: Array<Record<string, any>>;
       categories: Record<string, string[]>;
+      approval_threshold_paise?: number;
     }>(`/workspaces/${societyId}/expenses${suffix}`);
   }
 

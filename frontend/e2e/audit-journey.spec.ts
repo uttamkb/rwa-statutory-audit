@@ -185,3 +185,74 @@ test("locked PDF inside All Bills/ does not skip auto-reconcile, keeps green ver
   await expect(unlockBtn).toBeDisabled();
 });
 
+test("manager daily expense logger: ₹25k guardrail, duplicate check, Edit, receipt preview, search/totals, and 2-step Delete confirm", async ({
+  page,
+}) => {
+  const wsDir = createTempWorkspace();
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Manager Logger UX RWA");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+
+  await page.getByRole("button", { name: /2\. Log Expense/i }).click();
+  await expect(page.getByRole("heading", { name: "Daily Expense Logger" })).toBeVisible();
+
+  // 1. Live ₹25,000+ approval guardrail with Indian comma input
+  await page.getByLabel("Expense Date *").fill("2026-07-10");
+  await page.getByLabel("Amount (₹) *").fill("30,000");
+  await page.getByLabel("Vendor / Payee").fill("Kone Elevators");
+  await expect(page.getByText(/require MC \/ Treasurer approval/i)).toBeVisible();
+
+  // Attach fresh unique receipt & verify Remove button + save
+  const julyBillPath = path.join(wsDir, "kone_july_bill.jpg");
+  fs.writeFileSync(
+    julyBillPath,
+    Buffer.concat([
+      fs.readFileSync(path.join(wsDir, "All Bills", "April", "bescom_april.jpg")),
+      Buffer.from("kone-july-unique"),
+    ])
+  );
+  await page.getByLabel(/Attach Receipt Photo or PDF/i).setInputFiles(julyBillPath);
+  await expect(page.getByRole("button", { name: /Remove/i })).toBeVisible();
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(page.getByText(/Expense saved \(₹30,000\.00\)/i)).toBeVisible();
+  await expect(page.getByText("Approval needed")).toBeVisible();
+
+  // 2. Duplicate-entry guard triggers when logging identical date + amount + vendor
+  await page.getByLabel("Expense Date *").fill("2026-07-10");
+  await page.getByLabel("Amount (₹) *").fill("30000");
+  await page.getByLabel("Vendor / Payee").fill("Kone Elevators");
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(page.getByText(/already exists/i)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // 3. Clickable voucher badge opens Receipt Preview dialog
+  await page.getByRole("button", { name: /VCH-2026-07-001/i }).click();
+  await expect(page.getByRole("dialog", { name: /Receipt preview VCH-2026-07-001/i })).toBeVisible();
+  await page.getByRole("button", { name: "Close" }).click();
+
+  // 4. Edit logged expense -> add Approved By & update amount -> Approval needed badge clears
+  await page.getByRole("button", { name: "Edit Kone Elevators" }).click();
+  await expect(page.getByRole("heading", { name: "Edit Logged Expense" })).toBeVisible();
+  await page.getByLabel("Approved By").fill("Treasurer");
+  await page.getByLabel("Amount (₹) *").fill("31500");
+  await page.getByRole("button", { name: "Update Expense" }).click();
+  await expect(page.getByText(/Expense updated \(₹31,500\.00\)/i)).toBeVisible();
+  await expect(page.getByText("✓ Treasurer")).toBeVisible();
+
+  // 5. Search filter & running total
+  await page.getByLabel("Search recorded expenses").fill("Kone");
+  await expect(page.getByText(/Total: ₹31,500\.00/i)).toBeVisible();
+
+  // 6. Two-step Delete confirmation (first click asks Confirm, does not delete yet)
+  await page.getByRole("button", { name: "Delete Kone Elevators" }).click();
+  await expect(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+  await expect(page.getByRole("table").getByText("Kone Elevators")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText(/Expense deleted/i)).toBeVisible();
+});
+
+

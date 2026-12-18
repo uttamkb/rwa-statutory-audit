@@ -1,6 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
-import { AuditApiClient, formatDisplayDate, formatInrFromPaise } from "../api/client";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AuditApiClient,
+  formatDisplayDate,
+  formatInrFromPaise,
+  formatMonthLabel,
+} from "../api/client";
 import { HelpTip } from "../components/HelpTip";
+import { AlertTriangle, Eye, FileText, Pencil, Trash2, Upload, X } from "lucide-react";
 
 interface Props {
   api: AuditApiClient;
@@ -17,6 +23,9 @@ const PAYMENT_METHODS = [
   "Auto-Debit",
 ];
 
+const INPUT_CLS =
+  "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:border-blue-600";
+
 function todayIso(): string {
   const d = new Date();
   const y = d.getFullYear();
@@ -25,11 +34,23 @@ function todayIso(): string {
   return `${y}-${m}-${day}`;
 }
 
+function parseAmountInput(raw: string): number {
+  const cleaned = raw.replace(/[₹,\s]/g, "").trim();
+  if (!cleaned) return NaN;
+  return Number(cleaned);
+}
+
 export function LogExpense({ api, societyId }: Props) {
   const [categories, setCategories] = useState<Record<string, string[]>>({});
   const [expenses, setExpenses] = useState<Array<Record<string, any>>>([]);
+  const [approvalThresholdPaise, setApprovalThresholdPaise] = useState<number>(2500000);
   const [filterSource, setFilterSource] = useState<"APP_LOGGED" | "ALL">("APP_LOGGED");
+  const [filterMonth, setFilterMonth] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showAllRows, setShowAllRows] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
 
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [txnDate, setTxnDate] = useState(todayIso());
   const [category, setCategory] = useState("Utilities");
   const [subcategory, setSubcategory] = useState("");
@@ -40,7 +61,21 @@ export function LogExpense({ api, societyId }: Props) {
   const [approvedBy, setApprovedBy] = useState("");
   const [description, setDescription] = useState("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+
+  const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [previewVoucher, setPreviewVoucher] = useState<{
+    voucherId: number;
+    voucherCode: string;
+    fileName: string;
+  } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const reqSeqRef = useRef<number>(0);
 
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -52,14 +87,56 @@ export function LogExpense({ api, societyId }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const resetForm = (keepDate = true) => {
+    setEditingId(null);
+    if (!keepDate) setTxnDate(todayIso());
+    setAmountInr("");
+    setVendorName("");
+    setReceiptNo("");
+    setApprovedBy("");
+    setDescription("");
+    setReceiptFile(null);
+    setDuplicateWarning(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  // Manage object URL lifecycle for image thumbnail preview
+  useEffect(() => {
+    if (!receiptFile || !receiptFile.type.startsWith("image/")) {
+      setReceiptPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(receiptFile);
+    setReceiptPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [receiptFile]);
+
+  // Close delete confirm or receipt modal on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (previewVoucher) setPreviewVoucher(null);
+        else if (confirmDeleteId !== null) setConfirmDeleteId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewVoucher, confirmDeleteId]);
+
   const loadExpenses = async (sourceMode = filterSource) => {
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
     try {
       const res = await api.listExpenses(
         societyId,
         sourceMode === "APP_LOGGED" ? { source: "APP_LOGGED" } : undefined
       );
+      if (seq !== reqSeqRef.current) return;
       setExpenses(res.expenses);
       setCategories(res.categories);
+      if (typeof res.approval_threshold_paise === "number") {
+        setApprovalThresholdPaise(res.approval_threshold_paise);
+      }
       const catNames = Object.keys(res.categories);
       if (catNames.length > 0 && !res.categories[category]) {
         const first = catNames[0];
@@ -69,17 +146,28 @@ export function LogExpense({ api, societyId }: Props) {
         setSubcategory(res.categories[category][0] || "");
       }
     } catch (e: any) {
-      setError(e.message || "Could not load expenses.");
+      if (seq === reqSeqRef.current) {
+        setError(e.message || "Could not load expenses.");
+      }
+    } finally {
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    resetForm(false);
     setExportResult(null);
     setNotice(null);
     setError(null);
+    setConfirmDeleteId(null);
+    setPreviewVoucher(null);
+    setFilterMonth("ALL");
+    setSearchQuery("");
+    setShowAllRows(false);
   }, [societyId]);
 
   useEffect(() => {
+    setShowAllRows(false);
     loadExpenses(filterSource);
   }, [societyId, filterSource]);
 
@@ -91,43 +179,173 @@ export function LogExpense({ api, societyId }: Props) {
     setSubcategory(subs[0] || "");
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const parsedAmt = parseAmountInput(amountInr);
+  const parsedPaise = Number.isFinite(parsedAmt) && parsedAmt > 0 ? Math.round(parsedAmt * 100) : 0;
+  const needsApprovalWarning = parsedPaise >= approvalThresholdPaise && !approvedBy.trim();
+  const isCreditCardSelected = paymentMethod.toLowerCase().includes("credit");
+
+  // Unique vendor & approver suggestions for fast autocomplete
+  const vendorSuggestions = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of expenses) {
+      if (r.vendor_name) s.add(String(r.vendor_name));
+    }
+    return Array.from(s).sort();
+  }, [expenses]);
+
+  const approverSuggestions = useMemo(() => {
+    const s = new Set<string>(["Treasurer", "Secretary", "President", "MC"]);
+    for (const r of expenses) {
+      if (r.approved_by) s.add(String(r.approved_by));
+    }
+    return Array.from(s).sort();
+  }, [expenses]);
+
+  const availableMonths = useMemo(() => {
+    const s = new Set<string>();
+    for (const r of expenses) {
+      if (r.month_key) s.add(String(r.month_key));
+    }
+    return Array.from(s).sort().reverse();
+  }, [expenses]);
+
+  const filteredExpenses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const qDigits = q.replace(/[₹,\s]/g, "");
+    return expenses.filter((row) => {
+      if (filterMonth !== "ALL" && row.month_key !== filterMonth) return false;
+      if (!q) return true;
+      const hay = `${row.vendor_name || ""} ${row.description || ""} ${row.category || ""} ${row.subcategory || ""} ${row.receipt_no || ""} ${row.approved_by || ""} ${row.voucher_code || ""}`.toLowerCase();
+      if (hay.includes(q)) return true;
+      if (qDigits && /^\d+(\.\d+)?$/.test(qDigits)) {
+        const amtStr = (Number(row.amount_paise || 0) / 100).toFixed(2);
+        if (amtStr.includes(qDigits)) return true;
+      }
+      return false;
+    });
+  }, [expenses, filterMonth, searchQuery]);
+
+  const summaryStats = useMemo(() => {
+    let totalPaise = 0;
+    let vouchedCount = 0;
+    for (const r of filteredExpenses) {
+      totalPaise += Number(r.amount_paise || 0);
+      if (r.voucher_code) vouchedCount += 1;
+    }
+    return { count: filteredExpenses.length, totalPaise, vouchedCount };
+  }, [filteredExpenses]);
+
+  const visibleExpenses = showAllRows ? filteredExpenses : filteredExpenses.slice(0, 100);
+
+  const startEdit = (row: Record<string, any>) => {
+    setError(null);
+    setNotice(null);
+    setDuplicateWarning(null);
+    setConfirmDeleteId(null);
+    setEditingId(row.id);
+    setTxnDate(row.txn_date || todayIso());
+    setCategory(row.category || "Utilities");
+    setSubcategory(row.subcategory || "");
+    setAmountInr((Number(row.amount_paise || 0) / 100).toFixed(2));
+    setPaymentMethod(row.payment_method || "UPI");
+    setVendorName(row.vendor_name || "");
+    setReceiptNo(row.receipt_no || "");
+    setApprovedBy(row.approved_by || "");
+    setDescription(row.description || "");
+    setReceiptFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    amountInputRef.current?.focus();
+  };
+
+  const handleFileSelect = (file: File | null) => {
+    setReceiptFile(file);
+    if (!file && fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    setDragActive(false);
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped) handleFileSelect(dropped);
+  };
+
+  const submitExpense = async (bypassDuplicateCheck = false) => {
+    if (saving) return;
     setError(null);
     setNotice(null);
     setExportResult(null);
-    const parsedAmt = Number(amountInr);
-    if (!amountInr.trim() || !Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+
+    const cleanedAmt = amountInr.replace(/[₹,\s]/g, "").trim();
+    const numericAmt = Number(cleanedAmt);
+    if (!cleanedAmt || !Number.isFinite(numericAmt) || numericAmt <= 0) {
       setError("Please enter a valid positive amount in ₹.");
+      amountInputRef.current?.focus();
       return;
     }
+
+    const candidatePaise = Math.round(numericAmt * 100);
+    const normVendor = vendorName.trim().toLowerCase();
+
+    // Duplicate-entry guard on new expense creation
+    if (editingId === null && !bypassDuplicateCheck) {
+      const dup = expenses.find(
+        (r) =>
+          r.txn_date === txnDate &&
+          Number(r.amount_paise) === candidatePaise &&
+          String(r.vendor_name || "").trim().toLowerCase() === normVendor
+      );
+      if (dup) {
+        setDuplicateWarning(
+          `An entry for ${formatInrFromPaise(candidatePaise)} (${vendorName.trim() || "no vendor"}) on ${formatDisplayDate(txnDate)} already exists. Click "Save Anyway" if this is a second bill.`
+        );
+        return;
+      }
+    }
+
+    setDuplicateWarning(null);
     setSaving(true);
     try {
-      const fd = new FormData();
-      fd.append("txn_date", txnDate);
-      fd.append("category", category);
-      fd.append("subcategory", subcategory);
-      fd.append("description", description.trim());
-      fd.append("amount_inr", amountInr.trim());
-      fd.append("payment_method", paymentMethod);
-      fd.append("vendor_name", vendorName.trim());
-      fd.append("receipt_no", receiptNo.trim());
-      fd.append("approved_by", approvedBy.trim());
-      if (receiptFile) {
-        fd.append("receipt", receiptFile);
+      if (editingId !== null) {
+        const res = await api.updateExpense(societyId, editingId, {
+          txn_date: txnDate,
+          category,
+          subcategory,
+          description: description.trim(),
+          amount_inr: cleanedAmt,
+          payment_method: paymentMethod,
+          vendor_name: vendorName.trim(),
+          receipt_no: receiptNo.trim(),
+          approved_by: approvedBy.trim(),
+        });
+        setNotice(
+          `Expense updated (${formatInrFromPaise(res.expense.amount_paise)}). Monthly Audit controls refreshed.`
+        );
+        resetForm(true);
+      } else {
+        const fd = new FormData();
+        fd.append("txn_date", txnDate);
+        fd.append("category", category);
+        fd.append("subcategory", subcategory);
+        fd.append("description", description.trim());
+        fd.append("amount_inr", cleanedAmt);
+        fd.append("payment_method", paymentMethod);
+        fd.append("vendor_name", vendorName.trim());
+        fd.append("receipt_no", receiptNo.trim());
+        fd.append("approved_by", approvedBy.trim());
+        if (receiptFile) {
+          fd.append("receipt", receiptFile);
+        }
+        const res = await api.logExpense(societyId, fd);
+        const voucherNote = res.voucher
+          ? ` Receipt saved & linked as ${res.voucher.voucher_code}.`
+          : " No bill attached yet — flagged for manual receipt verification in Monthly Audit.";
+        setNotice(`Expense saved (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}`);
+        resetForm(true);
       }
-      const res = await api.logExpense(societyId, fd);
-      const voucherNote = res.voucher
-        ? ` Receipt saved & linked as ${res.voucher.voucher_code}.`
-        : "";
-      setNotice(`Expense saved (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}`);
-      setAmountInr("");
-      setVendorName("");
-      setReceiptNo("");
-      setDescription("");
-      setReceiptFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
       await loadExpenses(filterSource);
+      amountInputRef.current?.focus();
     } catch (err: any) {
       setError(err.message || "Failed to save expense.");
     } finally {
@@ -135,16 +353,27 @@ export function LogExpense({ api, societyId }: Props) {
     }
   };
 
-  const handleDelete = async (expenseId: number) => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitExpense(false);
+  };
+
+  const handleConfirmDelete = async (expenseId: number) => {
+    if (deletingId !== null) return;
     setError(null);
     setNotice(null);
     setExportResult(null);
+    setDeletingId(expenseId);
     try {
       await api.deleteExpense(societyId, expenseId);
-      setNotice("Expense deleted.");
+      if (editingId === expenseId) resetForm(true);
+      setConfirmDeleteId(null);
+      setNotice("Expense deleted and Monthly Audit refreshed.");
       await loadExpenses(filterSource);
     } catch (err: any) {
       setError(err.message || "Failed to delete expense.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -169,9 +398,8 @@ export function LogExpense({ api, societyId }: Props) {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Daily Expense Logger</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Record society expenses as they happen. Attached receipts are automatically filed into{" "}
-            <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">All Bills/&lt;Month&gt;/</code>{" "}
-            and pre-vouched for statutory audit.
+            Record society expenses as they happen. Attached receipts are filed safely in your
+            monthly Bills folder and linked automatically for statutory audit.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -179,7 +407,7 @@ export function LogExpense({ api, societyId }: Props) {
             type="button"
             onClick={handleExportXlsx}
             disabled={exporting}
-            className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50"
+            className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
             {exporting ? "Exporting..." : "Export Updated Excel Register (.xlsx)"}
           </button>
@@ -187,40 +415,39 @@ export function LogExpense({ api, societyId }: Props) {
             align="right"
             side="bottom"
             label="About Excel Register Export"
-            text="Creates a fresh Excel file in audit_output/consolidated/ combining imported rows and app-logged expenses in exact Expense Entry 2026 format. Your original sheet is never overwritten."
+            text="Creates a fresh Excel register combining imported rows and app-logged expenses. Your original spreadsheet is never overwritten."
           />
         </div>
       </div>
 
-      {notice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-3"
-        >
-          <span>{notice}</span>
-          {exportResult && (
-            <div className="flex items-center gap-2">
-              <a
-                href={api.exportDownloadUrl(societyId, exportResult.filename)}
-                download={exportResult.filename}
-                className="px-3 py-1 rounded bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
-              >
-                Download .xlsx
-              </a>
-              {window.desktopBridge?.openPath && (
-                <button
-                  type="button"
-                  onClick={() => window.desktopBridge?.openPath?.(exportResult.output_dir)}
-                  className="px-3 py-1 rounded border border-emerald-400 bg-white text-emerald-900 text-xs font-semibold"
+      {/* Persistent ARIA live region so assistive tech reliably announces updates */}
+      <div aria-live="polite" role="status">
+        {notice && (
+          <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-3">
+            <span>{notice}</span>
+            {exportResult && (
+              <div className="flex items-center gap-2">
+                <a
+                  href={api.exportDownloadUrl(societyId, exportResult.filename)}
+                  download={exportResult.filename}
+                  className="px-3 py-1 rounded bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 >
-                  Open Folder
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+                  Download .xlsx
+                </a>
+                {window.desktopBridge?.openPath && (
+                  <button
+                    type="button"
+                    onClick={() => window.desktopBridge?.openPath?.(exportResult.output_dir)}
+                    className="px-3 py-1 rounded border border-emerald-400 bg-white text-emerald-900 text-xs font-semibold hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  >
+                    Open Folder
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {error && (
         <div
@@ -234,175 +461,337 @@ export function LogExpense({ api, societyId }: Props) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              e.preventDefault();
+              submitExpense(false);
+            }
+          }}
           className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-sm"
         >
-          <h2 className="text-base font-bold text-slate-900">Record New Expense</h2>
-
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Expense Date *
-              <input
-                type="date"
-                required
-                value={txnDate}
-                onChange={(e) => setTxnDate(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              Amount (₹) *
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                placeholder="e.g. 14250.50"
-                value={amountInr}
-                onChange={(e) => setAmountInr(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Category *
-              <select
-                value={category}
-                onChange={(e) => handleCategoryChange(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-slate-900">
+              {editingId !== null ? "Edit Logged Expense" : "Record New Expense"}
+            </h2>
+            {editingId !== null && (
+              <button
+                type="button"
+                onClick={() => resetForm(true)}
+                className="text-xs font-medium text-slate-600 hover:text-slate-900 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
               >
-                {Object.keys(categories).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              Subcategory
-              <select
-                value={subcategory}
-                onChange={(e) => setSubcategory(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
-              >
-                {subcategories.map((sub) => (
-                  <option key={sub} value={sub}>
-                    {sub}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Payment Method
-              <select
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
-              >
-                {PAYMENT_METHODS.map((pm) => (
-                  <option key={pm} value={pm}>
-                    {pm}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              Vendor / Payee
-              <input
-                type="text"
-                placeholder="e.g. BESCOM / Surya Power"
-                value={vendorName}
-                onChange={(e) => setVendorName(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Invoice / Receipt No.
-              <input
-                type="text"
-                placeholder="e.g. INV-2026-041"
-                value={receiptNo}
-                onChange={(e) => setReceiptNo(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              Approved By
-              <input
-                type="text"
-                placeholder="e.g. Treasurer / MC"
-                value={approvedBy}
-                onChange={(e) => setApprovedBy(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-              />
-            </label>
-          </div>
-
-          <label className="block text-xs font-semibold text-slate-700">
-            Description / Remarks
-            <input
-              type="text"
-              placeholder="Short note for auditor (e.g. DG diesel 400L)"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-            />
-          </label>
-
-          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3">
-            <div className="flex items-center gap-1">
-              <label htmlFor="expense-receipt-file" className="text-xs font-semibold text-slate-700">
-                Attach Receipt Photo or PDF (Optional)
-              </label>
-              <HelpTip
-                align="left"
-                label="How receipt attachment works"
-                text="Saves a safe copy into All Bills/<Month>/ without overwriting duplicate filenames, assigns a Voucher Code (VCH-YYYY-MM-NNN), and pre-links it for Monthly Audit."
-              />
-            </div>
-            <input
-              id="expense-receipt-file"
-              ref={fileInputRef}
-              type="file"
-              accept=".jpg,.jpeg,.png,.webp,.pdf"
-              onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-              className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800"
-            />
-            {receiptFile && (
-              <p className="text-xs text-emerald-700 mt-1.5 font-medium">
-                Selected: {receiptFile.name} ({Math.max(1, Math.round(receiptFile.size / 1024))} KB)
-              </p>
+                Cancel Edit
+              </button>
             )}
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save Expense"}
-          </button>
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                Expense Date <span aria-hidden="true">*</span>
+                <input
+                  type="date"
+                  required
+                  value={txnDate}
+                  onChange={(e) => {
+                    setTxnDate(e.target.value);
+                    setDuplicateWarning(null);
+                  }}
+                  className={INPUT_CLS}
+                />
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Amount (₹) <span aria-hidden="true">*</span>
+                <input
+                  ref={amountInputRef}
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  placeholder="e.g. 14,250.50"
+                  value={amountInr}
+                  onWheel={(e) => e.currentTarget.blur()}
+                  onChange={(e) => {
+                    setAmountInr(e.target.value);
+                    setDuplicateWarning(null);
+                  }}
+                  className={`${INPUT_CLS} tabular-nums`}
+                />
+                {parsedPaise > 0 && (
+                  <span className="mt-1 block text-[11px] font-medium text-slate-600 tabular-nums">
+                    {formatInrFromPaise(parsedPaise)}
+                  </span>
+                )}
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                Vendor / Payee
+                <input
+                  type="text"
+                  list="rwa-vendor-suggestions"
+                  placeholder="e.g. BESCOM / Surya Power"
+                  value={vendorName}
+                  onChange={(e) => {
+                    setVendorName(e.target.value);
+                    setDuplicateWarning(null);
+                  }}
+                  className={INPUT_CLS}
+                />
+                <datalist id="rwa-vendor-suggestions">
+                  {vendorSuggestions.map((v) => (
+                    <option key={v} value={v} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Payment Method
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  className={INPUT_CLS}
+                >
+                  {PAYMENT_METHODS.map((pm) => (
+                    <option key={pm} value={pm}>
+                      {pm}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {isCreditCardSelected && (
+              <p className="text-[11px] text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+                Log individual credit card purchases here—do not log the monthly card bill payment
+                (to avoid double-counting).
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                Category <span aria-hidden="true">*</span>
+                <select
+                  required
+                  value={category}
+                  onChange={(e) => handleCategoryChange(e.target.value)}
+                  className={INPUT_CLS}
+                >
+                  {Object.keys(categories).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Subcategory
+                <select
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                  className={INPUT_CLS}
+                >
+                  {subcategories.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-200 pt-3 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-xs font-semibold text-slate-700">
+                Approved By
+                <input
+                  type="text"
+                  list="rwa-approver-suggestions"
+                  placeholder="e.g. Treasurer / MC"
+                  value={approvedBy}
+                  onChange={(e) => setApprovedBy(e.target.value)}
+                  aria-describedby={needsApprovalWarning ? "approval-threshold-warn" : undefined}
+                  className={`${INPUT_CLS} ${
+                    needsApprovalWarning ? "border-amber-500 bg-amber-50/40" : ""
+                  }`}
+                />
+                <datalist id="rwa-approver-suggestions">
+                  {approverSuggestions.map((a) => (
+                    <option key={a} value={a} />
+                  ))}
+                </datalist>
+              </label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Invoice / Receipt No.
+                <input
+                  type="text"
+                  placeholder="e.g. INV-2026-041"
+                  value={receiptNo}
+                  onChange={(e) => setReceiptNo(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </label>
+            </div>
+
+            {needsApprovalWarning && (
+              <div
+                id="approval-threshold-warn"
+                role="alert"
+                className="flex items-start gap-2 text-xs text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Expenses ≥ <strong>{formatInrFromPaise(approvalThresholdPaise)}</strong> require{" "}
+                  <strong>MC / Treasurer approval</strong> to pass Statutory Audit controls.
+                </span>
+              </div>
+            )}
+
+            <label className="block text-xs font-semibold text-slate-700">
+              Description / Remarks
+              <input
+                type="text"
+                placeholder="Short note for auditor (e.g. DG diesel 400L)"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className={INPUT_CLS}
+              />
+            </label>
+
+            {editingId === null && (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+                className={`rounded-lg border border-dashed p-3 transition-colors ${
+                  dragActive
+                    ? "border-blue-600 bg-blue-50"
+                    : "border-slate-300 bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <Upload className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                    <label
+                      htmlFor="expense-receipt-file"
+                      className="text-xs font-semibold text-slate-700"
+                    >
+                      Attach Receipt Photo or PDF (Optional)
+                    </label>
+                    <HelpTip
+                      align="left"
+                      label="How receipt attachment works"
+                      text="Drag and drop or choose a JPG, PNG, WebP, or PDF bill. It is saved safely in your monthly Bills folder, stamped with a Voucher Code, and pre-linked for Monthly Audit."
+                    />
+                  </div>
+                  {receiptFile && (
+                    <button
+                      type="button"
+                      onClick={() => handleFileSelect(null)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-rose-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                    >
+                      <X className="w-3 h-3" aria-hidden="true" /> Remove
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="expense-receipt-file"
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  onChange={(e) => handleFileSelect(e.target.files?.[0] || null)}
+                  className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                />
+                {receiptFile && (
+                  <div className="mt-2 flex items-center gap-3">
+                    {receiptPreviewUrl ? (
+                      <img
+                        src={receiptPreviewUrl}
+                        alt={`Preview of ${receiptFile.name}`}
+                        className="w-12 h-12 object-cover rounded border border-slate-300 bg-white shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded border border-slate-300 bg-white flex items-center justify-center shrink-0">
+                        <FileText className="w-5 h-5 text-slate-600" aria-hidden="true" />
+                      </div>
+                    )}
+                    <p className="text-xs text-emerald-800 font-medium break-all">
+                      Selected: {receiptFile.name} ({Math.max(1, Math.round(receiptFile.size / 1024))} KB)
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {duplicateWarning && (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2"
+            >
+              <p>{duplicateWarning}</p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => submitExpense(true)}
+                  disabled={saving}
+                  className="px-3 py-1 rounded bg-amber-800 text-white font-semibold hover:bg-amber-900 disabled:opacity-50"
+                >
+                  Save Anyway
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDuplicateWarning(null)}
+                  className="px-3 py-1 rounded border border-amber-400 bg-white text-amber-950 font-medium hover:bg-amber-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={saving || loading}
+              className="flex-1 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            >
+              {saving
+                ? "Saving..."
+                : editingId !== null
+                ? "Update Expense"
+                : "Save Expense"}
+            </button>
+            <button
+              type="button"
+              onClick={() => resetForm(true)}
+              className="px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              Clear
+            </button>
+          </div>
         </form>
 
         <section className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900">
-              Recorded Expenses ({expenses.length})
-            </h2>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Recorded Expenses ({summaryStats.count})
+              </h2>
+              <p className="text-xs text-slate-600 tabular-nums mt-0.5">
+                Total: <strong className="text-slate-900">{formatInrFromPaise(summaryStats.totalPaise)}</strong>{" "}
+                · Vouched: <strong>{summaryStats.vouchedCount}/{summaryStats.count}</strong>
+              </p>
+            </div>
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
                 <button
                   type="button"
                   aria-pressed={filterSource === "APP_LOGGED"}
                   onClick={() => setFilterSource("APP_LOGGED")}
-                  className={`px-2.5 py-1 rounded-md font-medium ${
+                  className={`px-2.5 py-1 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     filterSource === "APP_LOGGED"
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-600"
@@ -414,7 +803,7 @@ export function LogExpense({ api, societyId }: Props) {
                   type="button"
                   aria-pressed={filterSource === "ALL"}
                   onClick={() => setFilterSource("ALL")}
-                  className={`px-2.5 py-1 rounded-md font-medium ${
+                  className={`px-2.5 py-1 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
                   }`}
                 >
@@ -424,80 +813,259 @@ export function LogExpense({ api, societyId }: Props) {
               <HelpTip
                 align="right"
                 label="Filter logged vs imported expenses"
-                text="'Logged in App' shows entries created here (which you can delete). 'All Register Entries' also shows rows imported from your Excel/CSV tracker."
+                text="'Logged in App' shows entries created here (which you can edit or delete). 'All Register Entries' also includes rows imported from your Excel/CSV tracker."
               />
             </div>
           </div>
 
-          {expenses.length === 0 ? (
+          {/* Search & Month filter bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              aria-label="Search recorded expenses"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search vendor, note, invoice #, or ₹ amount..."
+              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            />
+            <select
+              aria-label="Filter expenses by month"
+              value={filterMonth}
+              onChange={(e) => setFilterMonth(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <option value="ALL">All Months</option>
+              {availableMonths.map((mk) => (
+                <option key={mk} value={mk}>
+                  {formatMonthLabel(mk)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {loading ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
-              No expenses logged in the app yet. Use the form on the left to record your first daily
-              expense.
+              Loading recorded expenses...
+            </div>
+          ) : filteredExpenses.length === 0 ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-600">
+              {expenses.length > 0
+                ? "No expenses match your current search or month filter."
+                : filterSource === "APP_LOGGED"
+                ? "No expenses logged in the app yet. Use the form on the left to record your first daily expense."
+                : "No expenses in this society's register yet. Import a spreadsheet in 1. Workspace or log your first bill on the left."}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-3 font-semibold">Date</th>
-                    <th className="py-2 pr-3 font-semibold">Vendor &amp; Category</th>
-                    <th className="py-2 pr-3 font-semibold">Mode</th>
-                    <th className="py-2 pr-3 font-semibold text-right">Amount</th>
-                    <th className="py-2 pr-3 font-semibold">Receipt</th>
-                    <th className="py-2 font-semibold text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {expenses.slice(0, 100).map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 pr-3 whitespace-nowrap text-slate-700">
-                        {formatDisplayDate(row.txn_date)}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <div className="font-semibold text-slate-900">
-                          {row.vendor_name || row.description || "—"}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {row.category}
-                          {row.subcategory ? ` · ${row.subcategory}` : ""}
-                        </div>
-                      </td>
-                      <td className="py-2.5 pr-3 whitespace-nowrap text-slate-700">
-                        {row.payment_method || "—"}
-                      </td>
-                      <td className="py-2.5 pr-3 whitespace-nowrap text-right font-mono font-semibold text-slate-900">
-                        {formatInrFromPaise(row.amount_paise)}
-                      </td>
-                      <td className="py-2.5 pr-3 whitespace-nowrap">
-                        {row.voucher_code ? (
-                          <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
-                            {row.voucher_code}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 text-right whitespace-nowrap">
-                        {row.source === "APP_LOGGED" ? (
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(row.id)}
-                            className="text-rose-700 hover:underline font-medium"
-                          >
-                            Delete
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">Imported</span>
-                        )}
-                      </td>
+            <div className="space-y-3">
+              <div className="overflow-x-auto">
+                <table
+                  aria-label="Recorded society expenses"
+                  className="w-full text-left border-collapse text-xs"
+                >
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-600">
+                      <th scope="col" className="py-2 pr-3 font-semibold">Date</th>
+                      <th scope="col" className="py-2 pr-3 font-semibold">Vendor &amp; Details</th>
+                      <th scope="col" className="py-2 pr-3 font-semibold">Mode</th>
+                      <th scope="col" className="py-2 pr-3 font-semibold text-right">Amount</th>
+                      <th scope="col" className="py-2 pr-3 font-semibold">Receipt</th>
+                      <th scope="col" className="py-2 font-semibold text-right">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visibleExpenses.map((row) => {
+                      const vendorLabel = row.vendor_name || row.description || "Expense";
+                      const rowNeedsApproval =
+                        Number(row.amount_paise || 0) >= approvalThresholdPaise &&
+                        !String(row.approved_by || "").trim();
+                      const isConfirming = confirmDeleteId === row.id;
+
+                      return (
+                        <tr
+                          key={row.id}
+                          className={
+                            editingId === row.id
+                              ? "bg-blue-50/70"
+                              : isConfirming
+                              ? "bg-rose-50/70"
+                              : "hover:bg-slate-50"
+                          }
+                        >
+                          <td className="py-2.5 pr-3 whitespace-nowrap tabular-nums text-slate-700">
+                            {formatDisplayDate(row.txn_date)}
+                          </td>
+                          <td className="py-2.5 pr-3 max-w-[220px]">
+                            <div className="font-semibold text-slate-900 truncate" title={vendorLabel}>
+                              {vendorLabel}
+                            </div>
+                            {row.vendor_name && row.description && (
+                              <div
+                                className="text-[11px] text-slate-600 truncate"
+                                title={row.description}
+                              >
+                                {row.description}
+                              </div>
+                            )}
+                            <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span>
+                                {row.category}
+                                {row.subcategory ? ` · ${row.subcategory}` : ""}
+                              </span>
+                              {row.receipt_no && (
+                                <span className="font-mono text-slate-700">#{row.receipt_no}</span>
+                              )}
+                              {row.approved_by ? (
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                                  ✓ {row.approved_by}
+                                </span>
+                              ) : rowNeedsApproval ? (
+                                <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 font-semibold">
+                                  Approval needed
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3 whitespace-nowrap text-slate-700">
+                            {row.payment_method || "—"}
+                          </td>
+                          <td className="py-2.5 pr-3 whitespace-nowrap text-right font-mono font-semibold text-slate-900 tabular-nums">
+                            {formatInrFromPaise(row.amount_paise)}
+                          </td>
+                          <td className="py-2.5 pr-3 whitespace-nowrap">
+                            {row.voucher_code && row.voucher_id ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewVoucher({
+                                    voucherId: row.voucher_id,
+                                    voucherCode: row.voucher_code,
+                                    fileName: row.voucher_file_name || row.voucher_code,
+                                  })
+                                }
+                                title={`Preview ${row.voucher_file_name || row.voucher_code}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                              >
+                                <Eye className="w-3 h-3" aria-hidden="true" />
+                                {row.voucher_code}
+                              </button>
+                            ) : (
+                              <span className="text-slate-600">No bill</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 text-right whitespace-nowrap">
+                            {row.source === "APP_LOGGED" ? (
+                              isConfirming ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === row.id}
+                                    onClick={() => handleConfirmDelete(row.id)}
+                                    className="px-2 py-0.5 rounded bg-rose-700 text-white font-semibold hover:bg-rose-800 disabled:opacity-50"
+                                  >
+                                    {deletingId === row.id ? "..." : "Confirm"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="px-2 py-0.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    aria-label={`Edit ${vendorLabel}`}
+                                    onClick={() => startEdit(row)}
+                                    className="inline-flex items-center gap-1 text-blue-700 hover:underline font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                                  >
+                                    <Pencil className="w-3 h-3" aria-hidden="true" /> Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete ${vendorLabel}`}
+                                    onClick={() => setConfirmDeleteId(row.id)}
+                                    className="inline-flex items-center gap-1 text-rose-700 hover:underline font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                                  >
+                                    <Trash2 className="w-3 h-3" aria-hidden="true" /> Delete
+                                  </button>
+                                </div>
+                              )
+                            ) : (
+                              <span className="text-[11px] text-slate-600">Imported</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {filteredExpenses.length > 100 && !showAllRows && (
+                <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-100">
+                  <span>
+                    Showing 100 of <strong>{filteredExpenses.length}</strong> expenses
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRows(true)}
+                    className="font-semibold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                  >
+                    Show all {filteredExpenses.length} entries
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
       </div>
+
+      {/* Inline Receipt Preview Dialog */}
+      {previewVoucher && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Receipt preview ${previewVoucher.voucherCode}`}
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          onClick={() => setPreviewVoucher(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900">{previewVoucher.voucherCode}</div>
+                <div className="text-xs text-slate-600 truncate">{previewVoucher.fileName}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewVoucher(null)}
+                className="px-3 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                Close
+              </button>
+            </div>
+            <div className="p-4 bg-slate-100 overflow-auto flex-1 flex items-center justify-center">
+              {previewVoucher.fileName.toLowerCase().endsWith(".pdf") ? (
+                <iframe
+                  title={previewVoucher.fileName}
+                  src={api.voucherFileUrl(societyId, previewVoucher.voucherId)}
+                  className="w-full h-[65vh] bg-white rounded border border-slate-200"
+                />
+              ) : (
+                <img
+                  src={api.voucherFileUrl(societyId, previewVoucher.voucherId)}
+                  alt={previewVoucher.fileName}
+                  className="max-h-[65vh] max-w-full object-contain rounded shadow-sm bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

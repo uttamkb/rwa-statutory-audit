@@ -840,7 +840,7 @@ def create_app(
         source: str | None = None,
     ):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
             clauses = ["ee.society_id = ?"]
             params: list[Any] = [society_id]
             if month_key:
@@ -873,7 +873,11 @@ def create_app(
                     params,
                 )
             ]
-            return {"expenses": rows, "categories": DEFAULT_RWA_CATEGORIES}
+            return {
+                "expenses": rows,
+                "categories": DEFAULT_RWA_CATEGORIES,
+                "approval_threshold_paise": int(soc["approval_threshold_paise"]),
+            }
 
     @app.post("/workspaces/{society_id}/expenses")
     def create_expense(
@@ -891,7 +895,7 @@ def create_app(
         receipt: UploadFile | None = File(default=None),
     ):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
             receipt_bytes: bytes | None = None
             receipt_filename: str | None = None
             if receipt is not None and receipt.filename:
@@ -918,12 +922,20 @@ def create_app(
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            mk = result["expense"]["month_key"]
+            reconcile_month(conn, society_id, mk)
+            run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
             return result
 
     @app.put("/workspaces/{society_id}/expenses/{expense_id}")
     def edit_expense(society_id: int, expense_id: int, req: ExpenseUpdateRequest):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
+            old_row = conn.execute(
+                "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
+                (expense_id, society_id),
+            ).fetchone()
+            old_mk = old_row["month_key"] if old_row else None
             payload = {k: v for k, v in req.model_dump().items() if v is not None}
             try:
                 updated = update_logged_expense(conn, society_id, expense_id, payload)
@@ -931,18 +943,29 @@ def create_app(
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            for mk in sorted({m for m in (old_mk, updated["month_key"]) if m}):
+                reconcile_month(conn, society_id, mk)
+                run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
             return {"expense": updated}
 
     @app.delete("/workspaces/{society_id}/expenses/{expense_id}")
     def remove_expense(society_id: int, expense_id: int):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
+            old_row = conn.execute(
+                "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
+                (expense_id, society_id),
+            ).fetchone()
+            old_mk = old_row["month_key"] if old_row else None
             try:
                 delete_logged_expense(conn, society_id, expense_id)
             except LookupError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if old_mk:
+                reconcile_month(conn, society_id, old_mk)
+                run_rwa_controls(conn, society_id, old_mk, soc["approval_threshold_paise"])
             return {"status": "deleted", "expense_id": expense_id}
 
     @app.post("/workspaces/{society_id}/expenses/export-xlsx")
