@@ -55,6 +55,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
   const [reconciledCount, setReconciledCount] = useState<number>(0);
   const [pdfPasswords, setPdfPasswords] = useState<Record<string, string>>({});
   const [passwordRetryError, setPasswordRetryError] = useState("");
+  const [csvMaps, setCsvMaps] = useState<Record<string, Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
@@ -89,7 +90,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     if (!window.desktopBridge?.pickFiles) return;
     const files = await window.desktopBridge.pickFiles({
       multi: true,
-      filters: [{ name: "ICICI Bank PDFs", extensions: ["pdf"] }],
+      filters: [{ name: "Bank Statements (PDF, Excel, CSV)", extensions: ["pdf", "xlsx", "csv"] }],
     });
     if (files.length > 0) {
       setBankPdfPaths(files);
@@ -227,10 +228,64 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     : 0;
   const hasLockedPdfs = (importRes?.password_required_files?.length ?? 0) > 0;
   const hasZeroExpenses = Boolean(importRes) && totalExpLoaded === 0;
+  async function handleSaveCsvProfileAndReimport(u: {
+    header_signature: string;
+    file_name: string;
+    headers: string[];
+  }) {
+    if (!detected) return;
+    const cfg = csvMaps[u.header_signature] || {};
+    const mapping: Record<string, string> = {};
+    if (cfg.date_col) mapping.date_col = cfg.date_col;
+    if (cfg.narration_col) mapping.narration_col = cfg.narration_col;
+    if (cfg.debit_col) mapping.debit_col = cfg.debit_col;
+    if (cfg.credit_col) mapping.credit_col = cfg.credit_col;
+    if (cfg.amount_col) mapping.amount_col = cfg.amount_col;
+    if (cfg.drcr_col) mapping.drcr_col = cfg.drcr_col;
+    if (cfg.balance_col) mapping.balance_col = cfg.balance_col;
+
+    setBusy(true);
+    setError("");
+    try {
+      setBusyLabel(`Saving column mapping for ${u.file_name}...`);
+      await api.saveBankCsvProfile(detected.societyId, {
+        header_signature: u.header_signature,
+        bank_name: cfg.bank_name || "Bank",
+        account_no: cfg.account_no || "",
+        fund_type: cfg.fund_type === "CORPUS" ? "CORPUS" : "OPERATING",
+        mapping,
+      });
+      await runOneClickSetup();
+    } catch (err: any) {
+      setError(err.message || "Could not save column mapping.");
+    } finally {
+      setBusy(false);
+      setBusyLabel("");
+    }
+  }
+
+  async function handleToggleAccountFund(accountId: number, currentFund: string) {
+    if (!detected || !importRes) return;
+    const nextFund = currentFund === "CORPUS" ? "OPERATING" : "CORPUS";
+    setError("");
+    try {
+      await api.updateAccountFundType(detected.societyId, accountId, nextFund);
+      setImportRes({
+        ...importRes,
+        bank_statements: importRes.bank_statements.map((b: any) =>
+          b.account_id === accountId ? { ...b, fund_type: nextFund } : b
+        ),
+      });
+    } catch (err: any) {
+      setError(err.message || "Could not update account fund type.");
+    }
+  }
+
   const hasUnverifiedBank =
-    importRes?.bank_statements?.some((b: any) => !b.balance_verified || b.variance_paise !== 0) ??
+    importRes?.bank_statements?.some((b: any) => !b.balance_verified && b.variance_paise !== 0) ??
     false;
-  const needsAttention = hasUnverifiedBank || hasZeroExpenses;
+  const hasUnmappedBank = (importRes?.unmapped_bank_files?.length ?? 0) > 0;
+  const needsAttention = hasUnverifiedBank || hasZeroExpenses || hasUnmappedBank;
   const hasAnyEnteredPassword =
     importRes?.password_required_files?.some((fp: string) => Boolean(pdfPasswords[fp]?.trim())) ??
     false;
@@ -423,7 +478,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
             <div className="space-y-1">
               <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
-                1. ICICI Bank Statement PDFs (Corpus & Operating)
+                1. Bank Statements (ICICI / HDFC / SBI PDF or Any Bank CSV / Excel)
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {window.desktopBridge?.pickFiles ? (
@@ -649,10 +704,22 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
             {importRes.bank_statements.map((b: any, idx: number) => (
               <div
                 key={`${b.account_no}-${idx}`}
-                className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1"
+                className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5"
               >
-                <div className="font-semibold text-slate-900">
-                  {b.fund_type} ({b.account_no})
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-slate-900">
+                    {b.bank_name ? `${b.bank_name} · ` : ""}
+                    {b.fund_type} ({b.account_no})
+                  </div>
+                  {b.account_id && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleAccountFund(b.account_id, b.fund_type)}
+                      className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Switch to {b.fund_type === "CORPUS" ? "Operating" : "Corpus"}
+                    </button>
+                  )}
                 </div>
                 <div className="text-slate-700 tabular-nums">
                   {b.txns} txns · Closing: {formatInrFromPaise(b.closing_balance_paise)}
@@ -660,6 +727,10 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                 {b.balance_verified && b.variance_paise === 0 ? (
                   <div className="text-emerald-800 font-semibold">
                     Verified: ₹0.00 running-balance variance
+                  </div>
+                ) : !b.balance_verified && b.variance_paise === 0 ? (
+                  <div className="text-slate-600 font-medium">
+                    Imported (CSV had no Balance column)
                   </div>
                 ) : (
                   <div className="text-rose-700 font-semibold">
@@ -669,6 +740,92 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
               </div>
             ))}
           </div>
+
+          {hasUnmappedBank && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3 text-xs">
+              <div className="font-semibold text-amber-950">
+                1-Time Column Mapping Required ({importRes.unmapped_bank_files.length} bank file)
+              </div>
+              <p className="text-slate-700">
+                Map these column headers once — the app remembers this bank format for all future
+                imports.
+              </p>
+              {importRes.unmapped_bank_files.map((u: any) => {
+                const cfg = csvMaps[u.header_signature] || {};
+                const setField = (k: string, v: string) =>
+                  setCsvMaps((prev) => ({
+                    ...prev,
+                    [u.header_signature]: { ...(prev[u.header_signature] || {}), [k]: v },
+                  }));
+                return (
+                  <div
+                    key={u.header_signature}
+                    className="bg-white border border-amber-200 rounded-lg p-3.5 space-y-3"
+                  >
+                    <div className="font-mono font-semibold text-slate-900">{u.file_name}</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        aria-label={`Bank Name for ${u.file_name}`}
+                        placeholder="Bank Name (e.g. Canara Bank)"
+                        value={cfg.bank_name || ""}
+                        onChange={(e) => setField("bank_name", e.target.value)}
+                        className="px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+                      />
+                      <input
+                        aria-label={`Account Number for ${u.file_name}`}
+                        placeholder="Account Number"
+                        value={cfg.account_no || ""}
+                        onChange={(e) => setField("account_no", e.target.value)}
+                        className="px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+                      />
+                      <select
+                        aria-label={`Fund Type for ${u.file_name}`}
+                        value={cfg.fund_type || "OPERATING"}
+                        onChange={(e) => setField("fund_type", e.target.value)}
+                        className="px-2.5 py-1.5 border border-slate-300 rounded text-xs bg-white"
+                      >
+                        <option value="OPERATING">OPERATING Account</option>
+                        <option value="CORPUS">CORPUS Account</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {[
+                        ["date_col", "Date *"],
+                        ["narration_col", "Narration"],
+                        ["debit_col", "Debit / Outflow"],
+                        ["credit_col", "Credit / Inflow"],
+                        ["balance_col", "Balance"],
+                      ].map(([fieldKey, label]) => (
+                        <label key={fieldKey} className="block text-[11px] font-medium text-slate-700">
+                          {label}
+                          <select
+                            value={cfg[fieldKey] || ""}
+                            onChange={(e) => setField(fieldKey, e.target.value)}
+                            className="mt-0.5 w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white"
+                          >
+                            <option value="">-- Select --</option>
+                            {u.headers.map((h: string) => (
+                              <option key={h} value={h}>
+                                {h}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSaveCsvProfileAndReimport(u)}
+                      className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      Save Mapping &amp; Re-Import
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <div className="text-xs text-slate-800 tabular-nums">
             Expense entries loaded: <strong>{totalExpLoaded}</strong> · Receipts indexed:{" "}
