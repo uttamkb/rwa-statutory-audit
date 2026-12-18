@@ -172,6 +172,18 @@ CREATE TABLE IF NOT EXISTS sync_manifest (
     UNIQUE(society_id, relative_path)
 );
 
+CREATE TABLE IF NOT EXISTS bank_csv_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    header_signature TEXT NOT NULL,
+    bank_name TEXT NOT NULL DEFAULT 'Bank',
+    account_no TEXT NOT NULL DEFAULT '',
+    fund_type TEXT NOT NULL DEFAULT 'OPERATING' CHECK (fund_type IN ('CORPUS', 'OPERATING')),
+    mapping_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(society_id, header_signature)
+);
+
 CREATE INDEX IF NOT EXISTS idx_bank_txns_month ON bank_transactions(account_id, month_key);
 CREATE INDEX IF NOT EXISTS idx_expenses_month ON expense_entries(society_id, month_key);
 CREATE INDEX IF NOT EXISTS idx_vouchers_month ON vouchers(society_id, month_key);
