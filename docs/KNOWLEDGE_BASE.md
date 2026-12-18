@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2026-12-18 11:56:34 UTC
-- **Branch / Commit:** `feat/phase3-multibank-support` @ `ca0db1d` — fix: resolve all 3 Critical and 4 Important Phase 3 Multi-Bank review findings
+- **Updated:** 2026-12-18 12:53:18 UTC
+- **Branch / Commit:** `main` @ `3575ae6` — feat(logger): fix P0/P1 manager expense logging UX (Edit, Delete confirm, 25k guardrail, receipt preview, search/totals, auto-reconcile)
 
 ---
 
@@ -72,16 +72,16 @@
 | `POST` | `/workspaces/{society_id}/export` | `export_pack` | L775 |
 | `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L822 |
 | `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L836 |
-| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L878 |
-| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L923 |
-| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L936 |
-| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L948 |
-| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L962 |
-| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L967 |
-| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L989 |
-| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L1002 |
-| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L1009 |
-| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1037 |
+| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L882 |
+| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L930 |
+| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L951 |
+| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L971 |
+| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L985 |
+| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L990 |
+| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L1012 |
+| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L1025 |
+| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L1032 |
+| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1060 |
 
 ## 5. SQLite Database Schema (`backend/rwa_audit/db.py`)
 
@@ -132,13 +132,13 @@
 
 ## 8. Recent Commits
 
+- `3575ae6` 2026-12-18 — feat(logger): fix P0/P1 manager expense logging UX (Edit, Delete confirm, 25k guardrail, receipt preview, search/totals, auto-reconcile)
+- `be78dba` 2026-12-18 — feat(audit): implement Golden Rule receipt auto-matching, locked CC PDF report flags, and release-build script
+- `d6eb80e` 2026-12-18 — Merge feat/phase3-multibank-support: Multi-Bank Support (HDFC, SBI, Universal CSV/Excel, 1-Click Fund Toggle)
+- `d4171b5` 2026-12-18 — docs: update KNOWLEDGE_BASE.md
 - `ca0db1d` 2026-12-18 — fix: resolve all 3 Critical and 4 Important Phase 3 Multi-Bank review findings
 - `b47c6d0` 2026-12-18 — support all kind of bank statement
 - `354d071` 2026-12-18 — test: add Playwright E2E spec for Multi-Bank CSV, 1-time Column Mapper, and Fund Toggle
 - `c51bda6` 2026-12-18 — feat: add Multi-Bank UI badges, 1-time CSV Column Mapper, and 1-click Operating/Corpus toggle
 - `84216cd` 2026-12-18 — feat: wire Multi-Bank detection, 1-time CSV profile API, and Fund Separation auto-refresh
 - `0b1a3f8` 2026-12-18 — feat: add universal Indian bank CSV/Excel parser with Dr/Cr, reverse-order, and saved mappings
-- `72d8080` 2026-12-18 — feat: add dedicated HDFC Bank and SBI PDF parsers with 0-paise verification
-- `5819594` 2026-12-18 — feat: add shared 0-paise balance verifier, bank_csv_profiles table, and ParserRegistry
-- `f1dcc51` 2026-12-18 — docs: add Phase 3 Multi-Bank Support implementation plan
-- `0bc3a4a` 2026-12-18 — fix(workspace): auto-reconcile even when optional All Bills PDFs are password-locked and show relative folder paths
