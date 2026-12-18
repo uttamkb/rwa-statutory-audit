@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2026-12-18 11:48:42 UTC
-- **Branch / Commit:** `feat/phase3-multibank-support` @ `354d071` — test: add Playwright E2E spec for Multi-Bank CSV, 1-time Column Mapper, and Fund Toggle
+- **Updated:** 2026-12-18 11:56:34 UTC
+- **Branch / Commit:** `feat/phase3-multibank-support` @ `ca0db1d` — fix: resolve all 3 Critical and 4 Important Phase 3 Multi-Bank review findings
 
 ---
 
@@ -58,30 +58,30 @@
 | `GET` | `/health` | `health` | L252 |
 | `GET` | `/workspaces` | `list_workspaces` | L256 |
 | `POST` | `/workspaces/open` | `open_workspace` | L262 |
-| `POST` | `/workspaces/{society_id}/import` | `import_workspace` | L295 |
-| `POST` | `/workspaces/{society_id}/bank-csv-profiles` | `create_bank_csv_profile` | L377 |
-| `POST` | `/workspaces/{society_id}/accounts/{account_id}/fund-type` | `update_account_fund_type` | L395 |
-| `GET` | `/workspaces/{society_id}/months` | `list_months` | L421 |
-| `POST` | `/workspaces/{society_id}/reconcile-all` | `run_reconcile_all` | L493 |
-| `POST` | `/workspaces/{society_id}/months/{month_key}/reconcile` | `run_month_reconcile` | L516 |
-| `GET` | `/workspaces/{society_id}/months/{month_key}` | `get_month_detail` | L524 |
-| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L702 |
-| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L722 |
-| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L734 |
-| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L744 |
-| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L761 |
-| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L808 |
-| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L822 |
-| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L864 |
-| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L909 |
-| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L922 |
-| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L934 |
-| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L948 |
-| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L953 |
-| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L975 |
-| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L988 |
-| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L995 |
-| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1023 |
+| `POST` | `/workspaces/{society_id}/import` | `import_workspace` | L302 |
+| `POST` | `/workspaces/{society_id}/bank-csv-profiles` | `create_bank_csv_profile` | L391 |
+| `POST` | `/workspaces/{society_id}/accounts/{account_id}/fund-type` | `update_account_fund_type` | L409 |
+| `GET` | `/workspaces/{society_id}/months` | `list_months` | L435 |
+| `POST` | `/workspaces/{society_id}/reconcile-all` | `run_reconcile_all` | L507 |
+| `POST` | `/workspaces/{society_id}/months/{month_key}/reconcile` | `run_month_reconcile` | L530 |
+| `GET` | `/workspaces/{society_id}/months/{month_key}` | `get_month_detail` | L538 |
+| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L716 |
+| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L736 |
+| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L748 |
+| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L758 |
+| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L775 |
+| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L822 |
+| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L836 |
+| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L878 |
+| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L923 |
+| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L936 |
+| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L948 |
+| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L962 |
+| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L967 |
+| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L989 |
+| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L1002 |
+| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L1009 |
+| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1037 |
 
 ## 5. SQLite Database Schema (`backend/rwa_audit/db.py`)
 
@@ -132,6 +132,8 @@
 
 ## 8. Recent Commits
 
+- `ca0db1d` 2026-12-18 — fix: resolve all 3 Critical and 4 Important Phase 3 Multi-Bank review findings
+- `b47c6d0` 2026-12-18 — support all kind of bank statement
 - `354d071` 2026-12-18 — test: add Playwright E2E spec for Multi-Bank CSV, 1-time Column Mapper, and Fund Toggle
 - `c51bda6` 2026-12-18 — feat: add Multi-Bank UI badges, 1-time CSV Column Mapper, and 1-click Operating/Corpus toggle
 - `84216cd` 2026-12-18 — feat: wire Multi-Bank detection, 1-time CSV profile API, and Fund Separation auto-refresh
@@ -140,5 +142,3 @@
 - `5819594` 2026-12-18 — feat: add shared 0-paise balance verifier, bank_csv_profiles table, and ParserRegistry
 - `f1dcc51` 2026-12-18 — docs: add Phase 3 Multi-Bank Support implementation plan
 - `0bc3a4a` 2026-12-18 — fix(workspace): auto-reconcile even when optional All Bills PDFs are password-locked and show relative folder paths
-- `8c63c71` 2026-12-18 — feat(ux): add accessible HelpTip tooltips and contextual guidance across all 5 tabs
-- `0820aa9` 2026-12-18 — test(desktop): add Playwright Electron functional test suite for IPC, controls, and export
