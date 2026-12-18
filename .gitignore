@@ -12,6 +12,7 @@ build/
 .superpowers/
 data/
 audit_output/
+Sanvi_FY26_27/
 desktop/resources/backend/
 desktop/dist/
 frontend/test-results/

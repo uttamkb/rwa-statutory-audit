@@ -1,0 +1,258 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "RWA Statutory Audit — First-Time User Setup & Run Workflow",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": ".archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.html",
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "external": { "label": "Your Local Folders" },
+        "frontend": { "label": "What You Do in App" },
+        "backend": { "label": "App Runs Automatically" },
+        "security": { "label": "Quick Fix Prompt" },
+        "database": { "label": "Saved Audit Output" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "files", "label": "Your Computer Folder" },
+    { "id": "user", "label": "You (In the App)" },
+    { "id": "app", "label": "App (100% Offline)" },
+    { "id": "fixes", "label": "If Prompted (Fixes)", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "prepare", "label": "1. Prepare Local Folder", "fromCol": 0, "toCol": 1 },
+    { "id": "configure", "label": "2. Configure & 1-Click Run", "fromCol": 2, "toCol": 3, "variant": "emphasis" },
+    { "id": "audit_export", "label": "3. Review & Export Pack", "fromCol": 4, "toCol": 5, "variant": "dashed" }
+  ],
+  "groups": [
+    { "id": "input_folders", "label": "Put your 3 sets of files here", "lane": "files", "fromCol": 1, "toCol": 1, "variant": "default" },
+    { "id": "one_click_engine", "label": "1-click verify & reconcile", "lane": "app", "fromCol": 2, "toCol": 4, "variant": "emphasis" },
+    { "id": "recovery_prompts", "label": "Only shown if needed", "lane": "fixes", "fromCol": 2, "toCol": 3, "variant": "security" }
+  ],
+  "mainPath": [
+    "open_app",
+    "config_workspace",
+    "auto_detect",
+    "import_verify",
+    "reconcile_all",
+    "review_months",
+    "click_export",
+    "generate_pack",
+    "audit_output"
+  ],
+  "nodes": [
+    {
+      "id": "create_folder",
+      "lane": "files",
+      "col": 0,
+      "type": "external",
+      "icon": "briefcase",
+      "label": "Create FY Folder",
+      "sublabel": "e.g. Sanvi_FY26_27/",
+      "tag": "read-only safe",
+      "explanation": "Create one folder on your Mac or Windows PC for the financial year (for example, Sanvi_FY26_27). The app is strictly read-only on your original PDFs, Excel files, and receipt photos."
+    },
+    {
+      "id": "place_statements",
+      "lane": "files",
+      "col": 1,
+      "type": "external",
+      "icon": "briefcase",
+      "label": "statements/",
+      "sublabel": "Corpus & Operating PDFs",
+      "tag": "or root folder",
+      "explanation": "Place your bank statement PDFs (Corpus and Operating accounts) inside statements/ or directly in the root FY folder. The app auto-detects supported ICICI bank statement PDFs."
+    },
+    {
+      "id": "place_tracker",
+      "lane": "files",
+      "col": 1,
+      "yOffset": 92,
+      "type": "external",
+      "icon": "briefcase",
+      "label": "register/",
+      "sublabel": "Expense Tracker .xlsx/.csv",
+      "tag": "or root folder",
+      "explanation": "Place your Expense Tracker spreadsheet (.xlsx or .csv exported from Excel or Google Sheets) in register/ or directly in the root FY folder. Temporary ~$ Excel lock files are ignored automatically."
+    },
+    {
+      "id": "place_bills",
+      "lane": "files",
+      "col": 1,
+      "yOffset": 184,
+      "type": "external",
+      "icon": "briefcase",
+      "label": "All Bills/April, May...",
+      "sublabel": "Receipt photos & PDFs",
+      "tag": "monthly subfolders",
+      "explanation": "Put monthly folders (April, May, June, 04_April, or YYYY-MM) inside All Bills/ (or bills/). Supports JPG, JPEG, PNG, WEBP, and PDF files, including Corporate Credit Card statements."
+    },
+    {
+      "id": "open_app",
+      "lane": "user",
+      "col": 0,
+      "type": "frontend",
+      "icon": "start",
+      "label": "Open Installed App",
+      "sublabel": "Mac DMG or Windows EXE",
+      "tag": "no login needed",
+      "explanation": "Launch RWA Statutory Audit from Applications (right-click Open on first macOS launch) or Start Menu on Windows. Starts offline in seconds with no account or cloud setup."
+    },
+    {
+      "id": "config_workspace",
+      "lane": "user",
+      "col": 2,
+      "type": "frontend",
+      "icon": "person",
+      "label": "Configure & Browse",
+      "sublabel": "Society, FY, Cash, Limit",
+      "tag": "pick Sanvi_FY26_27",
+      "explanation": "Enter Society Name, pick Financial Year (e.g. FY 2026-27), optionally set Opening Cash (₹) and Approval Limit (default ₹25,000), click Browse to select your folder, then click Import, Verify & Reconcile All Months."
+    },
+    {
+      "id": "auto_detect",
+      "lane": "app",
+      "col": 2,
+      "type": "backend",
+      "icon": "active",
+      "label": "Auto-Detect Files",
+      "sublabel": "Scans PDFs, tracker & bills",
+      "explanation": "Saves your workspace config in local SQLite (~/.rwa_audit/rwa_audit.db) and scans your selected folder for bank PDFs, Expense Tracker spreadsheets, and the All Bills directory."
+    },
+    {
+      "id": "missing_files",
+      "lane": "fixes",
+      "col": 2,
+      "type": "security",
+      "icon": "decision",
+      "label": "No Files Detected",
+      "sublabel": "Check folder layout guide",
+      "tag": "fix & retry",
+      "explanation": "If no supported bank PDFs or Expense Tracker files are found, the app shows a clear error banner and a Required Folder Layout guide so you can place files or pick the right folder."
+    },
+    {
+      "id": "import_verify",
+      "lane": "app",
+      "col": 3,
+      "type": "backend",
+      "icon": "active",
+      "label": "Import & Verify ₹0.00",
+      "sublabel": "Bank math, tracker, bills",
+      "tag": "zero-error check",
+      "explanation": "Parses every bank row and verifies running balance to ₹0.00 variance, imports Expense Tracker entries, and indexes all receipt photos and digital PDFs by month."
+    },
+    {
+      "id": "unlock_pdf",
+      "lane": "fixes",
+      "col": 3,
+      "type": "security",
+      "icon": "security",
+      "label": "Locked PDF Prompt",
+      "sublabel": "Enter password & re-scan",
+      "tag": "amber alert",
+      "explanation": "If a Corporate Credit Card or vendor PDF in All Bills/ is password-protected, an amber Action Required card lets you enter the password and click Unlock & Re-Scan PDFs."
+    },
+    {
+      "id": "reconcile_all",
+      "lane": "app",
+      "col": 4,
+      "type": "backend",
+      "icon": "active",
+      "label": "Reconcile All Months",
+      "sublabel": "Flags gaps & ₹25k+ controls",
+      "explanation": "Matches bank debits against your Expense Tracker across every month, identifies unrecorded outflows, and runs RWA statutory controls (completeness, fund separation, approval limit, double counting)."
+    },
+    {
+      "id": "review_months",
+      "lane": "user",
+      "col": 4,
+      "type": "frontend",
+      "icon": "person",
+      "label": "Monthly Workbench",
+      "sublabel": "Resolve gaps & link bills",
+      "tag": "5 review tabs",
+      "explanation": "Step through each month on the left rail: resolve Unrecorded Bank Debits with audit notes, attach receipt photos side-by-side in Matched & Vouching, and check Credit Card, Cash, TDS, and Controls."
+    },
+    {
+      "id": "click_export",
+      "lane": "user",
+      "col": 5,
+      "type": "frontend",
+      "icon": "person",
+      "label": "Click Export Pack",
+      "sublabel": "Confirm months & stitch",
+      "explanation": "Open 3. Export Pack in the top navigation, confirm the financial year months, and click Stitch Period & Generate Statutory Audit Pack."
+    },
+    {
+      "id": "generate_pack",
+      "lane": "app",
+      "col": 5,
+      "type": "backend",
+      "icon": "active",
+      "label": "Stitch & Build Pack",
+      "sublabel": "Cross-month timing + Excel",
+      "explanation": "Auto-reconciles any untouched months, resolves month-end timing differences (e.g. 30 Apr bank debit booked 01 May), and builds the formatted 8-tab Excel workbook and Markdown report."
+    },
+    {
+      "id": "audit_output",
+      "lane": "files",
+      "col": 5,
+      "type": "database",
+      "icon": "success",
+      "label": "audit_output/consolidated/",
+      "sublabel": "8-tab Excel + MD Report",
+      "tag": "ready for CA",
+      "explanation": "Writes Statutory_Audit_Pack_<FY>.xlsx (8 tabs) and Statutory_Audit_Report_<FY>.md inside your workspace folder, ready to preview or hand over to your Statutory Auditor."
+    }
+  ],
+  "edges": [
+    { "id": "folder-to-statements", "from": "create_folder", "to": "place_statements", "variant": "default" },
+    { "id": "statements-to-tracker", "from": "place_statements", "to": "place_tracker", "variant": "default" },
+    { "id": "tracker-to-bills", "from": "place_tracker", "to": "place_bills", "variant": "default" },
+    { "id": "open-to-config", "from": "open_app", "to": "config_workspace", "label": "start setup", "variant": "emphasis" },
+    { "id": "bills-to-config", "from": "place_bills", "to": "config_workspace", "label": "select folder", "variant": "dashed" },
+    { "id": "config-to-detect", "from": "config_workspace", "to": "auto_detect", "label": "1-click run", "variant": "emphasis" },
+    { "id": "detect-to-missing", "from": "auto_detect", "to": "missing_files", "label": "none found", "variant": "security", "role": "error" },
+    { "id": "detect-to-import", "from": "auto_detect", "to": "import_verify", "variant": "emphasis" },
+    { "id": "import-to-unlock", "from": "import_verify", "to": "unlock_pdf", "label": "locked PDF", "variant": "security", "role": "branch" },
+    { "id": "unlock-to-reconcile", "from": "unlock_pdf", "to": "reconcile_all", "label": "unlocked", "variant": "dashed", "role": "return" },
+    { "id": "import-to-reconcile", "from": "import_verify", "to": "reconcile_all", "label": "₹0.00 verified", "variant": "emphasis" },
+    { "id": "reconcile-to-review", "from": "reconcile_all", "to": "review_months", "label": "open workbench", "variant": "emphasis" },
+    { "id": "review-to-export", "from": "review_months", "to": "click_export", "variant": "emphasis" },
+    { "id": "export-to-generate", "from": "click_export", "to": "generate_pack", "variant": "emphasis" },
+    { "id": "generate-to-output", "from": "generate_pack", "to": "audit_output", "label": "writes pack", "variant": "emphasis", "role": "return", "fromSide": "right", "toSide": "right", "route": "outside-right", "labelSegment": 1 }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Where to Put Your Files (Sanvi_FY26_27/)",
+      "items": [
+        "statements/ — Corpus & Operating ICICI bank PDFs (or place in root)",
+        "register/ — Expense Tracker .xlsx or .csv (ignores ~$ temp files)",
+        "All Bills/April, May... — Monthly folders with receipt JPG, PNG, WEBP, or PDF"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "What to Configure Once",
+      "items": [
+        "Society Name & Financial Year (e.g. FY 2026-27)",
+        "Optional: Opening Petty Cash (₹ on 1 Apr) & Approval Limit (default ₹25,000)",
+        "Next visit: click Resume Audit on the home screen — no re-setup needed"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Safety & Auditor Handover",
+      "items": [
+        "Strictly read-only on your original statements, spreadsheets, and bills",
+        "100% offline — audit state is saved locally in ~/.rwa_audit/rwa_audit.db",
+        "Final pack saved to audit_output/consolidated/ (8-tab Excel + MD Report)"
+      ]
+    }
+  ]
+}

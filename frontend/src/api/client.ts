@@ -157,6 +157,13 @@ export class AuditApiClient {
   ) {
     return this.request<{
       bank_statements: any[];
+      unmapped_bank_files?: Array<{
+        file_path: string;
+        file_name: string;
+        header_signature: string;
+        headers: string[];
+        sample_rows: string[][];
+      }>;
       expense_rows_imported: number;
       expense_rows_updated: number;
       vouchers_added: number;
@@ -180,6 +187,29 @@ export class AuditApiClient {
     return this.request<{ months_reconciled: string[]; results: any[] }>(
       `/workspaces/${societyId}/reconcile-all`,
       { method: "POST" }
+    );
+  }
+
+  saveBankCsvProfile(
+    societyId: number,
+    payload: {
+      header_signature: string;
+      bank_name: string;
+      account_no: string;
+      fund_type: "OPERATING" | "CORPUS";
+      mapping: Record<string, string>;
+    }
+  ) {
+    return this.request<{ status: string; profile: Record<string, any> }>(
+      `/workspaces/${societyId}/bank-csv-profiles`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  updateAccountFundType(societyId: number, accountId: number, fundType: "OPERATING" | "CORPUS") {
+    return this.request<{ status: string; fund_type: string; months_refreshed: string[] }>(
+      `/workspaces/${societyId}/accounts/${accountId}/fund-type`,
+      { method: "POST", body: JSON.stringify({ fund_type: fundType }) }
     );
   }
 

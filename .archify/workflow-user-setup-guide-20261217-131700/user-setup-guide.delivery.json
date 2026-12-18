@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "c29112c2-e641-43c8-bd12-8b34b8075375",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/candidate.json",
+  "output": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.html",
+  "specification": {
+    "sha256": "eb648e78455802b8697727f5c1246ef29296f77e7ff778c5dfeefb1809c58f5b",
+    "bytes": 11558
+  },
+  "artifact": {
+    "sha256": "696fca085fc79751aa51e153ca75dd3faf3c2bf7b2ef33cdb929c833ab813a8e",
+    "bytes": 964622
+  }
+}

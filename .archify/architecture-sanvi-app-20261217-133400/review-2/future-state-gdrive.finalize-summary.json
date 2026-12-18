@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.candidate.json",
+    "sha256": "b88b8da6e057e8051326a6bfe665e8154b70ea4a4c015f91561d032f2a9a84ae",
+    "bytes": 8797
+  },
+  "artifact": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+    "sha256": "595082833933d5185d6cdba43874799f7e5e4d9c91e1b72f0f9b347a720c94a5",
+    "bytes": 968393
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/review-2/future-state-gdrive.finalize.json",
+    "summaryReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/review-2/future-state-gdrive.finalize-summary.json",
+    "browserCheckReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/review-2/future-state-gdrive.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.5",
+    "availableVersion": "3.3.5",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-16T10:47:17.932Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 7797,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 6,
+      "routesOverSuggestedBends": 2,
+      "routesOverSuggestedStretch": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "electron-oauth",
+            "from": "electron_main",
+            "to": "google_oauth",
+            "label": "OAuth PKCE",
+            "collectionIndex": 1,
+            "artifactIndex": 2
+          },
+          "right": {
+            "id": "ui-calls-api",
+            "from": "react_ui",
+            "to": "fastapi_sidecar",
+            "label": "REST HTTP",
+            "collectionIndex": 3,
+            "artifactIndex": 4
+          },
+          "point": [
+            296,
+            424.05
+          ]
+        },
+        {
+          "left": {
+            "id": "sync-pulls-gdrive",
+            "from": "gdrive_sync",
+            "to": "gdrive_api",
+            "label": "HTTPS delta sync",
+            "collectionIndex": 5,
+            "artifactIndex": 6
+          },
+          "right": {
+            "id": "sync-saves-cursor",
+            "from": "gdrive_sync",
+            "to": "sqlite_db",
+            "label": "sync cursors",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "point": [
+            674.75,
+            690
+          ],
+          "sharedNode": "gdrive_sync"
+        },
+        {
+          "left": {
+            "id": "sync-pulls-gdrive",
+            "from": "gdrive_sync",
+            "to": "gdrive_api",
+            "label": "HTTPS delta sync",
+            "collectionIndex": 5,
+            "artifactIndex": 6
+          },
+          "right": {
+            "id": "parsers-read-mirror",
+            "from": "parsers",
+            "to": "local_mirror",
+            "label": "read-only scan",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "point": [
+            448,
+            654
+          ]
+        },
+        {
+          "left": {
+            "id": "sync-saves-cursor",
+            "from": "gdrive_sync",
+            "to": "sqlite_db",
+            "label": "sync cursors",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "right": {
+            "id": "parsers-read-mirror",
+            "from": "parsers",
+            "to": "local_mirror",
+            "label": "read-only scan",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "point": [
+            448,
+            690
+          ]
+        },
+        {
+          "left": {
+            "id": "api-calls-parsers",
+            "from": "fastapi_sidecar",
+            "to": "parsers",
+            "label": "incremental import",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "right": {
+            "id": "sync-uploads-pack",
+            "from": "audit_output",
+            "to": "gdrive_sync",
+            "label": "optional upload",
+            "collectionIndex": 14,
+            "artifactIndex": 15
+          },
+          "point": [
+            522,
+            542
+          ]
+        },
+        {
+          "left": {
+            "id": "api-runs-engine",
+            "from": "fastapi_sidecar",
+            "to": "audit_engine",
+            "label": "reconcile delta",
+            "collectionIndex": 10,
+            "artifactIndex": 11
+          },
+          "right": {
+            "id": "sync-uploads-pack",
+            "from": "audit_output",
+            "to": "gdrive_sync",
+            "label": "optional upload",
+            "collectionIndex": 14,
+            "artifactIndex": 15
+          },
+          "point": [
+            752,
+            542
+          ]
+        }
+      ],
+      "detours": [
+        {
+          "relationship": {
+            "id": "electron-oauth",
+            "from": "electron_main",
+            "to": "google_oauth",
+            "label": "OAuth PKCE",
+            "collectionIndex": 1,
+            "artifactIndex": 2
+          },
+          "bends": 5,
+          "stretch": 1.427
+        },
+        {
+          "relationship": {
+            "id": "sync-uploads-pack",
+            "from": "audit_output",
+            "to": "gdrive_sync",
+            "label": "optional upload",
+            "collectionIndex": 14,
+            "artifactIndex": 15
+          },
+          "bends": 3,
+          "stretch": 1.062
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "electron_main → google_oauth crosses react_ui → fastapi_sidecar: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "gdrive_sync → gdrive_api and gdrive_sync → sqlite_db cross next to gdrive_sync: move node gdrive_api or sqlite_db so the two reach gdrive_sync from different sides (for example one level with it, one directly above or below it).",
+      "gdrive_sync → gdrive_api crosses parsers → local_mirror: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "gdrive_sync → sqlite_db crosses parsers → local_mirror: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "fastapi_sidecar → parsers crosses audit_output → gdrive_sync: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "fastapi_sidecar → audit_engine crosses audit_output → gdrive_sync: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "electron_main → google_oauth needs 5 bends: move node electron_main or google_oauth so they share a row or column with matching centers, or sit diagonally with a clear corner.",
+      "audit_output → gdrive_sync needs 3 bends: move node audit_output or gdrive_sync so they share a row or column with matching centers, or sit diagonally with a clear corner."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

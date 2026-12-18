@@ -1,0 +1,154 @@
+<template>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      font-family: "Outfit", sans-serif;
+    }
+    .s3-ground {
+      position: absolute;
+      inset: 0;
+      background: #f1f5f9;
+    }
+    .s3-whip-track {
+      position: absolute;
+      inset: 0;
+    }
+    .s3-header {
+      position: absolute;
+      top: 56px;
+      left: 196px;
+      right: 196px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      z-index: 5;
+    }
+    .s3-h2 {
+      font-size: 46px;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: -0.02em;
+    }
+    .s3-badge {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 30px;
+      font-weight: 700;
+      color: #065f46;
+      background: #d1fae5;
+      border: 2px solid #10b981;
+      border-radius: 8px;
+      padding: 8px 18px;
+    }
+    .s3-window {
+      position: absolute;
+      left: 196px;
+      top: 138px;
+      width: 1528px;
+      height: 874px;
+      background: #ffffff;
+      border: 2px solid #cbd5e1;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 28px 60px rgba(15, 23, 42, 0.16);
+      z-index: 2;
+    }
+    .s3-zoom-rig {
+      position: absolute;
+      inset: 0;
+      transform-origin: 65% 42%;
+    }
+    #s3-live-vid {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1528px;
+      height: 874px;
+      object-fit: cover;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene3-live-action" data-width="1920" data-height="1080">
+    <div class="s3-ground"></div>
+    <div id="s3-whip" class="s3-whip-track">
+      <div id="s3-head-clip" class="clip" data-start="0" data-duration="8" data-track-index="1">
+        <div id="s3-header-inner" class="s3-header">
+          <h2 class="s3-h2">Log daily expenses &amp; attach bills into All Bills/</h2>
+          <span id="s3-vch-tag" class="s3-badge">VCH-2026-06-001 · ₹4,250.50</span>
+        </div>
+      </div>
+
+      <div class="s3-window" data-layout-allow-overflow>
+        <div id="s3-rig" class="s3-zoom-rig">
+          <video
+            id="s3-live-vid"
+            class="clip"
+            src="assets/live-logger-clip.mp4"
+            data-start="0"
+            data-duration="8"
+            data-track-index="0"
+            muted
+            playsinline
+          ></video>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+
+      gsap.set("#s3-whip", { x: 0 });
+      gsap.set("#s3-rig", { scale: 1, x: 0, y: 0 });
+      gsap.set("#s3-vch-tag", { opacity: 0, scale: 0.92 });
+
+      tl.fromTo(
+        "#s3-header-inner",
+        { opacity: 0, y: -16 },
+        { opacity: 1, y: 0, duration: 0.34, ease: "expo.out" },
+        0.05
+      );
+
+      // Isolate the action: punch in onto Recorded Expenses & VCH-2026-06-001 as Save completes
+      tl.fromTo(
+        "#s3-rig",
+        { scale: 1, x: 0, y: 0 },
+        { scale: 1.32, x: -60, y: 18, duration: 0.55, ease: "power2.inOut" },
+        3.6
+      );
+      tl.fromTo(
+        "#s3-vch-tag",
+        { opacity: 0, scale: 0.92 },
+        { opacity: 1, scale: 1, duration: 0.32, ease: "expo.out" },
+        4.1
+      );
+
+      // Pull back smoothly to show full Export Updated Excel Register banner
+      tl.fromTo(
+        "#s3-rig",
+        { scale: 1.32, x: -60, y: 18 },
+        { scale: 1, x: 0, y: 0, duration: 0.5, ease: "power2.inOut", immediateRender: false },
+        6.3
+      );
+
+      // Causal Transition 3: Whip-pan left, cutting at peak velocity mid-flight (-960px at 8.0s)
+      tl.fromTo(
+        "#s3-whip",
+        { x: 0, filter: "blur(0px)" },
+        { x: -960, filter: "blur(12px)", duration: 0.28, ease: "power3.in" },
+        7.72
+      );
+
+      tl.seek(0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["scene3-live-action"] = tl;
+    })();
+  </script>
+</template>

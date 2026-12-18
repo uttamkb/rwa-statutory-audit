@@ -1,0 +1,159 @@
+<template>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      font-family: "Outfit", sans-serif;
+    }
+    .s1-bg {
+      position: absolute;
+      inset: 0;
+      background: #0f172a;
+    }
+    .s1-stage {
+      position: absolute;
+      inset: 0;
+      padding: 132px 196px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 36px;
+    }
+    .s1-headline {
+      font-size: 56px;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      color: #f8fafc;
+      max-width: 1360px;
+    }
+    .s1-line {
+      display: block;
+    }
+    .s1-accent {
+      color: #34d399;
+    }
+    .s1-sub {
+      font-size: 36px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: #cbd5e1;
+      max-width: 1260px;
+    }
+    .s1-ledger-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 28px;
+      background: #064e3b;
+      border: 2px solid #10b981;
+      border-radius: 10px;
+      padding: 22px 32px;
+      width: fit-content;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
+    }
+    .s1-ledger-num {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 36px;
+      font-weight: 700;
+      color: #ecfdf5;
+    }
+    .s1-ledger-sep {
+      width: 2px;
+      height: 34px;
+      background: #10b981;
+    }
+    .s1-ledger-txt {
+      font-size: 32px;
+      font-weight: 600;
+      color: #d1fae5;
+    }
+    .s1-flood {
+      position: absolute;
+      inset: 0;
+      background: #f1f5f9;
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene1-hook" data-width="1920" data-height="1080">
+    <div class="s1-bg"></div>
+    <div id="s1-clip" class="clip" data-start="0" data-duration="4.5" data-track-index="0">
+      <div id="s1-stage-inner" class="s1-stage">
+        <h1 class="s1-headline">
+          <span id="s1-l1" class="s1-line">Every society bank rupee.</span>
+          <span id="s1-l2" class="s1-line">Tracked, <span class="s1-accent">vouched</span> &amp; CA-ready.</span>
+        </h1>
+        <p id="s1-sub" class="s1-sub">
+          Local-first statutory audit desktop workbench for Indian RWAs &amp; housing societies.
+        </p>
+        <div id="s1-ledger" class="s1-ledger-bar">
+          <span class="s1-ledger-num">₹0.00 Variance</span>
+          <span class="s1-ledger-sep"></span>
+          <span class="s1-ledger-txt">100% Offline Engine · ₹0 Cloud Cost</span>
+        </div>
+      </div>
+      <div id="s1-flood" class="s1-flood"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+
+      // Frame 0 non-empty social thumbnail: Line 1 is already crisp at t=0
+      gsap.set("#s1-l1", { opacity: 1, filter: "blur(0px)" });
+      gsap.set(["#s1-l2", "#s1-sub", "#s1-ledger"], { opacity: 0 });
+      gsap.set("#s1-flood", { opacity: 0 });
+
+      tl.fromTo(
+        "#s1-l2",
+        { opacity: 0, filter: "blur(8px)" },
+        { opacity: 1, filter: "blur(0px)", duration: 0.26, ease: "power4.out" },
+        0.28
+      );
+      tl.fromTo(
+        "#s1-sub",
+        { opacity: 0, y: 14 },
+        { opacity: 1, y: 0, duration: 0.34, ease: "expo.out" },
+        0.85
+      );
+      tl.fromTo(
+        "#s1-ledger",
+        { opacity: 0, scale: 0.94, y: 18 },
+        { opacity: 1, scale: 1, y: 0, duration: 0.42, ease: "expo.out" },
+        1.22
+      );
+
+      // Causal Transition 1: Object-becomes-world expansion into stone workspace ground
+      tl.fromTo(
+        "#s1-ledger",
+        { scale: 1, y: 0 },
+        { scale: 3.2, y: -120, duration: 0.42, ease: "power3.in", immediateRender: false },
+        4.04
+      );
+      tl.fromTo(
+        "#s1-stage-inner",
+        { opacity: 1 },
+        { opacity: 0, duration: 0.28, ease: "power2.in" },
+        4.14
+      );
+      tl.fromTo(
+        "#s1-flood",
+        { opacity: 0 },
+        { opacity: 1, duration: 0.36, ease: "power2.inOut" },
+        4.10
+      );
+
+      tl.seek(0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["scene1-hook"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,220 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "RWA Statutory Audit — Future State Architecture (Google Drive Sync)",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": ".archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+    "parentHref": "current-state.html"
+  },
+  "components": [
+    {
+      "id": "auditor",
+      "type": "external",
+      "icon": "person",
+      "label": "Auditor / Treasurer",
+      "sublabel": "macOS or Windows user",
+      "pos": [20, 350],
+      "size": [145, 64],
+      "explanation": "Connects the society's Google Drive FY folder once, triggers one-click or scheduled delta sync, reviews months offline, and optionally publishes the final Audit Pack back to Drive."
+    },
+    {
+      "id": "google_oauth",
+      "type": "security",
+      "label": "Google OAuth 2.0",
+      "sublabel": "PKCE + OS Keychain",
+      "tag": "scoped tokens",
+      "pos": [240, 40],
+      "size": [165, 64],
+      "explanation": "Browser-based OAuth 2.0 PKCE sign-in via loopback redirect; refresh tokens are stored securely in macOS Keychain / Windows Credential Manager, never in plain text."
+    },
+    {
+      "id": "gdrive_api",
+      "type": "cloud",
+      "label": "Google Drive & Sheets",
+      "sublabel": "Drive v3 + Changes API",
+      "tag": "shared FY folder",
+      "pos": [1230, 40],
+      "size": [175, 64],
+      "explanation": "Society's shared Google Drive folder holding statements/, live Google Sheet Expense Tracker (exported as .xlsx on sync), All Bills/<Month>/ uploads, and optional audit_output/ exports."
+    },
+    {
+      "id": "electron_main",
+      "type": "frontend",
+      "label": "Electron Main Process",
+      "sublabel": "desktop/main.js · Auth + IPC",
+      "tag": "contextIsolation",
+      "pos": [240, 200],
+      "size": [165, 64],
+      "explanation": "Manages the local sidecar, handles native OAuth browser sign-in callback, stores tokens in OS Keychain via safeStorage, and exposes desktopBridge IPC."
+    },
+    {
+      "id": "react_ui",
+      "type": "frontend",
+      "label": "React Workbench UI",
+      "sublabel": "Sync Panel + 3 Audit Screens",
+      "tag": "same-origin SPA",
+      "pos": [240, 350],
+      "size": [165, 64],
+      "explanation": "Adds a Google Drive folder picker, Sync Now button, live delta progress, conflict/locked-PDF alerts, and optional Publish Pack to Drive action."
+    },
+    {
+      "id": "fastapi_sidecar",
+      "type": "backend",
+      "label": "FastAPI Local Sidecar",
+      "sublabel": "127.0.0.1:<port> · REST + Sync",
+      "tag": "uvicorn + RLock",
+      "pos": [480, 350],
+      "size": [175, 64],
+      "explanation": "Coordinates Drive sync jobs (/sync/connect, /sync/pull, /sync/publish), triggers incremental re-imports after sync, and serves the audit workbench API."
+    },
+    {
+      "id": "gdrive_sync",
+      "type": "messagebus",
+      "label": "Drive Sync Engine",
+      "sublabel": "Delta Pull · SHA-256 · Export",
+      "tag": "new sync layer",
+      "emphasis": true,
+      "pos": [1230, 350],
+      "size": [175, 64],
+      "explanation": "Polls Drive changes.list using saved startPageToken, exports Google Sheets trackers to .xlsx, downloads only new/modified PDFs and receipts by hash, and pushes finalized packs when requested."
+    },
+    {
+      "id": "parsers",
+      "type": "backend",
+      "label": "Document Parsers",
+      "sublabel": "ICICI PDF · Excel · Bills",
+      "pos": [730, 200],
+      "size": [165, 64],
+      "explanation": "Runs unchanged against the local synced mirror—verifies bank PDFs to ₹0.00, imports updated tracker rows idempotently, and indexes newly synced bill photos."
+    },
+    {
+      "id": "audit_engine",
+      "type": "backend",
+      "label": "Reconciliation & Controls",
+      "sublabel": "reconciler · controls · stitcher",
+      "pos": [730, 350],
+      "size": [165, 64],
+      "explanation": "Re-reconciles only affected months after a Drive delta sync while preserving all existing manual auditor overrides and linked voucher IDs."
+    },
+    {
+      "id": "exporters",
+      "type": "backend",
+      "label": "Report Exporters",
+      "sublabel": "openpyxl Excel · Markdown",
+      "pos": [730, 500],
+      "size": [165, 64],
+      "explanation": "Generates the 8-tab Excel Audit Pack and Management Report locally, ready for offline review or optional upload to Google Drive."
+    },
+    {
+      "id": "sqlite_db",
+      "type": "database",
+      "label": "Local SQLite DB",
+      "sublabel": "audit state + sync cursors",
+      "tag": "offline-first",
+      "pos": [980, 350],
+      "size": [165, 64],
+      "explanation": "Persists all audit tables plus Drive folder mapping, change-page tokens, remote file IDs, and SHA-256 sync watermarks so the app still works fully offline."
+    },
+    {
+      "id": "local_mirror",
+      "type": "database",
+      "label": "Local Synced Mirror",
+      "sublabel": "statements/ · register/ · All Bills/",
+      "tag": "local cache",
+      "pos": [980, 200],
+      "size": [165, 64],
+      "explanation": "Managed local mirror of the society's Drive FY folder; keeps the parsers, receipt viewer, and offline audit workflow fast and independent of internet connectivity."
+    },
+    {
+      "id": "audit_output",
+      "type": "database",
+      "label": "Exported Audit Pack",
+      "sublabel": "audit_output/consolidated/",
+      "tag": "local + Drive sync",
+      "pos": [980, 500],
+      "size": [165, 64],
+      "explanation": "Local 8-tab Excel Pack and Markdown Report, optionally uploaded back to the society's Drive audit_output/ folder for MC and CA sharing."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Google Cloud (Society Shared Drive)",
+      "wraps": [
+        "google_oauth",
+        "gdrive_api"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "User Computer (Offline-First Desktop App)",
+      "wraps": [
+        "electron_main",
+        "react_ui",
+        "fastapi_sidecar",
+        "gdrive_sync",
+        "parsers",
+        "audit_engine",
+        "exporters",
+        "sqlite_db",
+        "local_mirror",
+        "audit_output"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "Localhost Loopback (127.0.0.1)",
+      "wraps": [
+        "react_ui",
+        "fastapi_sidecar"
+      ]
+    }
+  ],
+  "connections": [
+    { "id": "user-to-ui", "from": "auditor", "to": "react_ui", "label": "sync & audit", "variant": "emphasis" },
+    { "id": "electron-oauth", "from": "electron_main", "to": "google_oauth", "label": "OAuth PKCE", "variant": "security" },
+    { "id": "electron-ipc-ui", "from": "electron_main", "to": "react_ui", "label": "desktopBridge IPC", "variant": "default" },
+    { "id": "ui-calls-api", "from": "react_ui", "to": "fastapi_sidecar", "label": "REST HTTP", "variant": "emphasis" },
+    { "id": "api-triggers-sync", "from": "fastapi_sidecar", "to": "gdrive_sync", "label": "pull / publish", "variant": "emphasis" },
+    { "id": "sync-pulls-gdrive", "from": "gdrive_sync", "to": "gdrive_api", "label": "HTTPS delta sync", "variant": "emphasis" },
+    { "id": "sync-updates-mirror", "from": "gdrive_sync", "to": "local_mirror", "label": "mirror & export Sheet", "variant": "emphasis" },
+    { "id": "sync-saves-cursor", "from": "gdrive_sync", "to": "sqlite_db", "label": "sync cursors", "variant": "dashed" },
+    { "id": "api-calls-parsers", "from": "fastapi_sidecar", "to": "parsers", "label": "incremental import", "variant": "default" },
+    { "id": "parsers-read-mirror", "from": "parsers", "to": "local_mirror", "label": "read-only scan", "variant": "default" },
+    { "id": "api-runs-engine", "from": "fastapi_sidecar", "to": "audit_engine", "label": "reconcile delta", "variant": "default" },
+    { "id": "engine-uses-db", "from": "audit_engine", "to": "sqlite_db", "label": "SQL read/write", "variant": "default" },
+    { "id": "api-calls-exporters", "from": "fastapi_sidecar", "to": "exporters", "label": "generate pack", "variant": "default" },
+    { "id": "exporters-write-output", "from": "exporters", "to": "audit_output", "label": "write XLSX + MD", "variant": "emphasis" },
+    { "id": "sync-uploads-pack", "from": "audit_output", "to": "gdrive_sync", "label": "optional upload", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Google Drive Delta Sync",
+      "items": [
+        "Connect once via Google OAuth 2.0 PKCE; refresh tokens stay in OS Keychain",
+        "Uses Drive Changes API + SHA-256 hashes to fetch only new/edited statements and bills",
+        "Auto-exports live Google Sheet Expense Tracker to .xlsx inside register/"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Offline-First Core Unchanged",
+      "items": [
+        "Parsers, reconciler, receipt viewer, and SQLite run 100% locally against the synced mirror",
+        "Existing manual auditor overrides and linked voucher IDs are preserved across re-syncs",
+        "Works completely offline after sync; no cloud database or server infrastructure needed"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Optional Pack Publishing",
+      "items": [
+        "One-click Publish uploads Statutory_Audit_Pack_<FY>.xlsx & Report to Drive audit_output/",
+        "Use the Back button in the header to compare with the Current State Architecture"
+      ]
+    }
+  ]
+}

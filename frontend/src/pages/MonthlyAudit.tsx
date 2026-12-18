@@ -172,6 +172,19 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     }
   }
 
+  async function handleToggleAccountFund(accountId: number, currentFund: string) {
+    const nextFund = currentFund === "CORPUS" ? "OPERATING" : "CORPUS";
+    setError("");
+    try {
+      await api.updateAccountFundType(societyId, accountId, nextFund);
+      await loadMonths();
+      if (activeMonth) await loadDetail(activeMonth);
+      showToast(`Account switched to ${nextFund} and Fund Separation controls refreshed.`);
+    } catch (err: any) {
+      setError(err.message || "Failed to update account fund type.");
+    }
+  }
+
   const showReceiptPane = tab === "matched" || tab === "unmatched";
   const unrecordedPaise = detail
     ? detail.unrecorded_debits.reduce((s: number, d: any) => s + (d.debit_paise || 0), 0)
@@ -312,6 +325,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               <div key={a.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
                 <div className="flex items-center justify-between text-xs gap-2">
                   <span className="font-bold text-slate-800">
+                    {a.bank_name ? `${a.bank_name} · ` : ""}
                     {a.fund_type} ({a.account_no})
                   </span>
                   {a.balance_verified ? (
@@ -320,7 +334,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                       <HelpTip
                         align="right"
                         label="What Verified ₹0.00 means"
-                        text="Every single row in this bank PDF was mathematically checked (Opening + Credits − Debits = Closing) with 0 paise variance."
+                        text="Every single row in this bank statement was mathematically checked (Opening + Credits − Debits = Closing) with 0 paise variance."
                       />
                     </span>
                   ) : (
@@ -332,8 +346,17 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 <div className="text-base font-bold tabular-nums text-slate-900">
                   Outflows: {formatInrFromPaise(a.month_debits_paise || 0)}
                 </div>
-                <div className="text-xs text-slate-600 tabular-nums">
-                  Inflows: {formatInrFromPaise(a.month_credits_paise || 0)}
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-600 tabular-nums">
+                  <span>Inflows: {formatInrFromPaise(a.month_credits_paise || 0)}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleToggleAccountFund(a.id, a.fund_type)}
+                    title="Switch between Operating and Corpus fund to re-check Fund Separation controls"
+                    className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Switch to {a.fund_type === "CORPUS" ? "Operating" : "Corpus"}
+                  </button>
                 </div>
               </div>
             ))}
