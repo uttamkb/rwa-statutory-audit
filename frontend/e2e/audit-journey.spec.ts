@@ -124,3 +124,63 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
     page.getByRole("region", { name: "Recent workspaces" }).getByText("E2E Test Owners Association")
   ).toBeVisible();
 });
+
+test("locked PDF inside All Bills/ does not skip auto-reconcile, keeps green verified banner, and shows All Bills relative path", async ({
+  page,
+}) => {
+  const wsDir = createTempWorkspace();
+  // Drop an encrypted Corporate Credit Card PDF inside All Bills/April/
+  const encryptedPdf = Buffer.concat([
+    Buffer.from(
+      "%PDF-1.4\n" +
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+        "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n" +
+        "3 0 obj\n<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /O <" +
+        "11".repeat(32) +
+        "> /U <" +
+        "22".repeat(32) +
+        "> >>\nendobj\n" +
+        "xref\n0 4\n" +
+        "0000000000 65535 f \n" +
+        "0000000009 00000 n \n" +
+        "0000000058 00000 n \n" +
+        "0000000115 00000 n \n" +
+        "trailer\n<< /Size 4 /Root 1 0 R /Encrypt 3 0 R /ID [<" +
+        "aa".repeat(16) +
+        "> <" +
+        "aa".repeat(16) +
+        ">] >>\n" +
+        "startxref\n255\n%%EOF\n",
+      "ascii"
+    ),
+  ]);
+  fs.writeFileSync(
+    path.join(wsDir, "All Bills", "April", "4102XXXXXXXX6000_Corporate_CC.pdf"),
+    encryptedPdf
+  );
+
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Locked CC Bill Test RWA");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+
+  // 1. Auto-reconcile MUST still run and show the green verified banner (not "Action Required Before Proceeding")
+  await expect(page.getByText(/Balances Verified & 2 Month\(s\) Reconciled/i)).toBeVisible();
+  await expect(page.getByText(/Action Required Before Proceeding/i)).toHaveCount(0);
+
+  // 2. Primary green "Open Monthly Audit Workbench →" button is shown (not "Skip Warnings & Open Workbench Anyway")
+  await expect(page.getByRole("button", { name: /Open Monthly Audit Workbench/i })).toBeVisible();
+
+  // 3. Optional unlock section clearly displays the All Bills/<Month>/ relative path (so users don't confuse it with statements/)
+  await expect(page.getByText(/Optional:.*All Bills/i)).toBeVisible();
+  await expect(
+    page.getByText(/All Bills[\\/]April[\\/]4102XXXXXXXX6000_Corporate_CC\.pdf/)
+  ).toBeVisible();
+
+  // 4. Clicking Unlock & Re-Scan PDFs with no password entered prompts user to enter a password first instead of re-running blindly
+  const unlockBtn = page.getByRole("button", { name: /Unlock & Re-Scan PDFs/i });
+  await expect(unlockBtn).toBeDisabled();
+});
+

@@ -169,7 +169,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
       setImportRes(imp);
 
       const totalExpRows = imp.expense_rows_imported + imp.expense_rows_updated;
-      if (imp.password_required_files?.length === 0 && totalExpRows > 0) {
+      if (totalExpRows > 0 || (imp.bank_statements?.length ?? 0) > 0) {
         setBusyLabel("Reconciling all months & running RWA controls...");
         const recAll = await api.reconcileAll(opened.society_id);
         setReconciledCount(recAll.months_reconciled.length);
@@ -207,13 +207,12 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
         explicitSources
       );
       setImportRes(imp);
+      const recAll = await api.reconcileAll(detected.societyId);
+      setReconciledCount(recAll.months_reconciled.length);
       if (imp.password_required_files?.length > 0) {
         setPasswordRetryError(
-          `${imp.password_required_files.length} PDF(s) are still locked. Verify the password and try again.`
+          `${imp.password_required_files.length} PDF(s) in All Bills/ are still locked. Check the password and try again, or open the workbench below.`
         );
-      } else {
-        const recAll = await api.reconcileAll(detected.societyId);
-        setReconciledCount(recAll.months_reconciled.length);
       }
     } catch (err: any) {
       setPasswordRetryError(err.message || "Failed to unlock PDFs.");
@@ -231,7 +230,21 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
   const hasUnverifiedBank =
     importRes?.bank_statements?.some((b: any) => !b.balance_verified || b.variance_paise !== 0) ??
     false;
-  const needsAttention = hasLockedPdfs || hasUnverifiedBank || hasZeroExpenses;
+  const needsAttention = hasUnverifiedBank || hasZeroExpenses;
+  const hasAnyEnteredPassword =
+    importRes?.password_required_files?.some((fp: string) => Boolean(pdfPasswords[fp]?.trim())) ??
+    false;
+
+  function formatLockedPdfLabel(fp: string): string {
+    const wsClean = workspaceDir.trim().replace(/[\\/]+$/, "");
+    if (wsClean && fp.startsWith(wsClean)) {
+      return fp.slice(wsClean.length).replace(/^[\\/]+/, "");
+    }
+    const match = fp.match(/(All Bills[\\/].+|bills[\\/].+)$/i);
+    if (match) return match[1];
+    const parts = fp.split(/[\\/]/).filter(Boolean);
+    return parts.slice(-3).join("/");
+  }
 
   const canRun =
     setupMode === "slots"
@@ -668,25 +681,34 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
           </div>
 
           {hasLockedPdfs && (
-            <div className="bg-white border border-amber-300 rounded-xl p-4 space-y-2.5 text-xs">
+            <div className="bg-amber-50/80 border border-amber-300 rounded-xl p-4 space-y-2.5 text-xs">
               <div className="font-semibold text-amber-950">
-                Encrypted PDF(s) require a password (e.g. Corporate Credit Card statements):
+                Optional: {importRes.password_required_files.length} password-protected PDF(s) found
+                in <code>All Bills/</code> (your main bank statements are unlocked &amp; verified):
               </div>
+              <p className="text-slate-700">
+                You can open the Monthly Audit Workbench right away, or enter the PDF password(s)
+                below (e.g. Corporate Credit Card e-statements) to extract their line items too.
+              </p>
               {importRes.password_required_files.map((fp: string, idx: number) => {
-                const fname = fp.split(/[\\/]/).pop() || fp;
+                const relLabel = formatLockedPdfLabel(fp);
                 const inputId = `pdf-pw-${idx}`;
                 return (
                   <div key={fp} className="flex flex-wrap items-center gap-2">
-                    <label htmlFor={inputId} className="font-mono text-slate-800 min-w-[200px] truncate">
-                      {fname}
+                    <label
+                      htmlFor={inputId}
+                      title={fp}
+                      className="font-mono text-slate-800 min-w-[260px] max-w-full break-all"
+                    >
+                      {relLabel}
                     </label>
                     <input
                       id={inputId}
                       type="password"
-                      placeholder="Enter PDF password"
+                      placeholder="Enter PDF password (optional)"
                       value={pdfPasswords[fp] || ""}
                       onChange={(e) => setPdfPasswords((p) => ({ ...p, [fp]: e.target.value }))}
-                      className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white flex-1 min-w-[160px]"
+                      className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white flex-1 min-w-[180px]"
                     />
                   </div>
                 );
@@ -699,7 +721,12 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
               <button
                 type="button"
                 onClick={handleUnlockPdfs}
-                disabled={busy}
+                disabled={busy || !hasAnyEnteredPassword}
+                title={
+                  hasAnyEnteredPassword
+                    ? "Unlock and re-scan the encrypted All Bills PDFs"
+                    : "Enter at least one PDF password above to unlock"
+                }
                 className="px-3.5 py-1.5 rounded-lg bg-amber-800 text-white font-semibold hover:bg-amber-900 disabled:opacity-50"
               >
                 Unlock &amp; Re-Scan PDFs
