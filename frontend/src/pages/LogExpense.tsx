@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AuditApiClient, formatDisplayDate, formatInrFromPaise } from "../api/client";
+import { HelpTip } from "../components/HelpTip";
 
 interface Props {
   api: AuditApiClient;
@@ -173,14 +174,22 @@ export function LogExpense({ api, societyId }: Props) {
             and pre-vouched for statutory audit.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleExportXlsx}
-          disabled={exporting}
-          className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50"
-        >
-          {exporting ? "Exporting..." : "Export Updated Excel Register (.xlsx)"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportXlsx}
+            disabled={exporting}
+            className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50"
+          >
+            {exporting ? "Exporting..." : "Export Updated Excel Register (.xlsx)"}
+          </button>
+          <HelpTip
+            align="right"
+            side="bottom"
+            label="About Excel Register Export"
+            text="Creates a fresh Excel file in audit_output/consolidated/ combining imported rows and app-logged expenses in exact Expense Entry 2026 format. Your original sheet is never overwritten."
+          />
+        </div>
       </div>
 
       {notice && (
@@ -348,16 +357,24 @@ export function LogExpense({ api, societyId }: Props) {
           </label>
 
           <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Attach Receipt Photo or PDF (Optional)
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".jpg,.jpeg,.png,.webp,.pdf"
-                onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-                className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800"
+            <div className="flex items-center gap-1">
+              <label htmlFor="expense-receipt-file" className="text-xs font-semibold text-slate-700">
+                Attach Receipt Photo or PDF (Optional)
+              </label>
+              <HelpTip
+                align="left"
+                label="How receipt attachment works"
+                text="Saves a safe copy into All Bills/<Month>/ without overwriting duplicate filenames, assigns a Voucher Code (VCH-YYYY-MM-NNN), and pre-links it for Monthly Audit."
               />
-            </label>
+            </div>
+            <input
+              id="expense-receipt-file"
+              ref={fileInputRef}
+              type="file"
+              accept=".jpg,.jpeg,.png,.webp,.pdf"
+              onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
+              className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800"
+            />
             {receiptFile && (
               <p className="text-xs text-emerald-700 mt-1.5 font-medium">
                 Selected: {receiptFile.name} ({Math.max(1, Math.round(receiptFile.size / 1024))} KB)
@@ -379,29 +396,36 @@ export function LogExpense({ api, societyId }: Props) {
             <h2 className="text-base font-bold text-slate-900">
               Recorded Expenses ({expenses.length})
             </h2>
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
-              <button
-                type="button"
-                aria-pressed={filterSource === "APP_LOGGED"}
-                onClick={() => setFilterSource("APP_LOGGED")}
-                className={`px-2.5 py-1 rounded-md font-medium ${
-                  filterSource === "APP_LOGGED"
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-600"
-                }`}
-              >
-                Logged in App
-              </button>
-              <button
-                type="button"
-                aria-pressed={filterSource === "ALL"}
-                onClick={() => setFilterSource("ALL")}
-                className={`px-2.5 py-1 rounded-md font-medium ${
-                  filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-                }`}
-              >
-                All Register Entries
-              </button>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
+                <button
+                  type="button"
+                  aria-pressed={filterSource === "APP_LOGGED"}
+                  onClick={() => setFilterSource("APP_LOGGED")}
+                  className={`px-2.5 py-1 rounded-md font-medium ${
+                    filterSource === "APP_LOGGED"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Logged in App
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={filterSource === "ALL"}
+                  onClick={() => setFilterSource("ALL")}
+                  className={`px-2.5 py-1 rounded-md font-medium ${
+                    filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+                  }`}
+                >
+                  All Register Entries
+                </button>
+              </div>
+              <HelpTip
+                align="right"
+                label="Filter logged vs imported expenses"
+                text="'Logged in App' shows entries created here (which you can delete). 'All Register Entries' also shows rows imported from your Excel/CSV tracker."
+              />
             </div>
           </div>
 

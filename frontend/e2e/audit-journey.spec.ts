@@ -35,12 +35,16 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
 }) => {
   const wsDir = createTempWorkspace();
 
-  // 1. Workspace Home — clean form, accessible labels, 1-click setup
+  // 1. Workspace Home — clean form, accessible labels, contextual HelpTip tooltips, 1-click setup
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Society Audit Workspace" })).toBeVisible();
+  await page.getByRole("button", { name: "About Optional Audit Settings" }).click();
+  await expect(page.getByRole("tooltip")).toContainText(/physical petty cash box balance/i);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.getByLabel("Society / RWA Name").fill("E2E Test Owners Association");
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
-  await page.getByRole("button", { name: /Optional Audit Settings/i }).click();
+  await page.getByRole("button", { name: /^Optional Audit Settings/i }).click();
   await page.getByLabel("Opening Cash (₹)").fill("5000");
   await page.getByLabel("Approval Limit (₹)").fill("25000");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);

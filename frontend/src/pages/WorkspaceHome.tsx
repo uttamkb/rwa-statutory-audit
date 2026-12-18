@@ -11,6 +11,7 @@ import {
   Play,
   RotateCcw,
 } from "lucide-react";
+import { HelpTip } from "../components/HelpTip";
 
 const FY_OPTIONS = [
   { label: "FY 2024-25", startYear: 2024 },
@@ -269,6 +270,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    title="Re-scan the workspace folder to pick up new monthly bank PDFs, tracker rows, or receipt photos"
                     onClick={() => {
                       setSocietyName(ws.name);
                       setFy(ws.financial_year);
@@ -281,6 +283,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                   </button>
                   <button
                     type="button"
+                    title="Open your saved audit workbench immediately without re-importing files"
                     onClick={() => onWorkspaceReady(ws.id, ws.name)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                   >
@@ -297,7 +300,14 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
       {/* Main Setup Card */}
       <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-slate-900">New or Updated Audit Import</h2>
+          <h2 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+            New or Updated Audit Import
+            <HelpTip
+              align="left"
+              label="Choose between folder scan or 3-step file picker"
+              text="Use 'Scan One Society Folder' if your bank PDFs, Excel tracker, and All Bills folder live inside one folder (e.g. Sanvi_FY26_27). Use 'Pick Files Directly' if they are in different places."
+            />
+          </h2>
           <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-xs">
             <button
               type="button"
@@ -357,9 +367,16 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
 
         {setupMode === "folder" ? (
           <div className="space-y-2">
-            <label htmlFor="workspace-dir" className="block text-xs font-semibold text-slate-700">
-              Local Workspace Folder Path
-            </label>
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="workspace-dir" className="text-xs font-semibold text-slate-700">
+                Local Workspace Folder Path
+              </label>
+              <HelpTip
+                align="left"
+                label="What should be inside the workspace folder"
+                text="Put your ICICI bank PDFs (in statements/ or root), Expense Tracker (.xlsx/.csv in register/ or root), and unzipped All Bills/ folder inside one dedicated society folder."
+              />
+            </div>
             <div className="flex gap-2">
               <input
                 id="workspace-dir"
@@ -491,14 +508,21 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
 
         {/* Collapsible Optional Audit Policy (Fixes F8 — prevents entering Bank Balance in Opening Cash) */}
         <div className="border-t border-slate-100 pt-3">
-          <button
-            type="button"
-            onClick={() => setShowAdvancedPolicy((v) => !v)}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900"
-          >
-            {showAdvancedPolicy ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-            Optional Audit Settings (Petty Cash Box &amp; MC Approval Limit)
-          </button>
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedPolicy((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900"
+            >
+              {showAdvancedPolicy ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              Optional Audit Settings (Petty Cash Box &amp; MC Approval Limit)
+            </button>
+            <HelpTip
+              align="left"
+              label="About Optional Audit Settings"
+              text="Set the physical petty cash box balance on 1st April (not bank balance) for cash roll-forward, and the rupee threshold (default ₹25,000) above which missing MC 'Approved By' sign-off is flagged."
+            />
+          </div>
           {showAdvancedPolicy && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200">
               <div>

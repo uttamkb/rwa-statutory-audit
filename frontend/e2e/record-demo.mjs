@@ -321,7 +321,7 @@ async function main() {
 
     await page.getByLabel("Society / RWA Name").fill("Greenwoods Residency Owners Association");
     await page.getByLabel("Financial Year").selectOption("FY 2026-27");
-    await page.getByRole("button", { name: /Optional Audit Settings/i }).click();
+    await page.getByRole("button", { name: /^Optional Audit Settings/i }).click();
     await page.getByLabel("Opening Cash (₹)").fill("5000");
     await page.getByLabel("Approval Limit (₹)").fill("25000");
     await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
@@ -392,7 +392,7 @@ async function main() {
     await page.getByRole("button", { name: /3\. Monthly Audit/i }).click();
     await page.getByRole("button", { name: /Jun 2026/i }).click();
     await showCaption(page, "Re-Run June Audit — Unrecorded Gap Drops to ₹0.00 & Receipt Auto-Linked!");
-    await page.getByRole("button", { name: /Re-Run Month Reconciliation/i }).click();
+    await page.getByRole("button", { name: "Re-Run Month Reconciliation", exact: true }).click();
     await sleep(1200);
     await page.getByRole("tab", { name: /Matched & Vouching \(1\)/i }).click();
     await sleep(2600);
@@ -416,7 +416,7 @@ async function main() {
     await page.getByText("Folder ID Saved").waitFor();
     await sleep(1000);
 
-    await page.getByLabel("OAuth Client ID").fill("123456789012-greenwoodsrwa.apps.googleusercontent.com");
+    await page.getByLabel("OAuth Client ID", { exact: true }).fill("123456789012-greenwoodsrwa.apps.googleusercontent.com");
     await page.getByLabel("OAuth Client Secret").fill("GOCSPX-demo-society-secret");
     await page.getByRole("button", { name: "Save OAuth Credentials" }).click();
     await sleep(2800);

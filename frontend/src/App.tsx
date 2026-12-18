@@ -75,20 +75,22 @@ export function App() {
           </div>
 
           <nav aria-label="Primary audit steps" className="flex items-center gap-1.5 text-xs">
-            <button
-              type="button"
-              aria-current={screen === "home" ? "page" : undefined}
-              onClick={() => setScreen("home")}
-              className={`px-3 py-1.5 rounded-lg font-medium ${
-                screen === "home" ? "bg-white text-slate-900" : "text-slate-200 hover:bg-slate-800"
-              }`}
-            >
-              1. Workspace
-            </button>
+                <button
+                  type="button"
+                  title="Select your society folder, bank PDFs, expense tracker, and bills"
+                  aria-current={screen === "home" ? "page" : undefined}
+                  onClick={() => setScreen("home")}
+                  className={`px-3 py-1.5 rounded-lg font-medium ${
+                    screen === "home" ? "bg-white text-slate-900" : "text-slate-200 hover:bg-slate-800"
+                  }`}
+                >
+                  1. Workspace
+                </button>
             {societyId !== null && (
               <>
                 <button
                   type="button"
+                  title="Record daily society expenses, attach receipt photos/PDFs, and export to Excel"
                   aria-current={screen === "log" ? "page" : undefined}
                   onClick={() => setScreen("log")}
                   className={`px-3 py-1.5 rounded-lg font-medium ${
@@ -101,6 +103,7 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  title="Reconcile bank debits vs expense tracker, review RWA controls, and vouch receipts"
                   aria-current={screen === "monthly" ? "page" : undefined}
                   onClick={() => setScreen("monthly")}
                   className={`px-3 py-1.5 rounded-lg font-medium ${
@@ -113,6 +116,7 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  title="Stitch months together and generate the 8-tab CA Statutory Audit Pack (.xlsx + Report)"
                   aria-current={screen === "export" ? "page" : undefined}
                   onClick={async () => {
                     const res = await api.listMonths(societyId).catch(() => ({ months: [] }));
@@ -129,6 +133,7 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  title="Back up or restore your audit database, reports, and receipts to the Society's Google Drive"
                   aria-current={screen === "backup" ? "page" : undefined}
                   onClick={() => setScreen("backup")}
                   className={`px-3 py-1.5 rounded-lg font-medium ${
@@ -174,6 +179,12 @@ export function App() {
                     <strong>Receipts Folder:</strong> Download &amp; unzip <code>All Bills</code>{" "}
                     from Google Drive (with monthly folders <code>April/</code>, <code>May/</code>
                     ...). Put Corporate Credit Card statement PDFs inside the relevant month folder.
+                  </li>
+                  <li>
+                    <strong>Daily Expenses &amp; Drive Backup:</strong> Use <strong>2. Log Expense</strong>{" "}
+                    to record new bills directly (auto-saved into <code>All Bills/</code>), and{" "}
+                    <strong>5. Drive Backup</strong> to back up your audit vault to the Society&apos;s
+                    free Google Drive. Hover or click any <strong>?</strong> icon for quick help.
                   </li>
                 </ol>
               </div>

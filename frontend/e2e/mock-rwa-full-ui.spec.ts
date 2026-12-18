@@ -247,7 +247,7 @@ test("comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation
 
   await page.getByLabel("Society / RWA Name").fill("Greenwoods Residency Owners Association");
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
-  await page.getByRole("button", { name: /Optional Audit Settings/i }).click();
+  await page.getByRole("button", { name: /^Optional Audit Settings/i }).click();
   await page.getByLabel("Opening Cash (₹)").fill("5000");
   await page.getByLabel("Approval Limit (₹)").fill("25000");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
@@ -329,7 +329,7 @@ test("comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation
   // Return to 3. Monthly Audit -> Jun 2026 -> Re-Run Month Reconciliation -> Watch Unrecorded drop to 0!
   await page.getByRole("button", { name: /3\. Monthly Audit/i }).click();
   await page.getByRole("button", { name: /Jun 2026/i }).click();
-  await page.getByRole("button", { name: /Re-Run Month Reconciliation/i }).click();
+  await page.getByRole("button", { name: "Re-Run Month Reconciliation", exact: true }).click();
   await expect(page.getByRole("tab", { name: /Unrecorded Bank Debits \(0\)/i })).toBeVisible();
   await page.getByRole("tab", { name: /Matched & Vouching \(1\)/i }).click();
   await expect(page.getByRole("table").getByText("Aqua Water Tankers").first()).toBeVisible();
@@ -370,7 +370,7 @@ test("comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation
   await expect(page.getByText("1GreenwoodsMockBackupFolder998877", { exact: true })).toBeVisible();
 
   // Save mock OAuth Client ID & Secret -> verify secret is hidden & masked Client ID is shown
-  await page.getByLabel("OAuth Client ID").fill("123456789012-greenwoodsrwa.apps.googleusercontent.com");
+  await page.getByLabel("OAuth Client ID", { exact: true }).fill("123456789012-greenwoodsrwa.apps.googleusercontent.com");
   await page.getByLabel("OAuth Client Secret").fill("GOCSPX-mock-secret-never-shown");
   await page.getByRole("button", { name: "Save OAuth Credentials" }).click();
   await expect(page.getByText(/credentials saved securely on this computer \(0600\)/i)).toBeVisible();

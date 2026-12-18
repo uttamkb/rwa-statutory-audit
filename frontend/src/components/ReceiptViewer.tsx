@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
 import { CheckCircle2, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
+import { HelpTip } from "./HelpTip";
 
 interface Props {
   api: AuditApiClient;
@@ -88,7 +89,15 @@ export const ReceiptViewer: React.FC<Props> = ({
     >
       <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
         <div>
-          <h3 className="text-sm font-semibold text-slate-900">Receipt Gallery & Viewer</h3>
+          <h3 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+            Receipt Gallery &amp; Viewer
+            <HelpTip
+              align="left"
+              side="bottom"
+              label="How to vouch and link receipts"
+              text="Click 'Attach Bill' on any expense row on the left, step through bills here with ← / → keys (zoom or rotate as needed), then click the green 'Link to ...' button to permanently vouch that bill."
+            />
+          </h3>
           <p className="text-xs text-slate-600">
             {visibleVouchers.length} of {vouchers.length} bill(s) · Use ← / → keys to step
           </p>

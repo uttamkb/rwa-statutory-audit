@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AuditApiClient } from "../api/client";
+import { HelpTip } from "../components/HelpTip";
 
 interface Props {
   api: AuditApiClient;
@@ -206,8 +207,13 @@ export function DriveBackup({ api, societyId }: Props) {
       {/* Step 1: Backup Folder URL */}
       <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="text-base font-bold text-slate-900 inline-flex items-center gap-1.5">
             Step 1. Paste Society Google Drive Backup Folder URL
+            <HelpTip
+              align="left"
+              label="How to get your Google Drive folder URL"
+              text="Create an empty folder like 'Audit Backups' inside the Society's Google Drive, open it, and copy the full link from your browser address bar. The app automatically creates a subfolder per society and FY."
+            />
           </h2>
           {status?.drive_folder_id && (
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
@@ -247,8 +253,13 @@ export function DriveBackup({ api, societyId }: Props) {
       <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-bold text-slate-900 inline-flex items-center gap-1.5">
               Step 2. Connect Society Google Account
+              <HelpTip
+                align="left"
+                label="Why OAuth Client ID is needed once"
+                text="Because this app runs 100% locally with no paid cloud server, Google requires a free Desktop OAuth Client ID created under the Society's Gmail. Secrets stay only on this laptop with 0600 permissions."
+              />
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
               Sign in once with the Society&apos;s official Gmail (e.g.{" "}
@@ -365,7 +376,14 @@ export function DriveBackup({ api, societyId }: Props) {
 
       {/* Step 3: Sync & Restore */}
       <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-        <h2 className="text-base font-bold text-slate-900">Step 3. One-Click Backup &amp; Restore</h2>
+        <h2 className="text-base font-bold text-slate-900 inline-flex items-center gap-1.5">
+          Step 3. One-Click Backup &amp; Restore
+          <HelpTip
+            align="left"
+            label="How incremental backup and restore work"
+            text="Sync takes an atomic SQLite snapshot and uses SHA-256 hashes to skip unchanged files so repeat backups finish in seconds. Restore checks SQLite integrity first and backs up your current local DB before swapping."
+          />
+        </h2>
 
         <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer">
           <input

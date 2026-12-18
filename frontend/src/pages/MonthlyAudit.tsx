@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AuditApiClient, formatInrFromPaise, formatMonthLabel } from "../api/client";
 import { ExceptionTable } from "../components/ExceptionTable";
 import { ReceiptViewer } from "../components/ReceiptViewer";
+import { HelpTip } from "../components/HelpTip";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 
 interface Props {
@@ -274,15 +275,23 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               Deterministic Bank ↔ Expense Tracker reconciliation & human-auditor receipt vouching
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleReconcileMonth}
-            disabled={busy || !activeMonth}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-          >
-            <RefreshCw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
-            {busy ? "Reconciling..." : "Re-Run Month Reconciliation"}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleReconcileMonth}
+              disabled={busy || !activeMonth}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <RefreshCw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
+              {busy ? "Reconciling..." : "Re-Run Month Reconciliation"}
+            </button>
+            <HelpTip
+              align="right"
+              side="bottom"
+              label="When to click Re-Run Month Reconciliation"
+              text="Re-matches all bank debits against your Expense Tracker (including newly logged expenses from Tab 2) and re-checks Indian RWA controls. Your saved overrides and linked receipts are preserved."
+            />
+          </div>
         </div>
 
         {error && (
@@ -308,6 +317,11 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   {a.balance_verified ? (
                     <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold">
                       <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Verified ₹0.00
+                      <HelpTip
+                        align="right"
+                        label="What Verified ₹0.00 means"
+                        text="Every single row in this bank PDF was mathematically checked (Opening + Credits − Debits = Closing) with 0 paise variance."
+                      />
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-rose-800 font-semibold">
@@ -341,20 +355,41 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
         )}
 
         {/* Accessible Tab Bar (Fixes F16, F18) */}
-        <div role="tablist" aria-label="Audit views" className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+        <div role="tablist" aria-label="Audit views" className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
           {(
             [
-              ["unrecorded", `Unrecorded Bank Debits (${detail?.unrecorded_debits.length ?? 0})`],
-              ["unmatched", `Unmatched Register (${detail?.unmatched_expenses.length ?? 0})`],
-              ["matched", `Matched & Vouching (${detail?.matched.length ?? 0})`],
-              ["bridges", "Credit Card, Cash & TDS"],
-              ["controls", `Audit Controls (${detail?.findings.length ?? 0})`],
+              [
+                "unrecorded",
+                `Unrecorded Bank Debits (${detail?.unrecorded_debits.length ?? 0})`,
+                "Money left the society bank account, but no matching row was found in the Expense Tracker. Enter it in Tab 2 or click Resolve.",
+              ],
+              [
+                "unmatched",
+                `Unmatched Register (${detail?.unmatched_expenses.length ?? 0})`,
+                "Expenses recorded in your sheet that did not match a bank debit this month (e.g., cash spend, credit card swipe, or timing difference).",
+              ],
+              [
+                "matched",
+                `Matched & Vouching (${detail?.matched.length ?? 0})`,
+                "Bank outflows cleanly matched to Expense Tracker rows. Click Attach Bill to link receipt photos or PDFs side-by-side.",
+              ],
+              [
+                "bridges",
+                "Credit Card, Cash & TDS",
+                "Indian RWA statutory reconciliation bridges: Corporate Credit Card cut-off, Petty Cash imprest roll-forward, and TDS deducted vs challans.",
+              ],
+              [
+                "controls",
+                `Audit Controls (${detail?.findings.length ?? 0})`,
+                "Automated Indian RWA statutory checks: Corpus vs Operating fund separation, MC approval threshold (≥ ₹25,000), and unrecorded gaps.",
+              ],
             ] as const
-          ).map(([key, label]) => (
+          ).map(([key, label, hint]) => (
             <button
               key={key}
               type="button"
               role="tab"
+              title={hint}
               aria-selected={tab === key}
               onClick={() => setTab(key)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
@@ -366,6 +401,11 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               {label}
             </button>
           ))}
+          <HelpTip
+            align="right"
+            label="How the 5 Monthly Audit tabs work"
+            text="Start with Unrecorded Bank Debits to catch missing expenses, review Matched & Vouching to attach bills side-by-side, verify Credit Card/Cash/TDS bridges, and resolve Audit Controls before exporting."
+          />
         </div>
 
         {loadingDetail && (

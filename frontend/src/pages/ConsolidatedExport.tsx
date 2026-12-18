@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AuditApiClient, formatInrFromPaise, formatMonthLabel } from "../api/client";
 import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, FileText, FolderOpen } from "lucide-react";
+import { HelpTip } from "../components/HelpTip";
 
 interface Props {
   api: AuditApiClient;
@@ -90,15 +91,22 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={handleExport}
-        disabled={busy || selectedMonths.length === 0}
-        className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
-      >
-        <Download className="w-4 h-4" aria-hidden="true" />
-        {busy ? "Stitching & Exporting..." : "Stitch Period & Generate Statutory Audit Pack"}
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleExport}
+          disabled={busy || selectedMonths.length === 0}
+          className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+        >
+          <Download className="w-4 h-4" aria-hidden="true" />
+          {busy ? "Stitching & Exporting..." : "Stitch Period & Generate Statutory Audit Pack"}
+        </button>
+        <HelpTip
+          align="left"
+          label="What is inside the Statutory Audit Pack"
+          text="Generates an 8-tab Excel workbook (Executive Summary, Bank-to-Book Ledger, Unrecorded Outflows, Unmatched Register, Credit Card Bridge, Petty Cash Roll-Forward, Voucher Index, Audit Findings) plus a Management-Letter Markdown report."
+        />
+      </div>
 
       {result && (
         <section aria-live="polite" className="space-y-5">
@@ -136,7 +144,13 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
                 </div>
               </div>
               <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-                <div className="text-slate-600">Cross-Month Timing Resolved</div>
+                <div className="text-slate-600 inline-flex items-center gap-1">
+                  Cross-Month Timing Resolved
+                  <HelpTip
+                    label="What cross-month timing means"
+                    text="Expenses booked at month-end (e.g., 30 Apr) whose bank debit cleared in the next month (e.g., 01 May) are automatically paired here so they are not flagged as exceptions."
+                  />
+                </div>
                 <div className="font-bold tabular-nums text-sm text-slate-900 mt-0.5">
                   {result.stitched.cross_month_matches}
                 </div>
