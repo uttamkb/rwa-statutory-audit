@@ -28,9 +28,16 @@ from rwa_audit.expenses.logger import (
 from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
 from rwa_audit.money import to_paise
+from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
 from rwa_audit.parsers.bills_scanner import scan_bills_folder
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
-from rwa_audit.parsers.icici_bank import BalanceMismatchError, IciciBankParser, import_bank_statement
+from rwa_audit.parsers.generic_bank_tabular import UnrecognizedBankFormatError, save_bank_csv_profile
+from rwa_audit.parsers.icici_bank import BalanceMismatchError
+from rwa_audit.parsers.registry import (
+    can_parse_bank_pdf,
+    import_any_bank_statement,
+    is_bank_statement_spreadsheet,
+)
 from rwa_audit.sync.auth import GDriveAuthManager
 from rwa_audit.sync.drive_client import GoogleDriveTransport
 from rwa_audit.sync.engine import (
@@ -58,6 +65,14 @@ class ImportRequest(BaseModel):
 
 class FundTypeRequest(BaseModel):
     fund_type: str
+
+
+class BankCsvProfileRequest(BaseModel):
+    header_signature: str
+    bank_name: str = "Bank"
+    account_no: str = ""
+    fund_type: str = "OPERATING"
+    mapping: dict[str, str]
 
 
 class OverrideRequest(BaseModel):
@@ -106,11 +121,10 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
     trackers: list[str] = []
     bills_dir: str | None = None
     warnings: list[str] = []
-    icici = IciciBankParser()
 
     if ws_dir.name.lower() in {"downloads", "desktop"}:
         warnings.append(
-            f"'{ws_dir.name}' contains unrelated personal files. Prefer selecting your exact Bank PDFs, Expense Sheet, and Receipts Folder directly."
+            f"'{ws_dir.name}' contains unrelated personal files. Prefer selecting your exact Bank Statements, Expense Sheet, and Receipts Folder directly."
         )
 
     bill_candidates: list[Path] = []
@@ -125,10 +139,13 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
                 bill_candidates.insert(0, p / "All Bills")
         elif p.is_file():
             ext = p.suffix.lower()
-            if ext == ".pdf" and icici.can_parse(p):
+            if ext == ".pdf" and can_parse_bank_pdf(p):
                 bank_pdfs.append(str(p))
             elif ext in {".xlsx", ".csv"} and not p.name.startswith("~$") and not p.name.startswith("Statutory_Audit_Pack_"):
-                trackers.append(str(p))
+                if is_bank_statement_spreadsheet(p):
+                    bank_pdfs.append(str(p))
+                else:
+                    trackers.append(str(p))
 
     if bill_candidates:
         bills_dir = str(bill_candidates[0])
@@ -136,7 +153,14 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
     # Also check standard subfolders (statements/, register/)
     if (ws_dir / "statements").is_dir():
         for p in sorted((ws_dir / "statements").iterdir()):
-            if p.is_file() and p.suffix.lower() == ".pdf" and str(p) not in bank_pdfs and icici.can_parse(p):
+            if not p.is_file() or p.name.startswith("~$") or p.name.startswith("."):
+                continue
+            ext = p.suffix.lower()
+            if str(p) in bank_pdfs:
+                continue
+            if ext == ".pdf" and can_parse_bank_pdf(p):
+                bank_pdfs.append(str(p))
+            elif ext in {".xlsx", ".csv"}:
                 bank_pdfs.append(str(p))
     if (ws_dir / "register").is_dir():
         for p in sorted((ws_dir / "register").iterdir()):
@@ -280,13 +304,29 @@ def create_app(
             target_bills_dir = req.bills_dir if req.bills_dir is not None else detected["bills_dir"]
 
             bank_results = []
-            for pdf_str in pdf_list:
+            unmapped_bank_files: list[dict[str, Any]] = []
+            for stmt_str in pdf_list:
                 try:
-                    res = import_bank_statement(conn, society_id, Path(pdf_str))
-                except BalanceMismatchError as exc:
+                    res, account_id = import_any_bank_statement(conn, society_id, Path(stmt_str))
+                except (BalanceMismatchError, SharedBalanceMismatchError) as exc:
                     raise HTTPException(status_code=422, detail=str(exc)) from exc
+                except UnrecognizedBankFormatError as exc:
+                    unmapped_bank_files.append(
+                        {
+                            "file_path": exc.file_path,
+                            "file_name": exc.file_name,
+                            "header_signature": exc.header_signature,
+                            "headers": exc.headers,
+                            "sample_rows": exc.sample_rows,
+                        }
+                    )
+                    continue
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
                 bank_results.append(
                     {
+                        "account_id": account_id,
+                        "bank_name": res.account.bank_name,
                         "file": res.source_file,
                         "account_no": res.account.account_no,
                         "fund_type": res.account.fund_type,
@@ -324,6 +364,7 @@ def create_app(
 
             return {
                 "bank_statements": bank_results,
+                "unmapped_bank_files": unmapped_bank_files,
                 "expense_rows_imported": exp_imported,
                 "expense_rows_updated": exp_updated,
                 "vouchers_added": vouchers_added,
@@ -333,10 +374,28 @@ def create_app(
                 "warnings": detected.get("warnings", []),
             }
 
+    @app.post("/workspaces/{society_id}/bank-csv-profiles")
+    def create_bank_csv_profile(society_id: int, req: BankCsvProfileRequest):
+        with db_lock:
+            _get_society(society_id)
+            try:
+                profile = save_bank_csv_profile(
+                    conn,
+                    society_id,
+                    header_signature=req.header_signature,
+                    bank_name=req.bank_name,
+                    account_no=req.account_no,
+                    fund_type=req.fund_type,
+                    mapping=req.mapping,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return {"status": "saved", "profile": profile}
+
     @app.post("/workspaces/{society_id}/accounts/{account_id}/fund-type")
     def update_account_fund_type(society_id: int, account_id: int, req: FundTypeRequest):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
             ft = req.fund_type.upper()
             if ft not in {"CORPUS", "OPERATING"}:
                 raise HTTPException(status_code=400, detail="fund_type must be CORPUS or OPERATING")
@@ -347,7 +406,17 @@ def create_app(
             if updated == 0:
                 raise HTTPException(status_code=404, detail="Bank account not found")
             conn.commit()
-            return {"status": "updated", "fund_type": ft}
+            # Refresh statutory Fund Separation & RWA controls for all months on this account
+            months = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT DISTINCT month_key FROM bank_transactions WHERE account_id = ? ORDER BY month_key",
+                    (account_id,),
+                )
+            ]
+            for mk in months:
+                run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
+            return {"status": "updated", "fund_type": ft, "months_refreshed": months}
 
     @app.get("/workspaces/{society_id}/months")
     def list_months(society_id: int):
