@@ -150,5 +150,52 @@ def run_rwa_controls(
             f"Register row {dup['source_row_no']}",
         )
 
+    # 5. Locked Corporate Credit Card / Encrypted PDFs in All Bills/ (advisory flag for Final Report)
+    locked_pdfs = conn.execute(
+        """
+        SELECT file_name FROM vouchers
+        WHERE society_id = ? AND month_key = ? AND ocr_confidence = 'PASSWORD_REQUIRED'
+        ORDER BY file_name
+        """,
+        (society_id, month_key),
+    ).fetchall()
+    if locked_pdfs:
+        names = ", ".join(r["file_name"] for r in locked_pdfs[:5])
+        if len(locked_pdfs) > 5:
+            names += f" (+{len(locked_pdfs) - 5} more)"
+        _add(
+            "Medium",
+            "Locked Corporate CC / Encrypted PDFs",
+            f"{len(locked_pdfs)} password-protected PDF(s) in All Bills/ could not be opened automatically — individual card expenses are tracked in the register; verify statement manually if required",
+            0,
+            names,
+        )
+
+    # 6. Golden Rule Receipt Verification: reconciled expenses without a linked bill in All Bills/
+    unvouched = conn.execute(
+        """
+        SELECT ee.source_row_no, ee.vendor_name, ee.amount_paise
+        FROM reconciliation_matches rm
+        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+        WHERE rm.society_id = ? AND rm.month_key = ?
+          AND rm.bank_txn_id IS NOT NULL AND rm.expense_entry_id IS NOT NULL
+          AND rm.voucher_id IS NULL AND ee.is_non_expense_transfer = 0
+        ORDER BY ee.source_row_no
+        """,
+        (society_id, month_key),
+    ).fetchall()
+    if unvouched:
+        total_imp = sum(r["amount_paise"] for r in unvouched)
+        sample_rows = ", ".join(f"Row {r['source_row_no']}" for r in unvouched[:5])
+        if len(unvouched) > 5:
+            sample_rows += "..."
+        _add(
+            "Low",
+            "Receipt Verification (Manual Approval)",
+            f"{len(unvouched)} reconciled expense(s) in {month_key} have no auto-linked bill — receipt to be verified manually & approved",
+            total_imp,
+            sample_rows,
+        )
+
     conn.commit()
     return findings

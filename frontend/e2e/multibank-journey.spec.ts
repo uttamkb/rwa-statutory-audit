@@ -68,12 +68,13 @@ test("multi-bank CSV import, 1-time column mapper, and 1-click Operating/Corpus 
 
   // Open Monthly Audit Workbench -> toggle Karnataka Coop Bank to CORPUS -> Fund Separation triggers!
   await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
-  await expect(page.getByRole("tab", { name: /Audit Controls \(0\)/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Apr 2026", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Audit Controls \(1\)/i })).toBeVisible();
 
   // Click "Switch to Corpus" on the Coop Bank account card (2nd card)
   await page.getByRole("button", { name: "Switch to Corpus" }).nth(1).click();
   await expect(page.getByText(/Account switched to CORPUS/i)).toBeVisible();
-  await expect(page.getByRole("tab", { name: /Audit Controls \(1\)/i })).toBeVisible();
-  await page.getByRole("tab", { name: /Audit Controls \(1\)/i }).click();
+  await expect(page.getByRole("tab", { name: /Audit Controls \(2\)/i })).toBeVisible();
+  await page.getByRole("tab", { name: /Audit Controls \(2\)/i }).click();
   await expect(page.getByText(/Fund Separation/i).first()).toBeVisible();
 });

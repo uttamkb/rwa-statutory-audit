@@ -325,12 +325,20 @@ export const ExceptionTable: React.FC<Props> = ({
                         <span className="text-emerald-800 font-semibold">
                           {formatMatchTier(r.match_tier)}
                         </span>
-                        <span className="text-slate-600">
+                        <span
+                          className={
+                            nonExp
+                              ? "text-slate-600"
+                              : r.voucher_code
+                              ? "text-emerald-700 font-semibold"
+                              : "text-amber-800 font-medium"
+                          }
+                        >
                           {nonExp
                             ? "N/A (Transfer / Settlement)"
                             : r.voucher_code
-                            ? `Receipt: ${r.voucher_code}`
-                            : "Receipt Missing"}
+                            ? `100% Green · ${r.voucher_code}`
+                            : "Verify Receipt Manually"}
                         </span>
                       </div>
                     ) : kind === "unrecorded" ? (

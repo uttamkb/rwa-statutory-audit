@@ -54,6 +54,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
   const [importRes, setImportRes] = useState<any>(null);
   const [reconciledCount, setReconciledCount] = useState<number>(0);
   const [pdfPasswords, setPdfPasswords] = useState<Record<string, string>>({});
+  const [showPdfUnlock, setShowPdfUnlock] = useState(false);
   const [passwordRetryError, setPasswordRetryError] = useState("");
   const [csvMaps, setCsvMaps] = useState<Record<string, Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
@@ -846,56 +847,67 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
           </div>
 
           {hasLockedPdfs && (
-            <div className="bg-amber-50/80 border border-amber-300 rounded-xl p-4 space-y-2.5 text-xs">
-              <div className="font-semibold text-amber-950">
-                Optional: {importRes.password_required_files.length} password-protected PDF(s) found
-                in <code>All Bills/</code> (your main bank statements are unlocked &amp; verified):
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-slate-800">
+                  <strong>{importRes.password_required_files.length} password-protected PDF(s)</strong>{" "}
+                  in <code>All Bills/</code> (e.g. Corporate Credit Card statements) were{" "}
+                  <strong>flagged in the Final Audit Report</strong> for manual verification. Your
+                  main bank statements and expense entries are already reconciled.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPdfUnlock((v) => !v)}
+                  className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+                >
+                  {showPdfUnlock ? "Hide password unlock" : "Unlock with password (optional)"}
+                </button>
               </div>
-              <p className="text-slate-700">
-                You can open the Monthly Audit Workbench right away, or enter the PDF password(s)
-                below (e.g. Corporate Credit Card e-statements) to extract their line items too.
-              </p>
-              {importRes.password_required_files.map((fp: string, idx: number) => {
-                const relLabel = formatLockedPdfLabel(fp);
-                const inputId = `pdf-pw-${idx}`;
-                return (
-                  <div key={fp} className="flex flex-wrap items-center gap-2">
-                    <label
-                      htmlFor={inputId}
-                      title={fp}
-                      className="font-mono text-slate-800 min-w-[260px] max-w-full break-all"
-                    >
-                      {relLabel}
-                    </label>
-                    <input
-                      id={inputId}
-                      type="password"
-                      placeholder="Enter PDF password (optional)"
-                      value={pdfPasswords[fp] || ""}
-                      onChange={(e) => setPdfPasswords((p) => ({ ...p, [fp]: e.target.value }))}
-                      className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white flex-1 min-w-[180px]"
-                    />
-                  </div>
-                );
-              })}
-              {passwordRetryError && (
-                <div role="alert" className="text-rose-700 font-medium">
-                  {passwordRetryError}
+              {showPdfUnlock && (
+                <div className="space-y-2 pt-2 border-t border-slate-200">
+                  {importRes.password_required_files.map((fp: string, idx: number) => {
+                    const relLabel = formatLockedPdfLabel(fp);
+                    const inputId = `pdf-pw-${idx}`;
+                    return (
+                      <div key={fp} className="flex flex-wrap items-center gap-2">
+                        <label
+                          htmlFor={inputId}
+                          title={fp}
+                          className="font-mono text-slate-800 min-w-[260px] max-w-full break-all"
+                        >
+                          {relLabel}
+                        </label>
+                        <input
+                          id={inputId}
+                          type="password"
+                          placeholder="Enter PDF password (optional)"
+                          value={pdfPasswords[fp] || ""}
+                          onChange={(e) => setPdfPasswords((p) => ({ ...p, [fp]: e.target.value }))}
+                          className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white flex-1 min-w-[180px]"
+                        />
+                      </div>
+                    );
+                  })}
+                  {passwordRetryError && (
+                    <div role="alert" className="text-rose-700 font-medium">
+                      {passwordRetryError}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleUnlockPdfs}
+                    disabled={busy || !hasAnyEnteredPassword}
+                    title={
+                      hasAnyEnteredPassword
+                        ? "Unlock and re-scan the encrypted All Bills PDFs"
+                        : "Enter at least one PDF password above to unlock"
+                    }
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-800 text-white font-semibold hover:bg-amber-900 disabled:opacity-50"
+                  >
+                    Unlock &amp; Re-Scan PDFs
+                  </button>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={handleUnlockPdfs}
-                disabled={busy || !hasAnyEnteredPassword}
-                title={
-                  hasAnyEnteredPassword
-                    ? "Unlock and re-scan the encrypted All Bills PDFs"
-                    : "Enter at least one PDF password above to unlock"
-                }
-                className="px-3.5 py-1.5 rounded-lg bg-amber-800 text-white font-semibold hover:bg-amber-900 disabled:opacity-50"
-              >
-                Unlock &amp; Re-Scan PDFs
-              </button>
             </div>
           )}
 

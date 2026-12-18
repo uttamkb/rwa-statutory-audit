@@ -54,6 +54,39 @@ def export_markdown_report(
         (society_id, *month_args),
     ).fetchone()[0]
 
+    fully_green = conn.execute(
+        f"""
+        SELECT COUNT(DISTINCT rm.id) as cnt, COALESCE(SUM(ee.amount_paise), 0) as total
+        FROM reconciliation_matches rm
+        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+        WHERE rm.society_id = ? AND rm.month_key IN ({placeholders})
+          AND rm.bank_txn_id IS NOT NULL AND rm.voucher_id IS NOT NULL
+        """,
+        (society_id, *month_args),
+    ).fetchone()
+
+    needs_rcpt_verify = conn.execute(
+        f"""
+        SELECT COUNT(DISTINCT rm.id) as cnt, COALESCE(SUM(ee.amount_paise), 0) as total
+        FROM reconciliation_matches rm
+        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+        WHERE rm.society_id = ? AND rm.month_key IN ({placeholders})
+          AND rm.bank_txn_id IS NOT NULL AND rm.voucher_id IS NULL
+          AND ee.is_non_expense_transfer = 0
+        """,
+        (society_id, *month_args),
+    ).fetchone()
+
+    locked_pdfs = conn.execute(
+        f"""
+        SELECT month_key, file_name FROM vouchers
+        WHERE society_id = ? AND month_key IN ({placeholders})
+          AND ocr_confidence = 'PASSWORD_REQUIRED'
+        ORDER BY month_key, file_name
+        """,
+        (society_id, *month_args),
+    ).fetchall()
+
     findings = conn.execute(
         f"""
         SELECT * FROM audit_findings
@@ -84,12 +117,22 @@ def export_markdown_report(
 
     lines.extend([
         "",
-        "## Reconciliation Completeness",
+        "## Reconciliation Completeness (Golden Rule Audit Status)",
         "",
         f"- **Total Bank Outflows Reviewed:** {tot['cnt']} transactions totaling **{format_inr(tot['total'])}**",
         f"- **Reconciled / Accounted For:** {matched_cnt} transactions (**{match_pct:.1f}%**)",
+        f"- **100% Green (Reconciled + Receipt Linked):** {fully_green['cnt']} expense(s) totaling **{format_inr(fully_green['total'])}**",
+        f"- **Green (Reconciled — Receipt to be verified manually & approved):** {needs_rcpt_verify['cnt']} expense(s) totaling **{format_inr(needs_rcpt_verify['total'])}**",
         f"- **Unrecorded Bank Outflows (Action Required):** {unrec['cnt']} transactions totaling **{format_inr(unrec['total'])}**",
         f"- **Receipts / Bills Indexed for Human Auditor Review:** {vouchers_total} files",
+    ])
+    if locked_pdfs:
+        locked_list = ", ".join(f"`{r['month_key']}/{r['file_name']}`" for r in locked_pdfs)
+        lines.append(
+            f"- **Locked Corporate CC / Encrypted PDFs Flagged for Human Check ({len(locked_pdfs)}):** {locked_list} "
+            "*(individual card purchases are reconciled via Expense Tracker & monthly bills)*"
+        )
+    lines.extend([
         "",
         "## Key Audit Findings & Controls",
         "",

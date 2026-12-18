@@ -173,13 +173,14 @@ test("locked PDF inside All Bills/ does not skip auto-reconcile, keeps green ver
   // 2. Primary green "Open Monthly Audit Workbench →" button is shown (not "Skip Warnings & Open Workbench Anyway")
   await expect(page.getByRole("button", { name: /Open Monthly Audit Workbench/i })).toBeVisible();
 
-  // 3. Optional unlock section clearly displays the All Bills/<Month>/ relative path (so users don't confuse it with statements/)
-  await expect(page.getByText(/Optional:.*All Bills/i)).toBeVisible();
+  // 3. Quiet 1-line note flags locked PDF in Final Audit Report; password inputs stay collapsed behind optional toggle
+  await expect(page.getByText(/flagged in the Final Audit Report/i)).toBeVisible();
+  await page.getByRole("button", { name: /Unlock with password \(optional\)/i }).click();
   await expect(
     page.getByText(/All Bills[\\/]April[\\/]4102XXXXXXXX6000_Corporate_CC\.pdf/)
   ).toBeVisible();
 
-  // 4. Clicking Unlock & Re-Scan PDFs with no password entered prompts user to enter a password first instead of re-running blindly
+  // 4. Unlock button stays disabled until a password is entered
   const unlockBtn = page.getByRole("button", { name: /Unlock & Re-Scan PDFs/i });
   await expect(unlockBtn).toBeDisabled();
 });

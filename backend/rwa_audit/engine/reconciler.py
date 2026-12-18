@@ -26,6 +26,153 @@ _CC_DESC_RE = re.compile(
 _CASH_BANK_RE = re.compile(r"(\bvat\b|\bmat\b|\batm\b|cash\s*withdraw|self\s*cheque|petty\s*cash|pettycash)", re.I)
 _TDS_CHALLAN_RE = re.compile(r"(\bnsdl\b|\btds\b|\bdtax\b|\bgib\b|income\s*tax|challan)", re.I)
 _TDS_RATES = (1, 2, 10)  # Standard Indian Sec 194C (1%/2%) & 194J (10%)
+_GENERIC_RECEIPT_RE = re.compile(
+    r"^(?:photo|img|image|dsc|pxl|whatsapp|scanned|scan|document|file|receipt|bill|screenshot)[\s_\-0-9a-z]*$",
+    re.I,
+)
+_GENERIC_PHOTO_PREFIX_RE = re.compile(r"^(?:photo|img|dsc|pxl|whatsapp|scanned)[_\-\s]+\d", re.I)
+
+
+def _norm_inv(val: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (val or "").lower())
+
+
+def _is_generic_filename(file_name: str) -> bool:
+    stem = file_name.rsplit(".", 1)[0].strip()
+    if not stem or _GENERIC_PHOTO_PREFIX_RE.match(stem):
+        return True
+    toks = _tokens(stem)
+    return not toks or all(t.isdigit() for t in toks)
+
+
+def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: str) -> int:
+    """Deterministically link unlocked digital PDFs / named bills to reconciled expenses (zero guessing on photo_*.jpg)."""
+    matches = conn.execute(
+        """
+        SELECT rm.id as match_id, rm.expense_entry_id,
+               ee.vendor_name, ee.description, ee.amount_paise, ee.receipt_no
+        FROM reconciliation_matches rm
+        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+        WHERE rm.society_id = ? AND rm.month_key = ?
+          AND rm.expense_entry_id IS NOT NULL AND rm.voucher_id IS NULL
+        ORDER BY rm.id
+        """,
+        (society_id, month_key),
+    ).fetchall()
+    if not matches:
+        return 0
+
+    reserved_hashes = {
+        r[0]
+        for r in conn.execute(
+            """
+            SELECT linked_content_key FROM monthly_overrides
+            WHERE society_id = ? AND month_key = ?
+              AND target_type = 'EXPENSE_VOUCHER' AND linked_content_key != ''
+            """,
+            (society_id, month_key),
+        )
+    }
+    already_linked_vids = {
+        r[0]
+        for r in conn.execute(
+            "SELECT voucher_id FROM reconciliation_matches WHERE society_id = ? AND voucher_id IS NOT NULL",
+            (society_id,),
+        )
+    }
+    vouchers = [
+        v
+        for v in conn.execute(
+            """
+            SELECT id, file_name, file_hash, ocr_invoice_no, ocr_amount_paise,
+                   ocr_confidence, ocr_raw_text
+            FROM vouchers
+            WHERE society_id = ? AND month_key = ?
+              AND ocr_confidence != 'PASSWORD_REQUIRED'
+            ORDER BY id
+            """,
+            (society_id, month_key),
+        ).fetchall()
+        if v["id"] not in already_linked_vids and v["file_hash"] not in reserved_hashes
+    ]
+    if not vouchers:
+        return 0
+
+    used_vids: set[int] = set()
+    matched_mids: set[int] = set()
+    linked = 0
+
+    def _assign(match_id: int, voucher_id: int) -> None:
+        nonlocal linked
+        used_vids.add(voucher_id)
+        matched_mids.add(match_id)
+        conn.execute(
+            "UPDATE reconciliation_matches SET voucher_id = ? WHERE id = ?",
+            (voucher_id, match_id),
+        )
+        linked += 1
+
+    # Tier V1: Exact Receipt / Invoice Number match
+    for m in matches:
+        if m["match_id"] in matched_mids:
+            continue
+        rcpt_norm = _norm_inv(m["receipt_no"])
+        if len(rcpt_norm) < 3:
+            continue
+        for v in vouchers:
+            if v["id"] in used_vids:
+                continue
+            v_inv = _norm_inv(v["ocr_invoice_no"])
+            v_fname = _norm_inv(v["file_name"])
+            if (v_inv and (rcpt_norm == v_inv or rcpt_norm in v_inv or v_inv in rcpt_norm)) or (
+                rcpt_norm in v_fname
+            ):
+                _assign(m["match_id"], v["id"])
+                break
+
+    # Tier V2: Exact PDF amount match + vendor/description overlap (or unique exact amount)
+    amt_counts: dict[int, int] = {}
+    for m in matches:
+        if m["match_id"] not in matched_mids and m["amount_paise"] > 0:
+            amt_counts[m["amount_paise"]] = amt_counts.get(m["amount_paise"], 0) + 1
+    for m in matches:
+        if m["match_id"] in matched_mids or m["amount_paise"] <= 0:
+            continue
+        for v in vouchers:
+            if v["id"] in used_vids or v["ocr_amount_paise"] != m["amount_paise"]:
+                continue
+            blob = f"{v['file_name']} {v['ocr_raw_text']}"
+            if _has_token_overlap(blob, m["vendor_name"], m["description"]) or amt_counts.get(m["amount_paise"]) == 1:
+                _assign(m["match_id"], v["id"])
+                break
+
+    # Tier V3: Descriptive filename / extracted PDF text vendor match (never generic photo_*.jpg)
+    for m in matches:
+        if m["match_id"] in matched_mids:
+            continue
+        v_toks_target = _tokens(m["vendor_name"])
+        if not v_toks_target:
+            continue
+        candidates = []
+        for v in vouchers:
+            if v["id"] in used_vids:
+                continue
+            if _is_generic_filename(v["file_name"]) and not (v["ocr_raw_text"] or "").strip():
+                continue
+            if v["ocr_amount_paise"] > 0 and v["ocr_amount_paise"] != m["amount_paise"]:
+                continue
+            blob_toks = _tokens(f"{v['file_name']} {v['ocr_raw_text']}")
+            overlap = len(v_toks_target & blob_toks)
+            if overlap > 0:
+                candidates.append((overlap, v["id"]))
+        if len(candidates) == 1:
+            _assign(m["match_id"], candidates[0][1])
+        elif len(candidates) > 1:
+            candidates.sort(reverse=True)
+            if candidates[0][0] > candidates[1][0]:
+                _assign(m["match_id"], candidates[0][1])
+
+    return linked
 
 
 def _days_between(d1: str, d2: str) -> int:
@@ -401,6 +548,10 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
     month_pc_opening = opening_pc + prior_wd - prior_cash_exp
     month_cash_exp_paise = sum(e["amount_paise"] for e in cash_expenses)
     month_pc_closing = month_pc_opening + cash_withdrawals_paise - month_cash_exp_paise
+
+    # Step 5: Auto-match unlocked digital PDFs / named bills to reconciled expenses
+    # (runs before manual EXPENSE_VOUCHER overrides so human links always win)
+    _auto_match_vouchers(conn, society_id, month_key)
 
     # Re-apply any voucher overrides linked to expense_entries
     for ov in overrides:
