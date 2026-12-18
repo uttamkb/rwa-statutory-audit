@@ -121,3 +121,75 @@ def test_unrecognized_csv_prompts_and_remembers_1time_custom_mapping(tmp_path: P
     assert res.opening_balance_paise == 5000000
     assert res.closing_balance_paise == 5850000
     conn.close()
+
+
+def test_review_fixes_trailing_comma_cr_suffix_timestamps_and_legacy_icici_dedup(tmp_path: Path):
+    from rwa_audit.db import content_hash
+    from rwa_audit.parsers.base import BankStatementResult, ParsedAccountMeta, ParsedBankTxn
+    from rwa_audit.parsers.registry import is_bank_statement_spreadsheet, upsert_bank_statement_result
+
+    # 1. Trailing comma + single Amount + Dr / Cr + negative debit + "Deposit" + "Cr" balance suffix + timestamps
+    tricky_csv = tmp_path / "SBI_Tricky_Export.csv"
+    tricky_csv.write_text(
+        "Transaction Date,Description,Ref No,Amount,Dr / Cr,Balance,\n"
+        '02/04/2026 09:15:00,MAINTENANCE CREDIT,R1,50000.00,Deposit,"5,50,000.00 Cr",\n'
+        '05/04/2026 14:20:30,WATER TANKER,R2,-4250.50,DR,"5,45,749.50 Cr",\n',
+        encoding="utf-8",
+    )
+    assert is_bank_statement_spreadsheet(tricky_csv) is True
+    res = GenericBankTabularParser().parse(tricky_csv)
+    assert res.balance_verified is True
+    assert res.opening_balance_paise == 50000000
+    assert res.closing_balance_paise == 54574950
+    assert res.transactions[0].credit_paise == 5000000
+    assert res.transactions[1].debit_paise == 425050
+
+    # 2. Multi-column metadata preamble above unrecognized header row picks real header row
+    preamble_csv = tmp_path / "Preamble_Weird.csv"
+    preamble_csv.write_text(
+        "Bank Name,Canara Bank,Branch,Whitefield\n"
+        "PostDt,Memo,Outflow,Inflow,EndBal\n"
+        "2026-04-01,Maintenance,0,10000,60000\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(UnrecognizedBankFormatError) as exc_info:
+        GenericBankTabularParser().parse(preamble_csv)
+    assert exc_info.value.headers == ["PostDt", "Memo", "Outflow", "Inflow", "EndBal"]
+
+    # 3. Legacy ICICI content_key re-import does NOT duplicate historical transactions
+    conn = init_db(tmp_path / "legacy.db")
+    soc_id = conn.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi RWA", "FY 2026-27", str(tmp_path)),
+    ).lastrowid
+    acc_id = conn.execute(
+        "INSERT INTO bank_accounts (society_id, account_no, account_name, fund_type, bank_name) VALUES (?, ?, ?, 'OPERATING', 'ICICI Bank')",
+        (soc_id, "004701099001", "SANVI OPERATING"),
+    ).lastrowid
+    legacy_ckey = content_hash(soc_id, "004701099001", "2026-04-05", "S1002", 9455900, 0, 65544100)
+    conn.execute(
+        """
+        INSERT INTO bank_transactions (
+            account_id, content_key, sno, txn_date, txn_id, cheque_no, narration,
+            debit_paise, credit_paise, running_balance_paise, source_file, source_page, month_key
+        ) VALUES (?, ?, 1, '2026-04-05', 'S1002', '', 'NEFT-BESCOM', 9455900, 0, 65544100, 'icici.pdf', 1, '2026-04')
+        """,
+        (acc_id, legacy_ckey),
+    )
+    conn.commit()
+
+    icici_res = BankStatementResult(
+        account=ParsedAccountMeta("004701099001", "SANVI OPERATING", "OPERATING", "ICICI Bank"),
+        transactions=[ParsedBankTxn(1, "S1002", "2026-04-05", "", "NEFT-BESCOM", 9455900, 0, 65544100, 1)],
+        opening_balance_paise=75000000,
+        closing_balance_paise=65544100,
+        total_debits_paise=9455900,
+        total_credits_paise=0,
+        balance_verified=True,
+        variance_paise=0,
+        source_file="icici.pdf",
+    )
+    upsert_bank_statement_result(conn, soc_id, icici_res)
+    cnt = conn.execute("SELECT COUNT(*) FROM bank_transactions WHERE account_id = ?", (acc_id,)).fetchone()[0]
+    assert cnt == 1
+    conn.close()

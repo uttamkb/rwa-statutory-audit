@@ -116,7 +116,7 @@ class GDriveSyncRequest(BaseModel):
     include_source_files: bool = True
 
 
-def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
+def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = None) -> dict[str, Any]:
     bank_pdfs: list[str] = []
     trackers: list[str] = []
     bills_dir: str | None = None
@@ -141,8 +141,8 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
             ext = p.suffix.lower()
             if ext == ".pdf" and can_parse_bank_pdf(p):
                 bank_pdfs.append(str(p))
-            elif ext in {".xlsx", ".csv"} and not p.name.startswith("~$") and not p.name.startswith("Statutory_Audit_Pack_"):
-                if is_bank_statement_spreadsheet(p):
+            elif ext in {".xlsx", ".xlsm", ".csv"} and not p.name.startswith("~$") and not p.name.startswith("Statutory_Audit_Pack_"):
+                if is_bank_statement_spreadsheet(p, saved_signatures=saved_signatures):
                     bank_pdfs.append(str(p))
                 else:
                     trackers.append(str(p))
@@ -160,7 +160,7 @@ def _detect_workspace_files(ws_dir: Path) -> dict[str, Any]:
                 continue
             if ext == ".pdf" and can_parse_bank_pdf(p):
                 bank_pdfs.append(str(p))
-            elif ext in {".xlsx", ".csv"}:
+            elif ext in {".xlsx", ".xlsm", ".csv"}:
                 bank_pdfs.append(str(p))
     if (ws_dir / "register").is_dir():
         for p in sorted((ws_dir / "register").iterdir()):
@@ -285,7 +285,14 @@ def create_app(
             )
             conn.commit()
             soc = conn.execute("SELECT * FROM societies WHERE workspace_dir = ?", (str(ws_dir),)).fetchone()
-            detected = _detect_workspace_files(ws_dir)
+            saved_sigs = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT header_signature FROM bank_csv_profiles WHERE society_id = ?",
+                    (soc["id"],),
+                )
+            }
+            detected = _detect_workspace_files(ws_dir, saved_signatures=saved_sigs)
             return {
                 "society_id": soc["id"],
                 "society": dict(soc),
@@ -297,7 +304,14 @@ def create_app(
         with db_lock:
             soc = _get_society(society_id)
             ws_dir = Path(soc["workspace_dir"])
-            detected = _detect_workspace_files(ws_dir)
+            saved_sigs = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT header_signature FROM bank_csv_profiles WHERE society_id = ?",
+                    (society_id,),
+                )
+            }
+            detected = _detect_workspace_files(ws_dir, saved_signatures=saved_sigs)
 
             pdf_list = req.bank_pdf_paths if req.bank_pdf_paths else detected["bank_pdfs"]
             tracker_list = req.tracker_paths if req.tracker_paths else detected["trackers"]

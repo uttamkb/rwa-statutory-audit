@@ -744,14 +744,15 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
           {hasUnmappedBank && (
             <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3 text-xs">
               <div className="font-semibold text-amber-950">
-                1-Time Column Mapping Required ({importRes.unmapped_bank_files.length} bank file)
+                1-Time Column Mapping Required ({importRes.unmapped_bank_files.length} bank file(s))
               </div>
               <p className="text-slate-700">
-                Map these column headers once — the app remembers this bank format for all future
-                imports.
+                Map either Debit + Credit columns or single Amount + Dr/Cr columns once — the app
+                remembers this bank format for all future imports.
               </p>
               {importRes.unmapped_bank_files.map((u: any) => {
                 const cfg = csvMaps[u.header_signature] || {};
+                const nonEmptyHeaders = (u.headers || []).filter((h: string) => Boolean(h?.trim()));
                 const setField = (k: string, v: string) =>
                   setCsvMaps((prev) => ({
                     ...prev,
@@ -759,10 +760,15 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                   }));
                 return (
                   <div
-                    key={u.header_signature}
+                    key={u.file_path || u.header_signature}
                     className="bg-white border border-amber-200 rounded-lg p-3.5 space-y-3"
                   >
                     <div className="font-mono font-semibold text-slate-900">{u.file_name}</div>
+                    {u.sample_rows && u.sample_rows.length > 0 && (
+                      <div className="text-[11px] font-mono text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded border border-slate-200 truncate">
+                        Sample row: {u.sample_rows[0].filter(Boolean).slice(0, 6).join(" | ")}
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         aria-label={`Bank Name for ${u.file_name}`}
@@ -788,12 +794,14 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                         <option value="CORPUS">CORPUS Account</option>
                       </select>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {[
                         ["date_col", "Date *"],
                         ["narration_col", "Narration"],
                         ["debit_col", "Debit / Outflow"],
                         ["credit_col", "Credit / Inflow"],
+                        ["amount_col", "Amount (1-col)"],
+                        ["drcr_col", "Dr / Cr (1-col)"],
                         ["balance_col", "Balance"],
                       ].map(([fieldKey, label]) => (
                         <label key={fieldKey} className="block text-[11px] font-medium text-slate-700">
@@ -804,7 +812,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                             className="mt-0.5 w-full px-2 py-1 border border-slate-300 rounded text-xs bg-white"
                           >
                             <option value="">-- Select --</option>
-                            {u.headers.map((h: string) => (
+                            {nonEmptyHeaders.map((h: string) => (
                               <option key={h} value={h}>
                                 {h}
                               </option>

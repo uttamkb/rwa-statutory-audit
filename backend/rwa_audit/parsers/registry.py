@@ -41,8 +41,18 @@ _BANK_HEADER_SIGNALS = {
     "cheque number",
     "value dt",
     "value date",
+    "transaction date",
+    "txn date",
+    "tran date",
+    "ref no",
+    "ref no.",
     "dr/cr",
+    "dr / cr",
     "cr/dr",
+    "cr / dr",
+    "txn type",
+    "transaction type",
+    "d/c",
 }
 
 _EXPENSE_TRACKER_SIGNALS = {
@@ -81,17 +91,23 @@ def _scan_first_rows(file_path: Path, max_rows: int = 35) -> list[list[str]]:
     return rows
 
 
-def is_bank_statement_spreadsheet(file_path: Path) -> bool:
+def is_bank_statement_spreadsheet(
+    file_path: Path, saved_signatures: set[str] | None = None
+) -> bool:
     """Distinguish a bank statement .csv/.xlsx from an Expense Tracker spreadsheet."""
     file_path = Path(file_path)
     if file_path.suffix.lower() not in {".csv", ".xlsx", ".xlsm"}:
         return False
     try:
-        rows = _scan_first_rows(file_path, max_rows=35)
+        rows = _scan_first_rows(file_path, max_rows=40)
     except Exception:
         return False
 
     for row in rows:
+        if saved_signatures:
+            sig = content_hash(*[c.lower().strip() for c in row])
+            if sig in saved_signatures:
+                return True
         norm_cells = {c.lower().strip() for c in row if c and c.strip()}
         if len(norm_cells) < 3:
             continue
@@ -102,13 +118,30 @@ def is_bank_statement_spreadsheet(file_path: Path) -> bool:
             1
             for c in norm_cells
             if c in _BANK_HEADER_SIGNALS
-            or any(k in c for k in ("withdrawal", "closing balance", "running balance", "narration", "transaction remarks"))
+            or any(
+                k in c
+                for k in (
+                    "withdrawal",
+                    "closing balance",
+                    "running balance",
+                    "narration",
+                    "transaction remarks",
+                    "dr/cr",
+                    "dr / cr",
+                    "cr/dr",
+                    "cr / dr",
+                    "debit",
+                    "credit",
+                    "deposit",
+                    "particular",
+                )
+            )
         )
         has_date = any("date" in c or c in {"dt", "value dt"} for c in norm_cells)
         has_money = any(
             k in c
             for c in norm_cells
-            for k in ("debit", "credit", "withdrawal", "deposit", "balance", "dr/cr", "cr/dr", "amount")
+            for k in ("debit", "credit", "withdrawal", "deposit", "balance", "dr/cr", "dr / cr", "cr/dr", "amount")
         )
         if has_date and has_money and bank_hits >= 2:
             return True
@@ -197,6 +230,23 @@ def upsert_bank_statement_result(
         occ = seen_counts.get(base_sig, 0) + 1
         seen_counts[base_sig] = occ
         ckey = content_hash(base_sig, occ)
+        # Preserve backwards compatibility with pre-Phase-3 ICICI content_key to avoid duplicates on re-scan
+        if result.account.bank_name == "ICICI Bank" and occ == 1:
+            legacy_ckey = content_hash(
+                society_id,
+                result.account.account_no,
+                txn.txn_date,
+                txn.txn_id,
+                txn.debit_paise,
+                txn.credit_paise,
+                txn.running_balance_paise,
+            )
+            has_legacy = conn.execute(
+                "SELECT 1 FROM bank_transactions WHERE account_id = ? AND content_key = ?",
+                (account_id, legacy_ckey),
+            ).fetchone()
+            if has_legacy:
+                ckey = legacy_ckey
         conn.execute(
             """
             INSERT INTO bank_transactions (

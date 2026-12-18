@@ -110,6 +110,10 @@ def save_bank_csv_profile(
     has_single = bool(mapping.get("amount_col") and mapping.get("drcr_col"))
     if not (has_split or has_single):
         raise ValueError("Provide either (debit_col + credit_col) or (amount_col + drcr_col)")
+    if has_split and mapping["debit_col"] == mapping["credit_col"]:
+        raise ValueError("debit_col and credit_col must be different columns")
+    if has_single and mapping["amount_col"] == mapping["drcr_col"]:
+        raise ValueError("amount_col and drcr_col must be different columns")
 
     conn.execute(
         """
@@ -159,9 +163,19 @@ def _parse_any_date(val: Any) -> str | None:
         return val.strftime("%Y-%m-%d")
     if isinstance(val, date):
         return val.strftime("%Y-%m-%d")
+    if isinstance(val, (int, float)) and 20000 <= float(val) <= 80000:
+        from datetime import timedelta
+
+        base = date(1899, 12, 30)
+        return (base + timedelta(days=int(val))).strftime("%Y-%m-%d")
     raw = re.sub(r"\s+", " ", str(val or "").strip())
     if not raw:
         return None
+    # Strip trailing time components (e.g. "05/04/2026 11:23:45" or "2026-04-05T11:23:45")
+    if "T" in raw and len(raw.split("T", 1)[0]) >= 8:
+        raw = raw.split("T", 1)[0].strip()
+    elif re.search(r"\s+\d{1,2}:\d{2}(:\d{2})?(\s*[AP]M)?$", raw, re.IGNORECASE):
+        raw = re.sub(r"\s+\d{1,2}:\d{2}(:\d{2})?(\s*[AP]M)?$", "", raw, flags=re.IGNORECASE).strip()
     for fmt in (
         "%Y-%m-%d",
         "%d/%m/%Y",
@@ -183,6 +197,29 @@ def _parse_any_date(val: Any) -> str | None:
     return None
 
 
+def _parse_bank_amount_paise(val: Any, allow_signed_dr_cr: bool = False) -> int:
+    """Parse bank cell amounts tolerating Rs./INR prefixes and trailing Cr/Dr suffixes."""
+    if val is None:
+        return 0
+    if isinstance(val, (int, float)):
+        return to_paise(val)
+    raw = str(val).strip()
+    if not raw or raw in {"-", "--", "NA", "N/A"}:
+        return 0
+    is_dr = False
+    m_suffix = re.search(r"\b(cr|dr)\.?$", raw, re.IGNORECASE)
+    if m_suffix:
+        is_dr = m_suffix.group(1).lower() == "dr"
+        raw = raw[: m_suffix.start()].strip()
+    raw = re.sub(r"^(?:inr|rs\.?|₹)\s*", "", raw, flags=re.IGNORECASE).strip()
+    if not raw:
+        return 0
+    paise = to_paise(raw)
+    if allow_signed_dr_cr and is_dr and paise > 0:
+        return -paise
+    return paise
+
+
 def _detect_bank_name(preamble_text: str, filename: str) -> str:
     combined = f"{preamble_text} {filename}".lower()
     for token, label in _BANK_PATTERNS:
@@ -191,18 +228,24 @@ def _detect_bank_name(preamble_text: str, filename: str) -> str:
     return "Bank"
 
 
-def _detect_account_no(preamble_rows: list[list[Any]], filename: str) -> str:
+def _detect_preamble_account_no(preamble_rows: list[list[Any]]) -> str:
     for row in preamble_rows:
         cells = [str(c or "").strip() for c in row if str(c or "").strip()]
         joined = " ".join(cells)
         m = _ACCT_NO_RE.search(joined)
         if m:
             return m.group(1).strip()
-        # Handle two-cell key/value rows like ["Account No", "50100999888777"]
         if len(cells) >= 2 and re.search(r"account\s*(?:no|number)|a/c", cells[0], re.I):
             digits = re.sub(r"[^A-Za-z0-9]", "", cells[1])
             if len(digits) >= 6:
                 return digits[:22]
+    return ""
+
+
+def _detect_account_no(preamble_rows: list[list[Any]], filename: str) -> str:
+    explicit = _detect_preamble_account_no(preamble_rows)
+    if explicit:
+        return explicit
     m_fn = re.search(r"(\d{9,18})", filename)
     if m_fn:
         return m_fn.group(1)
@@ -304,15 +347,27 @@ class GenericBankTabularParser(BankParser):
                 break
 
         if header_idx is None or mapping is None:
-            # Find the first table-like row (>= 3 non-empty cells) to present to the 1-time Column Mapper UI
+            # Prefer the header row immediately preceding rows that contain parseable dates
             cand_idx = 0
             cand_headers: list[str] = []
             for idx, row in enumerate(all_rows[:40]):
                 str_cells = [str(c or "").strip() for c in row]
-                if len([c for c in str_cells if c]) >= 3:
+                if len([c for c in str_cells if c]) < 3:
+                    continue
+                next_row = all_rows[idx + 1] if idx + 1 < len(all_rows) else []
+                next_has_date = any(_parse_any_date(c) is not None for c in next_row)
+                curr_has_date = any(_parse_any_date(c) is not None for c in row)
+                if next_has_date and not curr_has_date:
                     cand_idx = idx
                     cand_headers = str_cells
                     break
+            if not cand_headers:
+                for idx, row in enumerate(all_rows[:40]):
+                    str_cells = [str(c or "").strip() for c in row]
+                    if len([c for c in str_cells if c]) >= 3:
+                        cand_idx = idx
+                        cand_headers = str_cells
+                        break
             samples = [
                 [str(c or "").strip() for c in r]
                 for r in all_rows[cand_idx + 1 : cand_idx + 5]
@@ -325,18 +380,23 @@ class GenericBankTabularParser(BankParser):
                 sample_rows=samples,
             )
 
-        col_idx = {h: i for i, h in enumerate(headers)}
+        # Ignore empty header cells (e.g. trailing commas) so omitted optional mappings stay None
+        col_idx = {h: i for i, h in enumerate(headers) if h}
         preamble_rows = all_rows[:header_idx]
         preamble_text = " ".join(str(c or "") for r in preamble_rows for c in r)
 
+        def _opt_col(key: str) -> int | None:
+            name = mapping.get(key)
+            return col_idx.get(name) if name else None
+
         date_i = col_idx[mapping["date_col"]]
-        narr_i = col_idx.get(mapping.get("narration_col", ""))
-        ref_i = col_idx.get(mapping.get("ref_col", ""))
-        debit_i = col_idx.get(mapping.get("debit_col", ""))
-        credit_i = col_idx.get(mapping.get("credit_col", ""))
-        amount_i = col_idx.get(mapping.get("amount_col", ""))
-        drcr_i = col_idx.get(mapping.get("drcr_col", ""))
-        bal_i = col_idx.get(mapping.get("balance_col", ""))
+        narr_i = _opt_col("narration_col")
+        ref_i = _opt_col("ref_col")
+        debit_i = _opt_col("debit_col")
+        credit_i = _opt_col("credit_col")
+        amount_i = _opt_col("amount_col")
+        drcr_i = _opt_col("drcr_col")
+        bal_i = _opt_col("balance_col")
 
         txns: list[ParsedBankTxn] = []
         sno = 0
@@ -354,12 +414,12 @@ class GenericBankTabularParser(BankParser):
             ref_no = re.sub(r"\s+", " ", str(_cell(ref_i) or "")).strip()
 
             if debit_i is not None and credit_i is not None:
-                debit_paise = to_paise(_cell(debit_i))
-                credit_paise = to_paise(_cell(credit_i))
+                debit_paise = abs(_parse_bank_amount_paise(_cell(debit_i)))
+                credit_paise = abs(_parse_bank_amount_paise(_cell(credit_i)))
             else:
-                amt = to_paise(_cell(amount_i))
+                amt = abs(_parse_bank_amount_paise(_cell(amount_i)))
                 drcr = str(_cell(drcr_i) or "").strip().lower()
-                if drcr.startswith("c") or "credit" in drcr:
+                if drcr.startswith("c") or "credit" in drcr or "deposit" in drcr:
                     debit_paise, credit_paise = 0, amt
                 else:
                     debit_paise, credit_paise = amt, 0
@@ -367,7 +427,7 @@ class GenericBankTabularParser(BankParser):
             if debit_paise == 0 and credit_paise == 0:
                 continue
 
-            bal_paise = to_paise(_cell(bal_i)) if bal_i is not None else 0
+            bal_paise = _parse_bank_amount_paise(_cell(bal_i), allow_signed_dr_cr=True) if bal_i is not None else 0
             sno += 1
             txns.append(
                 ParsedBankTxn(
@@ -401,10 +461,11 @@ class GenericBankTabularParser(BankParser):
             if (saved_profile and saved_profile.get("bank_name"))
             else _detect_bank_name(preamble_text, file_path.name)
         )
+        explicit_acct = _detect_preamble_account_no(preamble_rows)
         account_no = (
-            saved_profile["account_no"]
-            if (saved_profile and saved_profile.get("account_no"))
-            else _detect_account_no(preamble_rows, file_path.name)
+            explicit_acct
+            or (saved_profile["account_no"] if (saved_profile and saved_profile.get("account_no")) else "")
+            or _detect_account_no(preamble_rows, file_path.name)
         )
         if saved_profile and saved_profile.get("fund_type"):
             fund_type = saved_profile["fund_type"]

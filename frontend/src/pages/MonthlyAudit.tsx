@@ -350,9 +350,10 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   <span>Inflows: {formatInrFromPaise(a.month_credits_paise || 0)}</span>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => handleToggleAccountFund(a.id, a.fund_type)}
                     title="Switch between Operating and Corpus fund to re-check Fund Separation controls"
-                    className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                   >
                     Switch to {a.fund_type === "CORPUS" ? "Operating" : "Corpus"}
                   </button>
