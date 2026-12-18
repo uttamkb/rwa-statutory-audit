@@ -1,0 +1,93 @@
+<template>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      font-family: "Outfit", sans-serif;
+    }
+    .ov2-bar {
+      position: absolute;
+      left: 196px;
+      bottom: 64px;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 2px solid #10b981;
+      border-radius: 10px;
+      padding: 18px 28px;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.24);
+      max-width: 1520px;
+    }
+    .ov2-title {
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: #f8fafc;
+    }
+    .ov2-mono {
+      font-family: "IBM Plex Mono", monospace;
+      color: #34d399;
+      font-weight: 700;
+    }
+  </style>
+
+  <div id="root" data-composition-id="overlay-scene2" data-width="1920" data-height="1080">
+    <div id="ov2-clip-a" class="clip" data-start="0.15" data-duration="3.0" data-track-index="0">
+      <div id="ov2-card-a" class="ov2-bar">
+        <p class="ov2-title">
+          ICICI PDFs verified to <span class="ov2-mono">₹0.00</span> variance
+        </p>
+      </div>
+    </div>
+
+    <div id="ov2-clip-b" class="clip" data-start="3.25" data-duration="3.15" data-track-index="0">
+      <div id="ov2-card-b" class="ov2-bar">
+        <p class="ov2-title">
+          Flags Corpus misuse &amp; <span class="ov2-mono">≥ ₹25,000</span> gaps
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+
+      tl.fromTo(
+        "#ov2-card-a",
+        { opacity: 0, x: -28 },
+        { opacity: 1, x: 0, duration: 0.28, ease: "expo.out" },
+        0.15
+      );
+      tl.fromTo(
+        "#ov2-card-a",
+        { opacity: 1, x: 0 },
+        { opacity: 0, x: 20, duration: 0.18, ease: "power2.in", immediateRender: false },
+        2.95
+      );
+
+      tl.fromTo(
+        "#ov2-card-b",
+        { opacity: 0, x: -28 },
+        { opacity: 1, x: 0, duration: 0.28, ease: "expo.out" },
+        3.25
+      );
+      tl.fromTo(
+        "#ov2-card-b",
+        { opacity: 1, y: 0 },
+        { opacity: 0, y: 16, duration: 0.2, ease: "power2.in", immediateRender: false },
+        6.18
+      );
+
+      tl.seek(0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["overlay-scene2"] = tl;
+    })();
+  </script>
+</template>

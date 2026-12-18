@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "workflow",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/candidate.json",
+    "sha256": "eb648e78455802b8697727f5c1246ef29296f77e7ff778c5dfeefb1809c58f5b",
+    "bytes": 11558
+  },
+  "artifact": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.html",
+    "sha256": "696fca085fc79751aa51e153ca75dd3faf3c2bf7b2ef33cdb929c833ab813a8e",
+    "bytes": 964622
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/review-2/user-setup-guide.finalize.json",
+    "summaryReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/review-2/user-setup-guide.finalize-summary.json",
+    "browserCheckReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/review-2/user-setup-guide.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.5",
+    "availableVersion": "3.3.5",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-16T10:47:17.932Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2566,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

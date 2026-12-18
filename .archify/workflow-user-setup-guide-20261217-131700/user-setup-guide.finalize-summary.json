@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "workflow",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/candidate.json",
+    "sha256": "eb648e78455802b8697727f5c1246ef29296f77e7ff778c5dfeefb1809c58f5b",
+    "bytes": 11558
+  },
+  "artifact": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.html",
+    "sha256": "696fca085fc79751aa51e153ca75dd3faf3c2bf7b2ef33cdb929c833ab813a8e",
+    "bytes": 964622
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "fail"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[1217/132101.440031:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[1217/132101.441742:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[1217/132101.442167:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.12.1, libuv 1.53.0, darwin; pid=31647, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.finalize.json",
+    "summaryReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.finalize-summary.json",
+    "browserCheckReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/workflow-user-setup-guide-20261217-131700/user-setup-guide.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.5",
+    "availableVersion": "3.3.5",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-16T10:47:17.932Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 1607,
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  }
+}

@@ -1,0 +1,183 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id":"brandName","type":"string","label":"Brand Name","default":"RWA Statutory Audit"},
+    {"id":"tagline","type":"string","label":"Closing Tagline","default":"Every bank rupee reconciled, vouched & CA-ready — 100% offline."},
+    {"id":"platformLine","type":"string","label":"Platforms","default":"MACOS · WINDOWS · SOCIETY GOOGLE DRIVE"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --bg: #f1f5f9;
+        --fg: #0f172a;
+        --surface: #ffffff;
+        --border: #94a3b8;
+        --brand: #10b981;
+        --accent: #1d4ed8;
+        --muted: #94a3b8;
+        --font-display: "Outfit", sans-serif;
+        --font-body: "Outfit", sans-serif;
+        --font-mono: "IBM Plex Mono", monospace;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0f172a;
+        font-family: var(--font-body);
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+      }
+      .bg-plate {
+        position: absolute;
+        inset: 0;
+        background: #f1f5f9;
+        z-index: 0;
+      }
+      #logo-brand-close {
+        --bg: #0f172a;
+        --fg: #f8fafc;
+        --brand: #10b981;
+        --muted: #94a3b8;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="30"
+      data-fps="30"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="bg-plate"></div>
+
+      <!-- Scene 1 [0.0s - 4.5s]: Hook & ₹0.00 Statutory Proof -->
+      <div
+        id="scene1-hook"
+        class="clip"
+        data-composition-id="scene1-hook"
+        data-composition-src="compositions/scene1-hook.html"
+        data-start="0"
+        data-duration="4.5"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-beat="hook"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 1;"
+      ></div>
+
+      <!-- Scene 2 [4.5s - 11.0s]: Registry browser-device-stage (Workspace Verified -> Audit Controls swap) -->
+      <div
+        id="browser-device-stage"
+        class="clip"
+        data-composition-id="browser-device-stage"
+        data-composition-src="compositions/components/browser-device-stage.html"
+        data-variable-values='{"chrome":"window","title":"RWA Statutory Audit — Offline Local Engine","swap_at":2.6,"accent":"green","exit":"none"}'
+        data-start="4.5"
+        data-duration="6.5"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-beat="workspace-and-controls"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 2;"
+      ></div>
+
+      <!-- Scene 2 Lower-Third Overlay [4.5s - 11.0s] on Lane 1 -->
+      <div
+        id="overlay-scene2"
+        class="clip"
+        data-composition-id="overlay-scene2"
+        data-composition-src="compositions/overlay-scene2.html"
+        data-start="4.5"
+        data-duration="6.5"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 3;"
+      ></div>
+
+      <!-- Scene 3 [11.0s - 19.0s]: Live App Action — Daily Expense Logger + Receipt VCH-2026-06-001 -->
+      <div
+        id="scene3-live-action"
+        class="clip"
+        data-composition-id="scene3-live-action"
+        data-composition-src="compositions/scene3-live-action.html"
+        data-start="11"
+        data-duration="8"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-beat="live-expense-logger"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 4;"
+      ></div>
+
+      <!-- Scene 4 [19.0s - 25.2s]: Payoff (0 Unrecorded + Paid Invoice) -> Iris Reveal to 8-Tab Pack & Drive -->
+      <div
+        id="scene4-payoff-pack"
+        class="clip"
+        data-composition-id="scene4-payoff-pack"
+        data-composition-src="compositions/scene4-payoff-pack.html"
+        data-start="19"
+        data-duration="6.2"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-beat="reconciled-payoff-and-pack"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 5;"
+      ></div>
+
+      <!-- Scene 5 [25.2s - 30.0s]: Registry logo-brand-close Identity End Card -->
+      <div
+        id="logo-brand-close"
+        class="clip"
+        data-composition-id="logo-brand-close"
+        data-composition-src="compositions/components/logo-brand-close.html"
+        data-variable-values='{"wordmark":"RWA Statutory Audit","tagline":"Every bank rupee reconciled, vouched & CA-ready — 100% offline.","url":"MACOS · WINDOWS · SOCIETY GOOGLE DRIVE","accent":"green","exit":"none"}'
+        data-start="25.2"
+        data-duration="4.8"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-beat="brand-close"
+        data-width="1920"
+        data-height="1080"
+        style="z-index: 6;"
+      ></div>
+    </div>
+
+    <!-- Document-level slots consumed by the installed browser-device-stage registry component -->
+    <template data-slot="browser-device-stage-screen">
+      <img src="assets/screen-workspace.png" alt="RWA Audit Workspace Verified 0.00" />
+    </template>
+    <template data-slot="browser-device-stage-screen-b">
+      <img src="assets/screen-findings.png" alt="RWA Statutory Controls & Findings" />
+    </template>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

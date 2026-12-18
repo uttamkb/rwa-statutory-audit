@@ -1,0 +1,528 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-12-17T08:05:47.208Z",
+  "specification": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.candidate.json",
+    "sha256": "b88b8da6e057e8051326a6bfe665e8154b70ea4a4c015f91561d032f2a9a84ae",
+    "bytes": 8797
+  },
+  "artifact": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+    "sha256": "595082833933d5185d6cdba43874799f7e5e4d9c91e1b72f0f9b347a720c94a5",
+    "bytes": 968393
+  },
+  "stages": {
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/opt/homebrew/Cellar/node/26.12.1/bin/node",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.candidate.json",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "b88b8da6e057e8051326a6bfe665e8154b70ea4a4c015f91561d032f2a9a84ae",
+          "bytes": 8797
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 5902,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.12.1/bin/node",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.agents/skills/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.candidate.json",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "5955ea98-17f3-43d4-8817-76a285208762",
+        "ok": true,
+        "command": "deliver",
+        "type": "architecture",
+        "input": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.candidate.json",
+        "output": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+        "specification": {
+          "sha256": "b88b8da6e057e8051326a6bfe665e8154b70ea4a4c015f91561d032f2a9a84ae",
+          "bytes": 8797
+        },
+        "artifact": {
+          "sha256": "595082833933d5185d6cdba43874799f7e5e4d9c91e1b72f0f9b347a720c94a5",
+          "bytes": 968393
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 264,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.12.1/bin/node",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.agents/skills/archify/bin/archify.mjs",
+        "check",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+        "artifact": {
+          "sha256": "595082833933d5185d6cdba43874799f7e5e4d9c91e1b72f0f9b347a720c94a5",
+          "bytes": 968393
+        },
+        "checks": [
+          {
+            "name": "single_svg",
+            "ok": true,
+            "details": [
+              "found 1 <svg> block(s)"
+            ]
+          },
+          {
+            "name": "finite_svg",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "orthogonal_arrows",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "label_route_clearance",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_crossings",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_corridors",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "container_border_runs",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "route_rhythm",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "legend_clearance",
+            "ok": true,
+            "details": []
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "metrics": {
+            "properCrossings": 0,
+            "resolvedCrossovers": 6,
+            "ambiguousCorridors": 0,
+            "arrowheadCollisions": 0,
+            "containerBorderRuns": 0,
+            "labelRouteClearanceIssues": 0,
+            "labelCanvasOverflowIssues": 0,
+            "minLabelRouteClearance": 6.2,
+            "desktopReadabilityIssues": 0,
+            "viewportHeightIssues": 0,
+            "minProjectedNodeTextPx": 6.569858712715856,
+            "maxBends": 5,
+            "routesOverSuggestedBends": 2,
+            "maxStretch": 1.427,
+            "routesOverSuggestedStretch": 1,
+            "minSegmentPx": 15.9,
+            "minInteriorSegmentPx": 57.5,
+            "shortSegmentCount": 1,
+            "shortEndpointSegmentCount": 1,
+            "shortInteriorSegmentCount": 0,
+            "microSegmentCount": 0
+          },
+          "suggestedLimits": {
+            "bendsPerRelationship": 2,
+            "stretch": 1.35,
+            "segmentPx": 16,
+            "microSegmentPx": 8
+          },
+          "routeReview": {
+            "crossings": [
+              {
+                "left": {
+                  "id": "electron-oauth",
+                  "from": "electron_main",
+                  "to": "google_oauth",
+                  "label": "OAuth PKCE",
+                  "collectionIndex": 1,
+                  "artifactIndex": 2
+                },
+                "right": {
+                  "id": "ui-calls-api",
+                  "from": "react_ui",
+                  "to": "fastapi_sidecar",
+                  "label": "REST HTTP",
+                  "collectionIndex": 3,
+                  "artifactIndex": 4
+                },
+                "point": [
+                  296,
+                  424.05
+                ]
+              },
+              {
+                "left": {
+                  "id": "sync-pulls-gdrive",
+                  "from": "gdrive_sync",
+                  "to": "gdrive_api",
+                  "label": "HTTPS delta sync",
+                  "collectionIndex": 5,
+                  "artifactIndex": 6
+                },
+                "right": {
+                  "id": "sync-saves-cursor",
+                  "from": "gdrive_sync",
+                  "to": "sqlite_db",
+                  "label": "sync cursors",
+                  "collectionIndex": 7,
+                  "artifactIndex": 8
+                },
+                "point": [
+                  674.75,
+                  690
+                ],
+                "sharedNode": "gdrive_sync"
+              },
+              {
+                "left": {
+                  "id": "sync-pulls-gdrive",
+                  "from": "gdrive_sync",
+                  "to": "gdrive_api",
+                  "label": "HTTPS delta sync",
+                  "collectionIndex": 5,
+                  "artifactIndex": 6
+                },
+                "right": {
+                  "id": "parsers-read-mirror",
+                  "from": "parsers",
+                  "to": "local_mirror",
+                  "label": "read-only scan",
+                  "collectionIndex": 9,
+                  "artifactIndex": 10
+                },
+                "point": [
+                  448,
+                  654
+                ]
+              },
+              {
+                "left": {
+                  "id": "sync-saves-cursor",
+                  "from": "gdrive_sync",
+                  "to": "sqlite_db",
+                  "label": "sync cursors",
+                  "collectionIndex": 7,
+                  "artifactIndex": 8
+                },
+                "right": {
+                  "id": "parsers-read-mirror",
+                  "from": "parsers",
+                  "to": "local_mirror",
+                  "label": "read-only scan",
+                  "collectionIndex": 9,
+                  "artifactIndex": 10
+                },
+                "point": [
+                  448,
+                  690
+                ]
+              },
+              {
+                "left": {
+                  "id": "api-calls-parsers",
+                  "from": "fastapi_sidecar",
+                  "to": "parsers",
+                  "label": "incremental import",
+                  "collectionIndex": 8,
+                  "artifactIndex": 9
+                },
+                "right": {
+                  "id": "sync-uploads-pack",
+                  "from": "audit_output",
+                  "to": "gdrive_sync",
+                  "label": "optional upload",
+                  "collectionIndex": 14,
+                  "artifactIndex": 15
+                },
+                "point": [
+                  522,
+                  542
+                ]
+              },
+              {
+                "left": {
+                  "id": "api-runs-engine",
+                  "from": "fastapi_sidecar",
+                  "to": "audit_engine",
+                  "label": "reconcile delta",
+                  "collectionIndex": 10,
+                  "artifactIndex": 11
+                },
+                "right": {
+                  "id": "sync-uploads-pack",
+                  "from": "audit_output",
+                  "to": "gdrive_sync",
+                  "label": "optional upload",
+                  "collectionIndex": 14,
+                  "artifactIndex": 15
+                },
+                "point": [
+                  752,
+                  542
+                ]
+              }
+            ],
+            "detours": [
+              {
+                "relationship": {
+                  "id": "electron-oauth",
+                  "from": "electron_main",
+                  "to": "google_oauth",
+                  "label": "OAuth PKCE",
+                  "collectionIndex": 1,
+                  "artifactIndex": 2
+                },
+                "bends": 5,
+                "stretch": 1.427
+              },
+              {
+                "relationship": {
+                  "id": "sync-uploads-pack",
+                  "from": "audit_output",
+                  "to": "gdrive_sync",
+                  "label": "optional upload",
+                  "collectionIndex": 14,
+                  "artifactIndex": 15
+                },
+                "bends": 3,
+                "stretch": 1.062
+              }
+            ]
+          },
+          "leadingSpace": {
+            "measured": true,
+            "emptyTopPx": 48,
+            "emptyTopRatio": 0.044,
+            "occupiedTop": 48,
+            "viewBoxTop": 0,
+            "canvasHeight": 1086,
+            "typicalNodeHeight": 72,
+            "reviewSuggested": false
+          },
+          "desktopReadability": {
+            "budgetBasis": "legacy-930",
+            "readerContract": "declared-wide-v1",
+            "availableDiagramWidth": 930,
+            "actualBudgetPx": 930,
+            "limit": "legacy",
+            "requestedTargetPx": 7.5,
+            "requestedTargetMet": false,
+            "hardFloorPx": 6,
+            "hardFloorMet": true,
+            "minimumOwner": {
+              "kind": "boundary",
+              "id": null
+            },
+            "minimumSourceTextPx": 9,
+            "minimumProjectedTextPx": 6.569858712715856,
+            "semanticTextCount": 44
+          },
+          "issues": []
+        },
+        "provenance": "current",
+        "deliveryReceiptId": "5955ea98-17f3-43d4-8817-76a285208762"
+      }
+    },
+    "browser-check": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": 430,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.12.1/bin/node",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.agents/skills/archify/bin/archify.mjs",
+        "browser-check",
+        "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+        "--json",
+        "--require-provenance"
+      ],
+      "execution": "in-process",
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "browser-check",
+        "evidenceKind": "automated-browser",
+        "status": "fail",
+        "visualReview": "not-requested",
+        "provenance": "current",
+        "deliveryReceiptId": "5955ea98-17f3-43d4-8817-76a285208762",
+        "artifact": {
+          "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+          "sha256": "595082833933d5185d6cdba43874799f7e5e4d9c91e1b72f0f9b347a720c94a5",
+          "bytes": 968393
+        },
+        "state": {
+          "detail": "read",
+          "motion": "still"
+        },
+        "chrome": {
+          "status": "available",
+          "executable": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        },
+        "diagnostics": [
+          {
+            "code": "viewer/browser-check-runtime",
+            "severity": "error",
+            "message": "browser-check could not complete its Chrome inspection.",
+            "subject": {
+              "artifact": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html"
+            },
+            "evidence": {
+              "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[1217/133553.570524:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[1217/133553.572229:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[1217/133553.572656:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.12.1, libuv 1.53.0, darwin; pid=35865, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+            },
+            "supportedFixes": [
+              "resolve the reported Chrome inspection error, then rerun browser-check"
+            ]
+          }
+        ],
+        "containment": {
+          "status": "fail",
+          "policy": "fit-or-reader-declared-readable-vertical-scroll",
+          "viewports": []
+        },
+        "themeStates": {
+          "status": "fail",
+          "viewports": []
+        },
+        "readability": {
+          "status": "fail",
+          "minimumProjectedNodeTextPx": 6,
+          "viewports": []
+        },
+        "viewerChrome": {
+          "status": "fail",
+          "viewports": []
+        },
+        "captures": {
+          "status": "not-requested",
+          "screenshots": [],
+          "contactSheet": null
+        },
+        "sidecars": {
+          "receipt": "future-state-gdrive.browser-check.json",
+          "files": []
+        },
+        "error": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[1217/133553.570524:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[1217/133553.572229:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[1217/133553.572656:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.12.1, libuv 1.53.0, darwin; pid=35865, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[1217/133553.570524:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[1217/133553.572229:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[1217/133553.572656:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.12.1, libuv 1.53.0, darwin; pid=35865, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.finalize.json",
+    "summaryReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.finalize-summary.json",
+    "browserCheckReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "browser-check",
+  "finishedAt": "2026-12-17T08:05:53.908Z",
+  "durationMs": 6700,
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.5",
+    "availableVersion": "3.3.5",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-16T10:47:17.932Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  }
+}

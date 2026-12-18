@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.candidate.json",
+    "sha256": "6c69f21a79c5e2cd29e72b9da0ed71363b5dbebffad30ef7a8539ff532f52abb",
+    "bytes": 7071
+  },
+  "artifact": {
+    "path": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.html",
+    "sha256": "0c8eb5ab8b42c3bfcfa04da3ac186387a044517d8b39e15b69b6a875057bbef2",
+    "bytes": 957726
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "fail"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome stderr:\nsandbox_extension_issue_file_to_process failed for /Applications/Google Chrome.app: 1 (Operation not permitted)\n[1217/133544.891557:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\n[1217/133544.893185:ERROR:third_party/crashpad/crashpad/util/file/file_io.cc:103] ReadExactly: expected 8, observed 0\n[1217/133544.893527:ERROR:third_party/crashpad/crashpad/client/crash_report_database_mac.mm:90] stat /Users/uttamkumar_barik/Library/Application Support/Google/Chrome/Crashpad: Operation not permitted (1)\nChrome transport: Node v26.12.1, libuv 1.53.0, darwin; pid=35800, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.finalize.json",
+    "summaryReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.finalize-summary.json",
+    "browserCheckReceipt": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.5",
+    "availableVersion": "3.3.5",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-16T10:47:17.932Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2856,
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  }
+}

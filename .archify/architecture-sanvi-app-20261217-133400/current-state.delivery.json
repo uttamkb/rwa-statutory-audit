@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "fa41497f-f40d-41d5-bd5f-519a78d2d953",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.candidate.json",
+  "output": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/current-state.html",
+  "specification": {
+    "sha256": "6c69f21a79c5e2cd29e72b9da0ed71363b5dbebffad30ef7a8539ff532f52abb",
+    "bytes": 7071
+  },
+  "artifact": {
+    "sha256": "0c8eb5ab8b42c3bfcfa04da3ac186387a044517d8b39e15b69b6a875057bbef2",
+    "bytes": 957726
+  }
+}

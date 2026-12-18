@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "RWA Statutory Audit — Current State Architecture (100% Offline)",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": ".archify/architecture-sanvi-app-20261217-133400/current-state.html"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "auditor",
+      "type": "external",
+      "icon": "person",
+      "label": "Auditor / Treasurer",
+      "sublabel": "macOS or Windows user",
+      "explanation": "Society Manager, Treasurer, or Statutory Auditor running the packaged desktop app locally with zero cloud uploads."
+    },
+    {
+      "id": "electron_main",
+      "type": "frontend",
+      "label": "Electron Main Process",
+      "sublabel": "desktop/main.js · IPC",
+      "tag": "contextIsolation",
+      "explanation": "Spawns the PyInstaller FastAPI sidecar on an ephemeral 127.0.0.1 port, polls /health, exposes desktopBridge (pickFolder, pickFiles, openPath) via preload.js, and loads the UI same-origin."
+    },
+    {
+      "id": "react_ui",
+      "type": "frontend",
+      "label": "React Workbench UI",
+      "sublabel": "Vite · 3 Audit Screens",
+      "tag": "same-origin SPA",
+      "explanation": "Three-screen workbench: 1. Workspace (folder setup & 1-click run), 2. Monthly Audit (5 review tabs + receipt viewer), and 3. Export Pack."
+    },
+    {
+      "id": "fastapi_sidecar",
+      "type": "backend",
+      "label": "FastAPI Local Sidecar",
+      "sublabel": "127.0.0.1:<port> · PyInstaller",
+      "tag": "uvicorn + RLock",
+      "explanation": "Bundled Python backend serving both the REST API (/workspaces, /import, /months, /overrides, /export) and the static React frontend from --static-dir."
+    },
+    {
+      "id": "parsers",
+      "type": "backend",
+      "label": "Document Parsers",
+      "sublabel": "ICICI PDF · Excel · Bills",
+      "explanation": "Auto-detects and parses Corpus & Operating bank statement PDFs (with ₹0.00 running-balance check), Expense Tracker .xlsx/.csv files, and All Bills/ receipt photos & password-protected CC PDFs."
+    },
+    {
+      "id": "audit_engine",
+      "type": "backend",
+      "label": "Reconciliation & Controls",
+      "sublabel": "reconciler · controls · stitcher",
+      "explanation": "Matches bank debits to register rows, detects internal transfers, evaluates RWA statutory controls (completeness, fund separation, ₹25k+ approvals), and stitches cross-month timing differences."
+    },
+    {
+      "id": "exporters",
+      "type": "backend",
+      "label": "Report Exporters",
+      "sublabel": "openpyxl Excel · Markdown",
+      "explanation": "Builds the formatted 8-tab Statutory_Audit_Pack_<FY>.xlsx workbook and Statutory_Audit_Report_<FY>.md management letter."
+    },
+    {
+      "id": "sqlite_db",
+      "type": "database",
+      "label": "Local SQLite DB",
+      "sublabel": "userData/rwa_audit.db",
+      "tag": "persisted state",
+      "explanation": "Stores society configs, imported bank transactions, expense rows, voucher hashes, reconciliation matches, manual auditor overrides, and audit findings locally."
+    },
+    {
+      "id": "local_workspace",
+      "type": "database",
+      "label": "Local FY Folder",
+      "sublabel": "statements/ · register/ · All Bills/",
+      "tag": "read-only inputs",
+      "href": "future-state-gdrive.html",
+      "explanation": "User-managed local folder containing bank PDFs, Expense Tracker spreadsheet, and monthly receipt folders. Strictly read-only. Click to view the Future State Google Drive Sync architecture."
+    },
+    {
+      "id": "audit_output",
+      "type": "database",
+      "label": "Exported Audit Pack",
+      "sublabel": "audit_output/consolidated/",
+      "tag": "8-tab XLSX + MD",
+      "explanation": "Ready-to-share statutory audit pack written inside the workspace folder for the Treasurer and Statutory Auditor."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "User Computer (100% Offline — Zero Cloud Uploads)",
+      "wraps": [
+        "electron_main",
+        "react_ui",
+        "fastapi_sidecar",
+        "parsers",
+        "audit_engine",
+        "exporters",
+        "sqlite_db",
+        "local_workspace",
+        "audit_output"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "Localhost Loopback (127.0.0.1)",
+      "wraps": [
+        "react_ui",
+        "fastapi_sidecar"
+      ]
+    }
+  ],
+  "connections": [
+    { "id": "user-to-ui", "from": "auditor", "to": "react_ui", "label": "audit actions", "variant": "emphasis" },
+    { "id": "user-to-electron", "from": "auditor", "to": "electron_main", "label": "launch / pick folder", "variant": "default" },
+    { "id": "electron-spawns-api", "from": "electron_main", "to": "fastapi_sidecar", "label": "spawn + /health", "variant": "dashed" },
+    { "id": "electron-ipc-ui", "from": "electron_main", "to": "react_ui", "label": "desktopBridge IPC", "variant": "default" },
+    { "id": "ui-calls-api", "from": "react_ui", "to": "fastapi_sidecar", "label": "REST HTTP", "variant": "emphasis" },
+    { "id": "api-calls-parsers", "from": "fastapi_sidecar", "to": "parsers", "label": "detect & import", "variant": "emphasis" },
+    { "id": "parsers-read-workspace", "from": "parsers", "to": "local_workspace", "label": "read-only scan", "variant": "default" },
+    { "id": "api-runs-engine", "from": "fastapi_sidecar", "to": "audit_engine", "label": "reconcile & stitch", "variant": "emphasis" },
+    { "id": "api-calls-exporters", "from": "fastapi_sidecar", "to": "exporters", "label": "generate pack", "variant": "default" },
+    { "id": "engine-uses-db", "from": "audit_engine", "to": "sqlite_db", "label": "SQL read/write", "variant": "default" },
+    { "id": "parsers-write-db", "from": "parsers", "to": "sqlite_db", "label": "store rows", "variant": "dashed" },
+    { "id": "exporters-write-output", "from": "exporters", "to": "audit_output", "label": "write XLSX + MD", "variant": "emphasis" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Desktop & Local Runtime",
+      "items": [
+        "Electron spawns a bundled PyInstaller FastAPI sidecar on a free 127.0.0.1 port",
+        "FastAPI serves the React UI same-origin to avoid CORS and file:// origin issues",
+        "Preload exposes only pickFolder, pickFiles, openPath, and getApiBaseUrl"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Strict Offline & Read-Only Safety",
+      "items": [
+        "Zero external network calls, cloud uploads, or LLM/OCR API fees",
+        "Original statements, Expense Tracker, and All Bills/ photos are never modified",
+        "Click Local FY Folder in the diagram to jump to the Future State (Google Drive Sync)"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Current Manual Limitation",
+      "items": [
+        "Treasurer must manually download bank PDFs, Sheets exports, and bill photos into one local folder",
+        "Re-running after new monthly bills requires manually copying updated files first"
+      ]
+    }
+  ]
+}

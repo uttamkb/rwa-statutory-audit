@@ -1,0 +1,215 @@
+<template>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      font-family: "Outfit", sans-serif;
+    }
+    .s4-ground {
+      position: absolute;
+      inset: 0;
+      background: #f1f5f9;
+    }
+    .s4-stage {
+      position: absolute;
+      inset: 0;
+    }
+    .s4-header {
+      position: absolute;
+      top: 56px;
+      left: 196px;
+      right: 196px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      z-index: 6;
+    }
+    .s4-h2 {
+      font-size: 46px;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: -0.02em;
+    }
+    .s4-pill {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 30px;
+      font-weight: 700;
+      color: #065f46;
+      background: #d1fae5;
+      border: 2px solid #10b981;
+      border-radius: 8px;
+      padding: 8px 18px;
+    }
+    .s4-frame {
+      position: absolute;
+      left: 196px;
+      top: 138px;
+      width: 1528px;
+      height: 874px;
+      background: #ffffff;
+      border: 2px solid #cbd5e1;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 28px 60px rgba(15, 23, 42, 0.16);
+    }
+    .s4-img-wrap {
+      position: absolute;
+      inset: 0;
+      transform-origin: 72% 48%;
+    }
+    .s4-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .s4-iris-layer {
+      position: absolute;
+      inset: 0;
+      background: #f1f5f9;
+      z-index: 8;
+    }
+    .s4-split {
+      position: absolute;
+      left: 156px;
+      right: 156px;
+      top: 148px;
+      bottom: 84px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 32px;
+    }
+    .s4-panel {
+      background: #ffffff;
+      border: 2px solid #cbd5e1;
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 22px 48px rgba(15, 23, 42, 0.14);
+    }
+    .s4-panel-cap {
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 30px;
+      font-weight: 700;
+      padding: 16px 24px;
+      border-bottom: 4px solid #10b981;
+    }
+    .s4-panel-body {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    .s4-dark-flood {
+      position: absolute;
+      inset: 0;
+      background: #0f172a;
+      opacity: 0;
+      z-index: 20;
+      pointer-events: none;
+    }
+  </style>
+
+  <div id="root" data-composition-id="scene4-payoff-pack" data-width="1920" data-height="1080">
+    <div class="s4-ground"></div>
+
+    <div id="s4-clip" class="clip" data-start="0" data-duration="6.2" data-track-index="0">
+      <div id="s4-whip-in" class="s4-stage">
+        <div id="s4-header-a" class="s4-header">
+          <h2 class="s4-h2">Auto-reconciled &amp; receipt-vouched side by side</h2>
+          <span class="s4-pill">0 Unrecorded · ₹0.00 Gap</span>
+        </div>
+        <div class="s4-frame" data-layout-allow-overflow>
+          <div id="s4-payoff-zoom" class="s4-img-wrap">
+            <img class="s4-img" src="assets/screen-reconciled-invoice.png" alt="June Reconciled with Invoice" />
+          </div>
+        </div>
+      </div>
+
+      <div id="s4-iris" class="s4-iris-layer">
+        <div class="s4-header">
+          <h2 class="s4-h2">8-Tab CA Audit Pack &amp; Free Society Google Drive Vault</h2>
+          <span class="s4-pill">0600 Local OAuth</span>
+        </div>
+        <div class="s4-split">
+          <div class="s4-panel">
+            <div class="s4-panel-cap">CA Statutory Pack (.xlsx + Report)</div>
+            <div class="s4-panel-body">
+              <img class="s4-img" src="assets/screen-export.png" alt="Export Pack" />
+            </div>
+          </div>
+          <div class="s4-panel">
+            <div class="s4-panel-cap">Society Google Drive Backup &amp; Restore</div>
+            <div class="s4-panel-body">
+              <img class="s4-img" src="assets/screen-drive.png" alt="Google Drive Backup" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="s4-flood" class="s4-dark-flood"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+
+      gsap.set("#s4-iris", { clipPath: "circle(0% at 76% 8%)" });
+      gsap.set("#s4-flood", { opacity: 0 });
+
+      // Velocity-matched whip arrival from mid-flight (+960px -> 0px) so seam at 19.0s has zero blank frame
+      tl.fromTo(
+        "#s4-whip-in",
+        { x: 960, filter: "blur(12px)" },
+        { x: 0, filter: "blur(0px)", duration: 0.28, ease: "power3.out" },
+        0
+      );
+
+      // Punch-in onto the matched row + AQUA WATER TANKERS PAID & VERIFIED invoice
+      tl.fromTo(
+        "#s4-payoff-zoom",
+        { scale: 1 },
+        { scale: 1.26, duration: 0.52, ease: "power2.inOut" },
+        0.75
+      );
+
+      // Clear header A just before iris opens so two headers never slice or overlap
+      tl.fromTo(
+        "#s4-header-a",
+        { autoAlpha: 1 },
+        { autoAlpha: 0, duration: 0.18, ease: "power2.in" },
+        2.76
+      );
+
+      // Causal Transition 3b: Iris reveal from top-right Export/Backup nav onto Pack + Drive Vault
+      tl.fromTo(
+        "#s4-iris",
+        { clipPath: "circle(0% at 76% 8%)" },
+        { clipPath: "circle(150% at 76% 8%)", duration: 0.46, ease: "power2.inOut" },
+        2.95
+      );
+      // Hide underlying layer once iris fully covers the frame
+      tl.set("#s4-whip-in", { autoAlpha: 0 }, 3.42);
+
+      // Causal Transition 4: Colour-flood into #0F172A for Brand Close
+      tl.fromTo(
+        "#s4-flood",
+        { opacity: 0 },
+        { opacity: 1, duration: 0.38, ease: "power2.inOut" },
+        5.8
+      );
+
+      tl.seek(0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines["scene4-payoff-pack"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "c6926d73-7d3b-4fde-9cfe-d75c050fddb7",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.candidate.json",
+  "output": "/Users/uttamkumar_barik/Documents/Sanvi/.archify/architecture-sanvi-app-20261217-133400/future-state-gdrive.html",
+  "specification": {
+    "sha256": "207a22235eaedc2e9d0019e93ac2019f4af843a0fc7e35eace2329cd2c9e23bc",
+    "bytes": 9408
+  },
+  "artifact": {
+    "sha256": "ed80e00edaa01745768810182f528dc72916fcc4e531dbed1dac66b427a19897",
+    "bytes": 968055
+  }
+}
