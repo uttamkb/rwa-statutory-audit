@@ -343,14 +343,23 @@ export const ExceptionTable: React.FC<Props> = ({
                       </div>
                     ) : kind === "unrecorded" ? (
                       <span className="text-rose-800 font-semibold">Unrecorded Outflow</span>
-                    ) : isBridgedMethod ? (
-                      <span className="text-blue-800 font-medium">
-                        Bridged ({r.payment_method})
-                      </span>
                     ) : (
-                      <span className="text-amber-900 font-medium">
-                        {r.payment_method || "Unmatched"}
-                      </span>
+                      <div className="flex flex-col gap-0.5">
+                        <span
+                          className={
+                            isBridgedMethod ? "text-blue-800 font-medium" : "text-amber-900 font-medium"
+                          }
+                        >
+                          {isBridgedMethod
+                            ? `Bridged (${r.payment_method})`
+                            : r.payment_method || "Unmatched"}
+                        </span>
+                        {r.voucher_code && (
+                          <span className="text-emerald-700 font-semibold">
+                            Bill found · {r.voucher_code}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </td>
 
@@ -402,7 +411,7 @@ export const ExceptionTable: React.FC<Props> = ({
                             : "Attach Bill"}
                         </button>
                       )}
-                      {kind === "matched" && r.voucher_code && expId && onUnlinkVoucher && (
+                      {kind !== "unrecorded" && r.voucher_code && expId && onUnlinkVoucher && (
                         <button
                           type="button"
                           aria-label={`Unlink receipt ${r.voucher_code}`}

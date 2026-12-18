@@ -7,15 +7,19 @@ set -eu
 REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$REPO_ROOT"
 
+# Prefer the Python 3.12 env (has RapidOCR/onnxruntime for offline photo OCR), same as CI
+VENV=backend/.venv
+[ -x backend/.venv312/bin/python ] && VENV=backend/.venv312
+
 echo "==> 1/5 Running backend & frontend unit tests..."
-backend/.venv/bin/pytest backend/tests -q
+$VENV/bin/python -m pytest backend/tests -q
 npm --prefix frontend test -- --run
 
 echo "==> 2/5 Building React frontend production bundle..."
 npm --prefix frontend run build
 
 echo "==> 3/5 Building macOS PyInstaller sidecar & DMG..."
-backend/.venv/bin/python desktop/scripts/build_sidecar.py
+$VENV/bin/python desktop/scripts/build_sidecar.py
 npm --prefix desktop run dist:mac
 
 echo "==> 4/5 Pushing main & triggering GitHub Actions Windows (.exe) build..."

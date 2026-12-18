@@ -19,6 +19,20 @@ def main():
     env = os.environ.copy()
     env["PYINSTALLER_CONFIG_DIR"] = str(cache_dir)
 
+    # Offline OCR: pre-fetch RapidOCR models into the package dir so they are bundled
+    # (the installed app must never need the internet to read receipts).
+    ocr_args: list[str] = []
+    try:
+        subprocess.run(
+            [sys.executable, "-c", "from rapidocr import RapidOCR; RapidOCR()"],
+            check=True,
+            env=env,
+        )
+        ocr_args = ["--collect-all", "rapidocr", "--collect-all", "onnxruntime"]
+        print("RapidOCR models ready - bundling offline OCR")
+    except (subprocess.CalledProcessError, OSError):
+        print("WARNING: RapidOCR not installed - building WITHOUT photo OCR (pip install -e 'backend[ocr]')")
+
     cmd = [
         sys.executable,
         "-m",
@@ -53,6 +67,7 @@ def main():
         "google.oauth2.credentials",
         "--collect-data",
         "googleapiclient",
+        *ocr_args,
         str(entry_py),
     ]
     print("Running:", " ".join(cmd))

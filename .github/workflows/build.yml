@@ -34,7 +34,7 @@ jobs:
       - name: Install backend & run Python tests
         run: |
           python -m pip install --upgrade pip
-          pip install -e "backend[dev]"
+          pip install -e "backend[dev,ocr]"
           pytest backend/tests -v
 
       - name: Build & test React frontend

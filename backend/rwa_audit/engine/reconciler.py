@@ -45,20 +45,47 @@ def _is_generic_filename(file_name: str) -> bool:
     return not toks or all(t.isdigit() for t in toks)
 
 
+def _adjacent_months(month_key: str) -> list[str]:
+    y, m = int(month_key[:4]), int(month_key[5:7])
+    prev_m = f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
+    next_m = f"{y + 1}-01" if m == 12 else f"{y}-{m + 1:02d}"
+    return [prev_m, next_m]
+
+
 def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: str) -> int:
-    """Deterministically link unlocked digital PDFs / named bills to reconciled expenses (zero guessing on photo_*.jpg)."""
+    """Deterministically link bills (digital PDFs, OCR'd photos, named files) to every expense row of the month.
+
+    Covers bank-matched rows AND register rows with no bank debit yet (e.g. months without a bank
+    statement, Credit Card swipes). Generic photo_*.jpg names are only matched via their OCR'd
+    amount + vendor/date evidence, never by guessing.
+    """
+    # Every non-transfer expense row of the month that has no bill linked anywhere yet
     matches = conn.execute(
         """
-        SELECT rm.id as match_id, rm.expense_entry_id,
+        SELECT (SELECT rm.id FROM reconciliation_matches rm
+                WHERE rm.society_id = ee.society_id AND rm.month_key = ee.month_key
+                  AND rm.expense_entry_id = ee.id
+                ORDER BY rm.id LIMIT 1) AS match_id,
+               ee.id AS expense_entry_id, ee.txn_date,
                ee.vendor_name, ee.description, ee.amount_paise, ee.receipt_no
-        FROM reconciliation_matches rm
-        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
-        WHERE rm.society_id = ? AND rm.month_key = ?
-          AND rm.expense_entry_id IS NOT NULL AND rm.voucher_id IS NULL
-        ORDER BY rm.id
+        FROM expense_entries ee
+        WHERE ee.society_id = ? AND ee.month_key = ? AND ee.is_non_expense_transfer = 0
+          AND ee.content_key NOT IN (
+              SELECT target_content_key FROM monthly_overrides
+              WHERE society_id = ee.society_id AND target_type = 'EXPENSE_VOUCHER'
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM reconciliation_matches rv
+              WHERE rv.society_id = ee.society_id AND rv.expense_entry_id = ee.id
+                AND rv.voucher_id IS NOT NULL
+          )
+        ORDER BY ee.txn_date, ee.id
         """,
         (society_id, month_key),
     ).fetchall()
+    matches = [dict(m) for m in matches]
+    for m in matches:
+        m["key"] = m["expense_entry_id"]
     if not matches:
         return 0
 
@@ -80,41 +107,60 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
             (society_id,),
         )
     }
-    vouchers = [
-        v
-        for v in conn.execute(
-            """
-            SELECT id, file_name, file_hash, ocr_invoice_no, ocr_amount_paise,
-                   ocr_confidence, ocr_raw_text
-            FROM vouchers
-            WHERE society_id = ? AND month_key = ?
-              AND ocr_confidence != 'PASSWORD_REQUIRED'
-            ORDER BY id
-            """,
-            (society_id, month_key),
-        ).fetchall()
-        if v["id"] not in already_linked_vids and v["file_hash"] not in reserved_hashes
-    ]
-    if not vouchers:
+    def _load_vouchers(months: list[str]) -> list[dict]:
+        ph = ",".join("?" for _ in months)
+        return [
+            dict(v)
+            for v in conn.execute(
+                f"""
+                SELECT id, month_key, file_name, file_hash, ocr_invoice_no, ocr_amount_paise,
+                       ocr_confidence, ocr_raw_text, ocr_vendor, ocr_date
+                FROM vouchers
+                WHERE society_id = ? AND month_key IN ({ph})
+                  AND ocr_confidence != 'PASSWORD_REQUIRED'
+                ORDER BY id
+                """,
+                (society_id, *months),
+            ).fetchall()
+            if v["id"] not in already_linked_vids and v["file_hash"] not in reserved_hashes
+        ]
+
+    vouchers = _load_vouchers([month_key])
+    # Bills are often filed in the month the invoice was raised, not the month it was paid
+    neighbour_vouchers = _load_vouchers(_adjacent_months(month_key))
+    if not vouchers and not neighbour_vouchers:
         return 0
 
     used_vids: set[int] = set()
     matched_mids: set[int] = set()
     linked = 0
+    by_key = {m["key"]: m for m in matches}
 
-    def _assign(match_id: int, voucher_id: int) -> None:
+    def _assign(match_key: int, voucher_id: int) -> None:
         nonlocal linked
         used_vids.add(voucher_id)
-        matched_mids.add(match_id)
-        conn.execute(
-            "UPDATE reconciliation_matches SET voucher_id = ? WHERE id = ?",
-            (voucher_id, match_id),
-        )
+        matched_mids.add(match_key)
+        m = by_key[match_key]
+        if m["match_id"] is not None:
+            conn.execute(
+                "UPDATE reconciliation_matches SET voucher_id = ? WHERE id = ?",
+                (voucher_id, m["match_id"]),
+            )
+        else:
+            # Register row without a bank debit (no statement / CC swipe): vouch it directly
+            conn.execute(
+                """
+                INSERT INTO reconciliation_matches (
+                    society_id, month_key, expense_entry_id, voucher_id, match_tier, status, notes
+                ) VALUES (?, ?, ?, ?, 'AUTO_VOUCHER', 'VOUCHED', 'Bill auto-matched (amount + vendor/date)')
+                """,
+                (society_id, month_key, m["expense_entry_id"], voucher_id),
+            )
         linked += 1
 
     # Tier V1: Exact Receipt / Invoice Number match
     for m in matches:
-        if m["match_id"] in matched_mids:
+        if m["key"] in matched_mids:
             continue
         rcpt_norm = _norm_inv(m["receipt_no"])
         if len(rcpt_norm) < 3:
@@ -127,28 +173,56 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
             if (v_inv and (rcpt_norm == v_inv or rcpt_norm in v_inv or v_inv in rcpt_norm)) or (
                 rcpt_norm in v_fname
             ):
-                _assign(m["match_id"], v["id"])
+                _assign(m["key"], v["id"])
                 break
 
-    # Tier V2: Exact PDF amount match + vendor/description overlap (or unique exact amount)
+    def _vendor_overlap(v: dict, m: dict) -> bool:
+        # Vendor name is the strong signal; description words ("diesel", "maintenance") are weak
+        blob = f"{v['file_name']} {v['ocr_vendor']} {v['ocr_raw_text']}"
+        return _has_token_overlap(blob, m["vendor_name"], "")
+
+    def _date_close(v: dict, m: dict, days: int = 20) -> bool:
+        try:
+            return bool(v["ocr_date"]) and _days_between(v["ocr_date"], m["txn_date"]) <= days
+        except ValueError:
+            return False
+
+    # Tier V2: Exact bill amount match + vendor overlap (or unique exact amount with supporting evidence)
     amt_counts: dict[int, int] = {}
     for m in matches:
-        if m["match_id"] not in matched_mids and m["amount_paise"] > 0:
+        if m["key"] not in matched_mids and m["amount_paise"] > 0:
             amt_counts[m["amount_paise"]] = amt_counts.get(m["amount_paise"], 0) + 1
     for m in matches:
-        if m["match_id"] in matched_mids or m["amount_paise"] <= 0:
+        if m["key"] in matched_mids or m["amount_paise"] <= 0:
             continue
         for v in vouchers:
             if v["id"] in used_vids or v["ocr_amount_paise"] != m["amount_paise"]:
                 continue
-            blob = f"{v['file_name']} {v['ocr_raw_text']}"
-            if _has_token_overlap(blob, m["vendor_name"], m["description"]) or amt_counts.get(m["amount_paise"]) == 1:
-                _assign(m["match_id"], v["id"])
+            unique_amt = amt_counts.get(m["amount_paise"]) == 1
+            if v["ocr_confidence"] in ("IMAGE_OCR", "SCANNED_PDF_OCR"):
+                # OCR reads can be noisy: need vendor overlap, or a unique amount with a nearby bill date
+                ok = _vendor_overlap(v, m) or (unique_amt and _date_close(v, m))
+            else:
+                blob = f"{v['file_name']} {v['ocr_raw_text']}"
+                ok = _has_token_overlap(blob, m["vendor_name"], m["description"]) or unique_amt
+            if ok:
+                _assign(m["key"], v["id"])
+                break
+
+    # Tier V2b: Bill filed in the neighbouring month -> exact amount AND vendor overlap required
+    for m in matches:
+        if m["key"] in matched_mids or m["amount_paise"] <= 0:
+            continue
+        for v in neighbour_vouchers:
+            if v["id"] in used_vids or v["ocr_amount_paise"] != m["amount_paise"]:
+                continue
+            if _vendor_overlap(v, m):
+                _assign(m["key"], v["id"])
                 break
 
     # Tier V3: Descriptive filename / extracted PDF text vendor match (never generic photo_*.jpg)
     for m in matches:
-        if m["match_id"] in matched_mids:
+        if m["key"] in matched_mids:
             continue
         v_toks_target = _tokens(m["vendor_name"])
         if not v_toks_target:
@@ -157,6 +231,8 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
         for v in vouchers:
             if v["id"] in used_vids:
                 continue
+            if v["ocr_confidence"] in ("IMAGE_OCR", "SCANNED_PDF_OCR"):
+                continue  # OCR'd photos must match on amount (Tier V2), never on vendor words alone
             if _is_generic_filename(v["file_name"]) and not (v["ocr_raw_text"] or "").strip():
                 continue
             if v["ocr_amount_paise"] > 0 and v["ocr_amount_paise"] != m["amount_paise"]:
@@ -166,11 +242,11 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
             if overlap > 0:
                 candidates.append((overlap, v["id"]))
         if len(candidates) == 1:
-            _assign(m["match_id"], candidates[0][1])
+            _assign(m["key"], candidates[0][1])
         elif len(candidates) > 1:
             candidates.sort(reverse=True)
             if candidates[0][0] > candidates[1][0]:
-                _assign(m["match_id"], candidates[0][1])
+                _assign(m["key"], candidates[0][1])
 
     return linked
 

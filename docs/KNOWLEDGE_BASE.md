@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2026-12-18 12:53:18 UTC
-- **Branch / Commit:** `main` @ `3575ae6` — feat(logger): fix P0/P1 manager expense logging UX (Edit, Delete confirm, 25k guardrail, receipt preview, search/totals, auto-reconcile)
+- **Updated:** 2026-12-18 15:08:07 UTC
+- **Branch / Commit:** `main` @ `6eca353` — docs: refresh auto-generated project knowledge base
 
 ---
 
@@ -44,6 +44,7 @@
 | `backend/rwa_audit/parsers/generic_bank_tabular.py` | Universal CSV & Excel (.xlsx) bank statement parser for all Indian banks. |
 | `backend/rwa_audit/parsers/hdfc_bank.py` | HDFC Bank PDF statement parser with 0-paise running-balance proof. |
 | `backend/rwa_audit/parsers/icici_bank.py` | ICICI Bank PDF account statement parser with 0-paise running-balance proof. |
+| `backend/rwa_audit/parsers/ocr.py` | Offline receipt OCR (RapidOCR / ONNX) with Indian-invoice field extraction. |
 | `backend/rwa_audit/parsers/registry.py` | Unified pluggable Multi-Bank Parser Registry & spreadsheet classifier. |
 | `backend/rwa_audit/parsers/sbi_bank.py` | State Bank of India (SBI) PDF statement parser with 0-paise running-balance proof. |
 | `backend/rwa_audit/sync/auth.py` | OAuth2 Desktop credential and token store for Society Google Drive backup. |
@@ -65,23 +66,23 @@
 | `POST` | `/workspaces/{society_id}/reconcile-all` | `run_reconcile_all` | L507 |
 | `POST` | `/workspaces/{society_id}/months/{month_key}/reconcile` | `run_month_reconcile` | L530 |
 | `GET` | `/workspaces/{society_id}/months/{month_key}` | `get_month_detail` | L538 |
-| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L716 |
-| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L736 |
-| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L748 |
-| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L758 |
-| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L775 |
-| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L822 |
-| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L836 |
-| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L882 |
-| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L930 |
-| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L951 |
-| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L971 |
-| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L985 |
-| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L990 |
-| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L1012 |
-| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L1025 |
-| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L1032 |
-| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1060 |
+| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L733 |
+| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L753 |
+| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L765 |
+| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L775 |
+| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L792 |
+| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L839 |
+| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L853 |
+| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L899 |
+| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L947 |
+| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L968 |
+| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L988 |
+| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L1002 |
+| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L1007 |
+| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L1029 |
+| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L1042 |
+| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L1049 |
+| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1077 |
 
 ## 5. SQLite Database Schema (`backend/rwa_audit/db.py`)
 
@@ -132,6 +133,7 @@
 
 ## 8. Recent Commits
 
+- `6eca353` 2026-12-18 — docs: refresh auto-generated project knowledge base
 - `3575ae6` 2026-12-18 — feat(logger): fix P0/P1 manager expense logging UX (Edit, Delete confirm, 25k guardrail, receipt preview, search/totals, auto-reconcile)
 - `be78dba` 2026-12-18 — feat(audit): implement Golden Rule receipt auto-matching, locked CC PDF report flags, and release-build script
 - `d6eb80e` 2026-12-18 — Merge feat/phase3-multibank-support: Multi-Bank Support (HDFC, SBI, Universal CSV/Excel, 1-Click Fund Toggle)
@@ -141,4 +143,3 @@
 - `354d071` 2026-12-18 — test: add Playwright E2E spec for Multi-Bank CSV, 1-time Column Mapper, and Fund Toggle
 - `c51bda6` 2026-12-18 — feat: add Multi-Bank UI badges, 1-time CSV Column Mapper, and 1-click Operating/Corpus toggle
 - `84216cd` 2026-12-18 — feat: wire Multi-Bank detection, 1-time CSV profile API, and Fund Separation auto-refresh
-- `0b1a3f8` 2026-12-18 — feat: add universal Indian bank CSV/Excel parser with Dr/Cr, reverse-order, and saved mappings

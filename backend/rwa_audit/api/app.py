@@ -586,6 +586,7 @@ def create_app(
                         AND ov.target_type = 'BANK_TXN' AND ov.target_content_key = bt.content_key
                         AND rm.match_tier = 'MANUAL_OVERRIDE'
                     WHERE rm.society_id = ? AND rm.month_key = ?
+                      AND NOT (rm.match_tier = 'AUTO_VOUCHER' AND rm.bank_txn_id IS NULL)
                     ORDER BY COALESCE(bt.txn_date, ee.txn_date), rm.id
                     """,
                     (society_id, month_key),
@@ -601,7 +602,23 @@ def create_app(
             unmatched_expenses = [
                 dict(e)
                 for e in conn.execute(
-                    "SELECT * FROM expense_entries WHERE society_id = ? AND month_key = ? AND is_non_expense_transfer = 0 ORDER BY txn_date, source_row_no",
+                    """
+                    SELECT ee.*,
+                           (SELECT rm.voucher_id FROM reconciliation_matches rm
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_id,
+                           (SELECT v.voucher_code FROM reconciliation_matches rm
+                            JOIN vouchers v ON v.id = rm.voucher_id
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_code,
+                           (SELECT v.file_name FROM reconciliation_matches rm
+                            JOIN vouchers v ON v.id = rm.voucher_id
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_file_name
+                    FROM expense_entries ee
+                    WHERE ee.society_id = ? AND ee.month_key = ? AND ee.is_non_expense_transfer = 0
+                    ORDER BY ee.txn_date, ee.source_row_no
+                    """,
                     (society_id, month_key),
                 )
                 if e["id"] not in matched_exp_ids

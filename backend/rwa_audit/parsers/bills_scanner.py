@@ -13,6 +13,7 @@ from pdfminer.pdfdocument import PDFPasswordIncorrect
 
 from rwa_audit.db import content_hash
 from rwa_audit.money import to_paise
+from rwa_audit.parsers.ocr import ocr_image, ocr_pdf_first_page
 
 _SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 _JUNK_NAMES = {"desktop.ini", ".ds_store", "thumbs.db"}
@@ -48,20 +49,30 @@ class BillsScanResult:
     skipped_unsupported_files: int = 0
     cc_statements_found: list[str] = field(default_factory=list)
     password_required_files: list[str] = field(default_factory=list)
+    images_ocred: int = 0
+
+
+_YEAR_RE = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
 
 
 def normalize_month_folder(folder_name: str, fy_start_year: int) -> str | None:
-    """Normalize folder names like 'April', 'Novenber', '04_April', 'Feb bills' into 'YYYY-MM'.
+    """Normalize folder names like 'April', 'Novenber', '04_April', 'Feb bills', 'February 2026' into 'YYYY-MM'.
 
-    For Indian Financial Years (Apr fy_start_year -> Mar fy_start_year+1), Jan/Feb/Mar map to fy_start_year + 1.
+    An explicit 4-digit year in the folder name always wins (e.g. 'February 2026' -> 2026-02).
+    Otherwise, for Indian Financial Years (Apr fy_start_year -> Mar fy_start_year+1),
+    Jan/Feb/Mar map to fy_start_year + 1.
     """
     name = (folder_name or "").strip()
     m_ym = re.match(r"^(\d{4})-(\d{2})$", name)
     if m_ym:
         return f"{m_ym.group(1)}-{m_ym.group(2)}"
+    m_year = _YEAR_RE.search(name)
     for pattern, month_num in _MONTH_PATTERNS:
         if pattern.search(name):
-            year = fy_start_year + 1 if month_num <= 3 else fy_start_year
+            if m_year:
+                year = int(m_year.group(1))
+            else:
+                year = fy_start_year + 1 if month_num <= 3 else fy_start_year
             return f"{year}-{month_num:02d}"
     return None
 
@@ -138,6 +149,7 @@ def scan_bills_folder(
     fy_start_year: int = 2026,
     pdf_passwords: dict[str, str] | None = None,
     drive_url_map: dict[str, str] | None = None,
+    run_ocr: bool = True,
 ) -> BillsScanResult:
     """Scan All Bills monthly subfolders, index images/PDFs idempotently, and extract PDF text hints."""
     bills_root = Path(bills_root)
@@ -184,13 +196,17 @@ def scan_bills_folder(
 
             fhash = _sha256_file(file_path)
             existing = conn.execute(
-                "SELECT id FROM vouchers WHERE society_id = ? AND file_hash = ?", (society_id, fhash)
+                "SELECT id, month_key, ocr_confidence FROM vouchers WHERE society_id = ? AND file_hash = ?",
+                (society_id, fhash),
             ).fetchone()
 
             ocr_raw = ""
             ocr_inv = ""
             ocr_amt = 0
+            ocr_vendor = ""
+            ocr_date = ""
             ocr_conf = "VISUAL_ONLY"
+            already_ocred = bool(existing) and existing[2] in ("IMAGE_OCR", "SCANNED_PDF_OCR")
 
             if ext == ".pdf":
                 pw = passwords.get(file_path.name) or passwords.get(str(file_path))
@@ -229,16 +245,57 @@ def scan_bills_folder(
                                 ),
                             )
 
+            if ext != ".pdf" and run_ocr and not already_ocred:
+                o = ocr_image(file_path)
+                if o:
+                    ocr_raw, ocr_inv, ocr_amt = o.raw_text, o.invoice_no, o.amount_paise
+                    ocr_vendor, ocr_date = o.vendor, o.txn_date
+                    ocr_conf = "IMAGE_OCR"
+                    result.images_ocred += 1
+            elif ext == ".pdf" and run_ocr and ocr_conf == "VISUAL_ONLY" and not already_ocred:
+                # Scanned PDF with no selectable text layer -> OCR the first page
+                o = ocr_pdf_first_page(file_path, password=passwords.get(file_path.name))
+                if o:
+                    ocr_raw, ocr_inv, ocr_amt = o.raw_text, o.invoice_no, o.amount_paise
+                    ocr_vendor, ocr_date = o.vendor, o.txn_date
+                    ocr_conf = "SCANNED_PDF_OCR"
+                    result.images_ocred += 1
+
             if existing:
+                if already_ocred and ocr_conf == "VISUAL_ONLY":
+                    ocr_conf = existing[2]  # never downgrade a cached OCR read
+                month_moved = existing[1] != month_key
+                if month_moved:
+                    month_seq[month_key] = month_seq.get(month_key, 0) + 1
+                new_code_sql = ", voucher_code = ?, month_key = ?" if month_moved else ""
+                new_code_params = (
+                    (f"VCH-{month_key}-{month_seq[month_key]:03d}", month_key) if month_moved else ()
+                )
                 conn.execute(
-                    """
+                    f"""
                     UPDATE vouchers
-                    SET file_path = ?, ocr_invoice_no = COALESCE(NULLIF(?, ''), ocr_invoice_no),
+                    SET file_path = ?, file_name = ?, ocr_invoice_no = COALESCE(NULLIF(?, ''), ocr_invoice_no),
                         ocr_amount_paise = CASE WHEN ? > 0 THEN ? ELSE ocr_amount_paise END,
+                        ocr_vendor = COALESCE(NULLIF(?, ''), ocr_vendor),
+                        ocr_date = COALESCE(NULLIF(?, ''), ocr_date),
                         ocr_confidence = ?, ocr_raw_text = COALESCE(NULLIF(?, ''), ocr_raw_text)
+                        {new_code_sql}
                     WHERE society_id = ? AND file_hash = ?
                     """,
-                    (str(file_path), ocr_inv, ocr_amt, ocr_amt, ocr_conf, ocr_raw, society_id, fhash),
+                    (
+                        str(file_path),
+                        file_path.name,
+                        ocr_inv,
+                        ocr_amt,
+                        ocr_amt,
+                        ocr_vendor,
+                        ocr_date,
+                        ocr_conf,
+                        ocr_raw,
+                        *new_code_params,
+                        society_id,
+                        fhash,
+                    ),
                 )
                 result.vouchers_existing += 1
             else:
@@ -248,10 +305,10 @@ def scan_bills_folder(
                     """
                     INSERT INTO vouchers (
                         society_id, voucher_code, month_key, file_path, file_name,
-                        file_hash, file_type, drive_url, ocr_invoice_no,
+                        file_hash, file_type, drive_url, ocr_vendor, ocr_date, ocr_invoice_no,
                         ocr_amount_paise, ocr_confidence, ocr_raw_text
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         society_id,
@@ -262,6 +319,8 @@ def scan_bills_folder(
                         fhash,
                         ext.lstrip("."),
                         drive_urls.get(file_path.name, ""),
+                        ocr_vendor,
+                        ocr_date,
                         ocr_inv,
                         ocr_amt,
                         ocr_conf,
