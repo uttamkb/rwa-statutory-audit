@@ -30,7 +30,7 @@ Sanvi_FY26_27/
     └── consolidated/ Generated audit exports
 ```
 
-You do not need to create these folders yourself. On the first import, the app creates any missing folders in this structure; existing files are not moved, and files saved at the workspace root are still detected. Receipts attached while logging expenses are filed under `All Bills/<Month>/`.
+You do not need to create these folders yourself. When you open a workspace, the app creates any missing folders, including a month folder for every month in the selected financial year (for example, `All Bills/April 2026` through `All Bills/March 2027` for FY 2026-27). Existing files are not moved, and files saved at the workspace root are still detected. Receipts attached while logging expenses are filed under `All Bills/<Month YYYY>/`.
 
 If your tracker is in Google Sheets, download it as Microsoft Excel (`.xlsx`) first. The app reads your original files without changing or moving them.
 
@@ -68,7 +68,7 @@ For example, the January screenshot shows **1 control**. Open **Audit Controls**
 - **Credit Card, Cash & TDS:** Review the card-payment/swipe, petty-cash, and TDS summaries.
 - **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, or missing receipts.
 
-Use **Re-Run Month Reconciliation** after changing a month. Use **Reconcile All** at the top of the month list to refresh all months. Saved auditor overrides and bill links are preserved.
+Select a month, then click **Refresh & Reconcile [Month Year]** after adding or changing source files in the workspace folder. This re-imports detected files, then reconciles only the selected month; select the next month and repeat. **Reconcile Imported Data** reruns the selected month without re-importing files. If you use **Pick Files Directly**, refresh those sources from Workspace before using the month action. **Reconcile All** at the top of the month list reruns every month against the data already imported. Saved auditor overrides and bill links are preserved.
 
 ## 4. Find and attach a bill
 

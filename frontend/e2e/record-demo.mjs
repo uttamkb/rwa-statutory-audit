@@ -392,7 +392,7 @@ async function main() {
     await page.getByRole("button", { name: /3\. Monthly Audit/i }).click();
     await page.getByRole("button", { name: /Jun 2026/i }).click();
     await showCaption(page, "Re-Run June Audit — Unrecorded Gap Drops to ₹0.00 & Receipt Auto-Linked!");
-    await page.getByRole("button", { name: "Re-Run Month Reconciliation", exact: true }).click();
+    await page.getByRole("button", { name: /Refresh & Reconcile/ }).click();
     await sleep(1200);
     await page.getByRole("tab", { name: /Matched & Vouching \(1\)/i }).click();
     await sleep(2600);

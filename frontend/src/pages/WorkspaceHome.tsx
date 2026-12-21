@@ -233,6 +233,8 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
   const totalExpLoaded = importRes
     ? importRes.expense_rows_imported + importRes.expense_rows_updated
     : 0;
+  const createdBillMonthCount =
+    detected?.created_folders.filter((folder) => folder.startsWith("All Bills/")).length ?? 0;
   const hasLockedPdfs = (importRes?.password_required_files?.length ?? 0) > 0;
   const hasZeroExpenses = Boolean(importRes) && totalExpLoaded === 0;
   async function handleSaveCsvProfileAndReimport(u: {
@@ -479,9 +481,9 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
               and save it inside your folder.
             </p>
             <p className="text-xs text-slate-600">
-              Missing folders are created automatically on import: <code>statements/</code>,{" "}
-              <code>register/</code>, <code>All Bills/</code>, and{" "}
-              <code>audit_output/consolidated/</code>. Existing files are not moved.
+              Missing folders are created when you open this workspace, including one{" "}
+              <code>All Bills/Month YYYY/</code> folder for each month in the selected financial
+              year. Existing files are not moved.
             </p>
           </div>
         ) : (
@@ -671,7 +673,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
           <p role="status" className="text-slate-700">
             Workspace folders are ready.{" "}
             {detected.created_folders.length > 0
-              ? `Created: ${detected.created_folders.join(", ")}.`
+              ? `Created ${detected.created_folders.length} folder(s), including ${createdBillMonthCount} monthly folder(s) under All Bills.`
               : "Existing folders were reused."}{" "}
             Source files were not moved.
           </p>

@@ -312,7 +312,7 @@ test("comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation
     .setInputFiles(path.join(wsDir, "aqua_tanker_june_receipt.jpg"));
 
   await page.getByRole("button", { name: "Save Expense" }).click();
-  await expect(page.getByText(/Expense saved \(₹4,250\.50\)/i)).toBeVisible();
+  await expect(page.getByText(/Expense saved to SQLite \(₹4,250\.50\)/i)).toBeVisible();
   await expect(page.getByText("VCH-2026-06-001", { exact: true })).toBeVisible();
 
   // Export Updated Excel Register and verify HTTP 200 binary download
@@ -326,11 +326,47 @@ test("comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation
   expect((await xlsxResp.body()).length).toBeGreaterThan(2000);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "03-expense-logger.png"), fullPage: true });
 
-  // Return to 3. Monthly Audit -> Jun 2026 -> Re-Run Month Reconciliation -> Watch Unrecorded drop to 0!
+  // Return to 3. Monthly Audit -> Jun 2026 -> refresh files and reconcile that month.
   await page.getByRole("button", { name: /3\. Monthly Audit/i }).click();
   await page.getByRole("button", { name: /Jun 2026/i }).click();
-  await page.getByRole("button", { name: "Re-Run Month Reconciliation", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "Refresh & Reconcile Jun 2026", exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+  ).toBe(false);
+  await page.screenshot({
+    path: path.join(SCREENSHOT_DIR, "04-june-monthly-mobile.png"),
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const monthRefreshCalls: string[] = [];
+  const recordMonthRefresh = (request: { method(): string; url(): string }) => {
+    if (request.method() !== "POST") return;
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/import")) monthRefreshCalls.push("import");
+    else if (path.endsWith("/months/2026-06/reconcile")) monthRefreshCalls.push("2026-06");
+    else if (path.endsWith("/reconcile-all")) monthRefreshCalls.push("all");
+  };
+  page.on("request", recordMonthRefresh);
+  await page.getByRole("button", { name: "Refresh & Reconcile Jun 2026", exact: true }).click();
   await expect(page.getByRole("tab", { name: /Unrecorded Bank Debits \(0\)/i })).toBeVisible();
+  await expect(page.getByText("Refreshed workspace files and reconciled Jun 2026.")).toBeVisible();
+  page.off("request", recordMonthRefresh);
+  expect(monthRefreshCalls).toEqual(["import", "2026-06"]);
+  const importedDataCalls: string[] = [];
+  const recordImportedDataReconcile = (request: { method(): string; url(): string }) => {
+    if (request.method() !== "POST") return;
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/months/2026-06/reconcile")) importedDataCalls.push("2026-06");
+    else if (path.endsWith("/import") || path.endsWith("/reconcile-all")) {
+      importedDataCalls.push(path);
+    }
+  };
+  page.on("request", recordImportedDataReconcile);
+  await page.getByRole("button", { name: "Reconcile Imported Data", exact: true }).click();
+  await expect(page.getByText("Reconciled Jun 2026 using imported data.")).toBeVisible();
+  page.off("request", recordImportedDataReconcile);
+  expect(importedDataCalls).toEqual(["2026-06"]);
   await page.getByRole("tab", { name: /Matched & Vouching \(1\)/i }).click();
   await expect(page.getByRole("table").getByText("Aqua Water Tankers").first()).toBeVisible();
   await expect(page.getByRole("table").getByText(/VCH-2026-06-001/).first()).toBeVisible();

@@ -191,7 +191,7 @@ def log_expense(
     if receipt_bytes:
         ws_dir = Path(soc["workspace_dir"])
         saved_path, fhash = _save_receipt_file(
-            ws_dir, month_name, receipt_filename or "receipt.jpg", receipt_bytes
+            ws_dir, f"{month_name} {txn_date[:4]}", receipt_filename or "receipt.jpg", receipt_bytes
         )
         existing_v = conn.execute(
             "SELECT * FROM vouchers WHERE society_id = ? AND file_hash = ?",
@@ -399,6 +399,7 @@ def attach_logged_expense_receipt(
 
     month_key = expense["month_key"]
     month_name, _ = _month_name_and_quarter(expense["txn_date"])
+    month_folder = f"{month_name} {expense['txn_date'][:4]}"
     file_hash = hashlib.sha256(receipt_bytes).hexdigest()
     voucher = conn.execute(
         "SELECT * FROM vouchers WHERE society_id = ? AND file_hash = ?",
@@ -406,7 +407,7 @@ def attach_logged_expense_receipt(
     ).fetchone()
     if not voucher:
         saved_path, file_hash = _save_receipt_file(
-            Path(society["workspace_dir"]), month_name, receipt_filename, receipt_bytes
+            Path(society["workspace_dir"]), month_folder, receipt_filename, receipt_bytes
         )
         sequence = conn.execute(
             "SELECT COUNT(*) + 1 FROM vouchers WHERE society_id = ? AND month_key = ?",

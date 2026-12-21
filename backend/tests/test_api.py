@@ -132,8 +132,23 @@ def test_selected_fiscal_year_scopes_workspace_and_exports(tmp_path: Path):
         "All Bills",
         "audit_output",
         "audit_output/consolidated",
+        "All Bills/April 2026",
+        "All Bills/May 2026",
+        "All Bills/June 2026",
+        "All Bills/July 2026",
+        "All Bills/August 2026",
+        "All Bills/September 2026",
+        "All Bills/October 2026",
+        "All Bills/November 2026",
+        "All Bills/December 2026",
+        "All Bills/January 2027",
+        "All Bills/February 2027",
+        "All Bills/March 2027",
     }
     assert (ws_dir / "All Bills").is_dir()
+    assert (ws_dir / "All Bills" / "April 2026").is_dir()
+    assert (ws_dir / "All Bills" / "March 2027").is_dir()
+    assert len(list((ws_dir / "All Bills").iterdir())) == 12
     assert (ws_dir / "audit_output" / "consolidated").is_dir()
     reopened = client.post(
         "/workspaces/open",

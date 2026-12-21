@@ -76,15 +76,50 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
 
   async function handleReconcileMonth() {
     if (!activeMonth) return;
+    const monthLabel = formatMonthLabel(activeMonth);
     setBusy(true);
     setError("");
     try {
       await api.reconcileMonth(societyId, activeMonth);
       await loadMonths();
       await loadDetail(activeMonth);
-      showToast(`Reconciled ${formatMonthLabel(activeMonth)}.`);
+      showToast(`Reconciled ${monthLabel} using imported data.`);
     } catch (err: any) {
       setError(err.message || "Reconciliation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRefreshAndReconcileMonth() {
+    if (!activeMonth) return;
+    const monthLabel = formatMonthLabel(activeMonth);
+    setBusy(true);
+    setError("");
+    try {
+      const imported = await api.importWorkspace(societyId);
+      await api.reconcileMonth(societyId, activeMonth);
+      await loadMonths();
+      await loadDetail(activeMonth);
+      showToast(`Refreshed workspace files and reconciled ${monthLabel}.`);
+
+      const importWarnings = [
+        ...(imported.warnings ?? []),
+        imported.unmapped_bank_files?.length
+          ? `${imported.unmapped_bank_files.length} bank file(s) need column mapping.`
+          : "",
+        imported.password_required_files?.length
+          ? `${imported.password_required_files.length} PDF(s) in All Bills/ need a password.`
+          : "",
+        imported.skipped_unsupported_files
+          ? `${imported.skipped_unsupported_files} unsupported bill file(s) were skipped.`
+          : "",
+      ].filter(Boolean);
+      if (importWarnings.length > 0) {
+        setError(`Some workspace files need attention: ${importWarnings.join(" ")}`);
+      }
+    } catch (err: any) {
+      setError(err.message || "Could not refresh workspace files and reconcile this month.");
     } finally {
       setBusy(false);
     }
@@ -288,21 +323,29 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               Deterministic Bank ↔ Expense Tracker reconciliation & human-auditor receipt vouching
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              onClick={handleReconcileMonth}
+              onClick={handleRefreshAndReconcileMonth}
               disabled={busy || !activeMonth}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
               <RefreshCw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
-              {busy ? "Reconciling..." : "Re-Run Month Reconciliation"}
+              {busy ? "Refreshing & reconciling..." : `Refresh & Reconcile ${formatMonthLabel(activeMonth)}`}
+            </button>
+            <button
+              type="button"
+              onClick={handleReconcileMonth}
+              disabled={busy || !activeMonth}
+              className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              Reconcile Imported Data
             </button>
             <HelpTip
               align="right"
               side="bottom"
-              label="When to click Re-Run Month Reconciliation"
-              text="Re-matches all bank debits against your Expense Tracker (including newly logged expenses from Tab 2) and re-checks Indian RWA controls. Your saved overrides and linked receipts are preserved."
+              label="Refresh files and reconcile one month"
+              text="Select a month in the left list. After adding or changing files in the workspace folder, use Refresh & Reconcile to import them and reconcile only this month. Reconcile Imported Data reruns the month without re-importing files. With Pick Files Directly, refresh the files from Workspace first. Repeat for each month; Reconcile All runs every month. Saved overrides and receipt links are preserved."
             />
           </div>
         </div>

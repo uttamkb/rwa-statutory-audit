@@ -43,7 +43,7 @@ def test_log_expense_with_receipt_collision_and_excel_roundtrip(tmp_path: Path):
     assert r1["expense"]["source"] == "APP_LOGGED"
     assert r1["voucher"] is not None
     assert Path(r1["voucher"]["file_path"]).exists()
-    assert Path(r1["voucher"]["file_path"]).parent.name == "April"
+    assert Path(r1["voucher"]["file_path"]).parent.name == "April 2026"
 
     # 2. Log second expense with SAME filename photo.jpg (different bytes) — must NOT overwrite!
     r2 = log_expense(
@@ -156,9 +156,9 @@ def test_expense_logger_api_endpoints(tmp_path: Path):
     assert receipt_resp.status_code == 200, receipt_resp.text
     replacement = receipt_resp.json()
     assert replacement["voucher"]["file_name"] == "replacement.pdf"
-    assert Path(replacement["voucher"]["file_path"]).parent.name == "June"
+    assert Path(replacement["voucher"]["file_path"]).parent.name == "June 2026"
     assert Path(replacement["voucher"]["file_path"]).is_file()
-    assert Path(created["voucher"]["file_path"]).parent.name == "May"
+    assert Path(created["voucher"]["file_path"]).parent.name == "May 2026"
     assert Path(created["voucher"]["file_path"]).is_file()
     assert replacement["expense"]["receipt_no"] == "BILL-501"
 

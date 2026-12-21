@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from pathlib import Path
 import sqlite3
 import threading
@@ -196,8 +197,14 @@ def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = No
     }
 
 
-def _ensure_workspace_folders(ws_dir: Path) -> list[str]:
-    required = ("statements", "register", "All Bills", "audit_output", "audit_output/consolidated")
+def _ensure_workspace_folders(ws_dir: Path, fiscal_year: FiscalYear) -> list[str]:
+    required = ["statements", "register", "All Bills", "audit_output", "audit_output/consolidated"]
+    for offset in range(12):
+        month_index = fiscal_year.start_date.month - 1 + offset
+        month = month_index % 12 + 1
+        year = fiscal_year.start_year + month_index // 12
+        required.append(f"All Bills/{calendar.month_name[month]} {year}")
+
     created: list[str] = []
     for relative_path in required:
         folder = ws_dir / relative_path
@@ -342,14 +349,14 @@ def create_app(
     def open_workspace(req: WorkspaceOpenRequest):
         with db_lock:
             try:
-                FiscalYear.from_label(req.financial_year)
+                fiscal_year = FiscalYear.from_label(req.financial_year)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
             ws_dir = Path(req.workspace_dir).expanduser().resolve()
             if not ws_dir.exists() or not ws_dir.is_dir():
                 raise HTTPException(status_code=400, detail=f"Workspace folder does not exist: {ws_dir}")
-            created_folders = _ensure_workspace_folders(ws_dir)
+            created_folders = _ensure_workspace_folders(ws_dir, fiscal_year)
 
             opening_pc = to_paise(req.opening_petty_cash_inr)
             threshold = to_paise(req.approval_threshold_inr)
