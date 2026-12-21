@@ -1,141 +1,123 @@
-# User Playbook — RWA Statutory Audit Desktop App
+# RWA Statutory Audit — User Playbook
 
-**Who this guide is for:** Society Managers, Treasurers, Management Committee (MC) members, and Statutory Auditors preparing an Indian RWA / Cooperative Housing Society expense audit.
+This visual guide is for society managers, treasurers, committee members, and statutory auditors. It follows the app from importing records to preparing the audit handover.
 
-**What this app does:** Checks every rupee leaving your society's bank accounts against your Expense Tracker, flags any missed or unrecorded expenses, lets you inspect and link receipt photos/PDFs side-by-side, and exports an auditor-ready **8-tab Excel Audit Pack** and **Management-Letter Report** — **100% offline on your computer** with zero cloud uploads or AI API costs.
+> **Privacy:** Bank statements and receipts are read locally and are not changed. The audit runs on this computer. Google Drive backup is optional; files are uploaded only if you configure Drive and start a sync.
 
----
+## The screen flow
 
-## Step 1: Install & Open the App
+```text
+Prepare files → 1. Workspace → 3. Monthly Audit → Review gaps and controls
+                                             └── Attach bills manually
+                                                   ↓
+                                      4. Export Pack → Auditor handover
 
-### On macOS
-1. Double-click **`RWA Statutory Audit-1.0.0-arm64.dmg`**.
-2. Drag **RWA Statutory Audit** into your **Applications** folder.
-3. On first launch, **right-click** the app → click **Open** → confirm **Open**.
-4. The app starts automatically in a few seconds — no setup or login required.
+Optional: 2. Log Expense (record a new expense) · 5. Drive Backup (back up or restore)
+```
 
-### On Windows
-1. Double-click **`RWA Statutory Audit Setup 1.0.0.exe`** (one-click installer).
-2. If Windows SmartScreen prompts on an unsigned build, click **More info → Run anyway**.
-3. Open **RWA Statutory Audit** from your Desktop or Start Menu.
+Screenshots are from the app running with the current workspace. Account identifiers, invoice content, and money amounts are masked.
 
----
+## 1. Prepare your files
 
-## Step 2: Prepare Your Local Audit Folder
-
-Create one folder on your computer for the financial year (for example, `Sanvi_FY26_27`) and place your society's files inside it:
+Keep the files for one society and financial year together:
 
 ```text
 Sanvi_FY26_27/
-├── statements/                  # Bank statement PDFs (Corpus + Operating accounts)
-│   ├── Statement_Corpus.pdf
-│   └── Statement_Operating.pdf
-├── register/                    # Your Expense Tracker (.xlsx or .csv exported from Google Sheets/Excel)
-│   └── Expense_tracker_2026.xlsx
-└── All Bills/                   # Monthly folders containing receipt photos & vendor PDFs
-    ├── April/
-    ├── May/
-    ├── June/
-    └── ...
+├── statements/       Bank statement PDFs, CSVs, or Excel files
+├── register/         Expense Tracker (.xlsx or .csv)
+├── All Bills/        Receipt photos and PDFs inside month folders
+└── audit_output/
+    └── consolidated/ Generated audit exports
 ```
 
-> **Your original files are safe:** The app is strictly **read-only** on your PDFs, Excel files, and receipt photos. It never modifies or overwrites them.
+You do not need to create these folders yourself. On the first import, the app creates any missing folders in this structure; existing files are not moved, and files saved at the workspace root are still detected. Receipts attached while logging expenses are filed under `All Bills/<Month>/`.
 
----
+If your tracker is in Google Sheets, download it as Microsoft Excel (`.xlsx`) first. The app reads your original files without changing or moving them.
 
-## Step 3: Run Your First 1-Click Audit (Workspace Screen)
+## 2. Open **1. Workspace** and import
 
-1. Enter your **Society / RWA Name** (e.g., `Sowparnika Sanvi Ph-1 Owners Association`).
-2. Choose the **Financial Year** (e.g., `FY 2026-27`).
-3. *(Optional)* Enter **Opening Cash (₹)** (petty cash in hand on 1st April) and **Approval Limit (₹)** (default `₹25,000` — any expense at or above this amount without an approver is flagged for MC sign-off).
-4. Click **Browse** and select your local folder (`Sanvi_FY26_27`).
-5. Click **Import, Verify & Reconcile All Months**.
+On first use, enter the society name and financial year, choose the society folder, then click **Import, Verify & Reconcile All Months**. If your files are in different folders, choose **Pick Files Directly (3-Step)** instead.
 
-### What to Check on the Result Card
-- **Verified: ₹0.00 running-balance variance** — Confirms every single transaction row on both Corpus and Operating bank statements was read with zero arithmetic error.
-- **If an amber "Action Required" box appears:** One or more PDFs (usually a Corporate Credit Card statement) is password-protected. Type the PDF password right there and click **Unlock & Re-Scan PDFs**.
-- Click **Open Monthly Audit Workbench →**.
+![Workspace import screen showing the folder scan and import controls](user-guide-screenshots/01-workspace-import.png)
 
-*(Next time you open the app, just click **Resume Audit** under **Resume Recent Society Audit** — no need to re-enter anything!)*
+After import, check the result:
 
----
+- **Verified ₹0.00** means each imported bank statement's running-balance arithmetic ties out. It does **not** mean every expense or receipt has been audited.
+- If a password-protected PDF is found, enter its password in the **Action Required** area and choose **Unlock & Re-Scan PDFs**. You can also continue and review the other records.
+- Click **Open Monthly Audit Workbench** to continue. Later, choose **Resume Audit** under **Resume Recent Society Audit**.
 
-## Step 4: Review Month-by-Month (Monthly Audit Workbench)
+## 3. Use **3. Monthly Audit** to review a month
 
-Work sequentially from **Apr 2026 → Nov 2026** using the left **Audit Months** rail.
+Choose a month in the left **Audit Months** list. The labels are counts that tell you where to look:
 
-### Understanding the Month Rail Badges
-- **Complete (Green):** All bank outflows matched and no open control findings.
-- **`X gaps` (Red) + `₹ at risk`:** Bank outflows that have no matching entry in your Expense Tracker yet.
-- **`X controls` (Amber):** All bank outflows matched, but RWA control checks (such as missing `Approved By` on payments ≥ ₹25,000) need review.
+| Month label | Meaning | Next action |
+|---|---|---|
+| **X gaps** and **₹ at risk** | X bank debits have no matching Expense Tracker entry. The amount is the total of those debits, not a confirmed loss. | Open **Unrecorded Bank Debits**. Record a missing expense or resolve the bank debit with an audit note. |
+| **X controls** | X audit findings need review. A control is a finding, not necessarily a bank mismatch. | Open **Audit Controls** and read each finding and its evidence. |
+| **Complete** | No unrecorded bank debits or open control findings are currently listed. | Still review **Unmatched Register** and receipt vouching before export. |
 
-### The 5 Workbench Tabs
+For example, the January screenshot shows **1 control**. Open **Audit Controls** to see the finding. In this example it is an approval check; another month may show a different finding.
 
-#### 1. Unrecorded Bank Debits *(Start Here!)*
-Shows money that left the society's bank account but was **not found** in your Expense Tracker.
-- **Search or Sort:** Click **Amount** to sort largest outflows first, or type a vendor name or rupee amount (e.g. `45000`) into the search box.
-- **To resolve a row:** Click **Resolve**, pick the right reason, enter a short audit note, and click **Save Override** (or press `Esc` to cancel):
-  - **Match to Register Entry:** Use when the expense *is* in your tracker (for example, with a slightly different date or vendor spelling) — pick the matching register row from the dropdown.
-  - **Mark as Non-Expense Transfer:** Use for Fixed Deposits, refundable security deposits, or credit card top-ups that are not society expenses.
-  - **Mark as Internal Transfer:** Use for transfers between your own Corpus and Operating bank accounts.
-  - **Acknowledge for Treasurer Entry:** Flags it cleanly on the action list so the Treasurer enters the missed expense.
-- **Made a mistake?** Go to the **Matched & Vouching** tab and click **Undo** on any Auditor Override row.
+![January selected, with the control count and finding visible](user-guide-screenshots/02-monthly-controls-jan.png)
 
-#### 2. Unmatched Register
-Shows rows in your Expense Tracker that didn't match a 1-to-1 bank transfer:
-- **Credit Card swipes** and **Cash expenses** are clearly labeled **Bridged** — they reconcile via the **Credit Card, Cash & TDS** tab rather than 1-to-1 bank transfers.
-- Any other NEFT/IMPS/UPI row here may be a duplicate entry, a wrong amount, or a month-end timing difference (resolved automatically when you click **Export Pack**).
+### The five month tabs
 
-#### 3. Matched & Vouching *(Attach & Verify Receipts)*
-Shows every matched **Bank Transaction ↔ Expense Register Entry** side-by-side (including Excel Row #, Vendor, Category, and any TDS deduction).
-- Check **Missing Receipt only** to focus strictly on expenses still needing a bill.
-- Click **Attach Bill** on a row → inspect the receipt on the right **Receipt Gallery & Viewer**:
-  - Use **Zoom In / Out** and **Rotate 90°** for sideways phone photos.
-  - Use the **← / →** arrow keys or the **Unlinked** filter to step through that month's bills quickly.
-  - Click **Link to \<Vendor\>** to attach the receipt (`Voucher ID` is stamped automatically).
-  - Click the **Unlink** icon anytime if you linked the wrong photo.
+- **Unrecorded Bank Debits:** A bank debit has no matching tracker entry. Click **Resolve** to link an existing register row, mark a non-expense/internal transfer, or acknowledge the item for Treasurer entry. Add the requested audit note before saving.
+- **Unmatched Register:** A tracker entry has no matching bank debit in this month. Cash or credit-card expenses and month-end timing can explain some entries; review them rather than assuming they are errors.
+- **Matched & Vouching:** The bank debit has been matched to a tracker entry. This is separate from attaching the receipt: **Verify Receipt Manually** means no bill was confidently linked.
+- **Credit Card, Cash & TDS:** Review the card-payment/swipe, petty-cash, and TDS summaries.
+- **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, or missing receipts.
 
-#### 4. Credit Card, Cash & TDS
-Displays three Indian RWA statutory schedules for the selected month:
-- **Credit Card Cut-Off Bridge:** Bank card bill payments vs. individual card swipes recorded in the tracker (prevents double-counting).
-- **Petty Cash Imprest:** `Opening Cash + Bank Cash Withdrawals − Cash Expenses = Closing Cash`.
-- **Statutory TDS Summary:** Contractor TDS deducted (1% / 2% / 10% under Sec 194C & 194J) vs. NSDL / government challans paid.
+Use **Re-Run Month Reconciliation** after changing a month. Use **Reconcile All** at the top of the month list to refresh all months. Saved auditor overrides and bill links are preserved.
 
-#### 5. Audit Controls
-Lists standard Indian RWA statutory compliance flags:
-- **Completeness:** Total unrecorded bank outflows for the month.
-- **Fund Separation:** Routine operating expenses paid out of the **Corpus** account.
-- **Approval Control:** Payments **≥ ₹25,000** (or your configured limit) with blank `Approved By`.
-- **Double Counting:** Credit card bill payments mistakenly booked as expenses alongside individual card swipes.
+## 4. Find and attach a bill
 
----
+The bill step is manual when the app has not found a confident match. It does not mean the bank-to-tracker match failed.
 
-## Step 5: Stitch & Export the Statutory Audit Pack
+1. In **Matched & Vouching**, click **Missing Receipt only** to narrow the list.
+2. Click **Attach Bill** on the expense you are checking. The row becomes **Selected** and the Receipt Gallery opens beside it.
+3. Use **Unlinked** to hide bills already attached elsewhere. In **Find bill...**, search a filename, invoice number, voucher code, or the amount read by OCR. An OCR amount is a search hint, not proof that the receipt belongs to this expense.
+4. Inspect the preview. Use **← / →** or the arrow buttons to browse, and zoom or rotate images if needed. **All** shows linked and unlinked bills.
+5. Once you have verified the bill, click **Link to [expense]**. Nothing is linked just by browsing. If you linked the wrong bill, use **Unlink** on that row.
 
-1. Click **3. Export Pack** in the top navigation bar (or **Stitch & Export Audit Pack →** at the bottom of the left rail).
-2. Confirm the months checked (all FY months are selected by default).
-3. Click **Stitch Period & Generate Statutory Audit Pack**.
-   - The app automatically reconciles any untouched months and resolves cross-month timing differences (e.g., bank debit on 30 Apr booked on 01 May).
-4. Review the **Management-Letter Report Preview** right inside the app, and click **Open Output Folder** (or **Download Excel Pack** / **Download Management Report**).
+![Matched expenses beside the receipt gallery, with manual linking controls](user-guide-screenshots/03-match-and-link.png)
 
-### What to Hand Over to Your Statutory Auditor
-Inside `audit_output/consolidated/` you will find two ready-to-share files:
-1. **`Statutory_Audit_Pack_<FY>.xlsx`** (8 formatted tabs):
-   - `Executive Summary & Tie-Out` (Corpus & Operating balances verified to ₹0.00)
-   - `Bank-to-Book Ledger` (every bank outflow with exact non-duplicated totals, register row#, and voucher code)
-   - `Unrecorded Bank Outflows` (exact action list for the Treasurer)
-   - `Unmatched Register Entries`
-   - `Credit Card & Cut-Off Bridge`
-   - `Petty Cash Roll-Forward`
-   - `Voucher Index` (every receipt in `All Bills` with linked/orphan status)
-   - `Audit Findings & Controls`
-2. **`Statutory_Audit_Report_<FY>.md`** — Management-letter summary and Treasurer Pre-Audit Action Checklist.
+If no amount appears in the receipt search, OCR may not have read that file. Switch between **All** and **Unlinked**, browse the bill tiles, and inspect the previews. You make the final choice.
 
----
+## 5. Optional: record a new expense in **2. Log Expense**
 
-## Pre-Audit Handover Checklist (Before Meeting the CA)
-- [ ] Both Corpus and Operating bank statements show **Verified ₹0.00** variance.
-- [ ] Every item in **Unrecorded Bank Outflows** has either been entered in the tracker or resolved with an Auditor Override note.
-- [ ] Any **Fund Separation** findings (routine expenses paid from Corpus) have a documented MC explanation or reimbursement plan.
-- [ ] High-value payments (**≥ ₹25,000**) have MC / Treasurer approval recorded.
-- [ ] All monthly folders in `All Bills/` are packed alongside `Statutory_Audit_Pack_<FY>.xlsx` for the auditor's physical/visual inspection.
+Use this screen to record an expense. Enter the date, amount, vendor, category, and payment details; attach its receipt if available; then click **Save Expense**. The app commits the entry to its local SQLite database first, then refreshes an app-managed Excel register at `audit_output/consolidated/Expense_tracker_<FY>_AppExport.xlsx`. The original imported tracker remains unchanged. If the workbook cannot be refreshed, the expense remains saved in SQLite; fix the file or folder issue and click **Retry tracker update**.
+
+**Download App-Managed Excel Register (.xlsx)** downloads the current app-managed workbook. Daily saves refresh this workbook automatically.
+
+![Daily Expense Logger showing its entry form and receipt attachment control](user-guide-screenshots/05-log-expense.png)
+
+## 6. Generate the handover in **4. Export Pack**
+
+Select the months to include (all available months are selected by default), then click **Stitch Period & Generate Statutory Audit Pack**. Stitching rechecks months and handles eligible cross-month timing differences. Review any remaining unrecorded outflows before sharing the files.
+
+![Export screen showing month selection and the generate button](user-guide-screenshots/04-export-pack.png)
+
+The generated handover contains an eight-tab Excel Audit Pack and a Management-Letter Report. The workbook includes the summary, bank-to-book ledger, exceptions, card/cash schedules, voucher index, and audit findings. Use **Download Excel Pack**, **Download Management Report**, or **Open Output Folder**.
+
+For a General Body Meeting, choose **Generate AGM insights** in the same screen. It creates a category-wise actual-spend view, a run-rate projection for the financial year, monthly register coverage, and practical review ideas in an Excel workbook and Markdown report. The projection is based on expenses entered so far; it is not an approved budget and does not assume future contracts, inflation, seasonality, or missing entries. Review the confidence and coverage, then confirm annual contracts, statutory work, planned replacements, and reserves before proposing a budget. Suggestions include service-quality and safety guardrails.
+
+## Button guide
+
+| Button | What it does |
+|---|---|
+| **1. Workspace** | Open, import, or resume a society workspace. |
+| **2. Log Expense** | Record a new expense and optionally attach its receipt. |
+| **3. Monthly Audit** | Review month-by-month matching, bills, and findings. |
+| **4. Export Pack** | Choose months for the auditor handover or generate AGM budget and expense insights. |
+| **5. Drive Backup** | Configure optional Google Drive backup or restore. |
+| **? Quick Guide** | Open short in-app help. |
+
+## Before handing files to your auditor
+
+- Confirm bank statements show **Verified ₹0.00**.
+- Review every **Unrecorded Bank Debit** and decide whether to enter, resolve, or document it.
+- Read every **Audit Control** finding and gather approval or committee evidence where needed.
+- Review **Unmatched Register** entries; not all unmatched entries are bank-payment errors.
+- Attach or manually verify receipts for expenses that still say **Verify Receipt Manually**.
+- Include the Excel pack, Management-Letter Report, and the original source bills requested by your auditor.

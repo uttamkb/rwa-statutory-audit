@@ -14,10 +14,10 @@ import {
 import { HelpTip } from "../components/HelpTip";
 
 const FY_OPTIONS = [
-  { label: "FY 2024-25", startYear: 2024 },
-  { label: "FY 2025-26", startYear: 2025 },
-  { label: "FY 2026-27", startYear: 2026 },
-  { label: "FY 2027-28", startYear: 2027 },
+  { label: "FY 2024-25" },
+  { label: "FY 2025-26" },
+  { label: "FY 2026-27" },
+  { label: "FY 2027-28" },
 ];
 
 interface Props {
@@ -49,6 +49,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     bank_pdfs: string[];
     trackers: string[];
     bills_dir: string | null;
+    created_folders: string[];
     warnings?: string[];
   } | null>(null);
   const [importRes, setImportRes] = useState<any>(null);
@@ -67,8 +68,6 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
       .then((res) => setRecentWorkspaces(res.workspaces || []))
       .catch(() => {});
   }, [api]);
-
-  const fyStartYear = FY_OPTIONS.find((o) => o.label === fy)?.startYear ?? 2026;
 
   async function pickFolderInto(setter: (v: string) => void) {
     setError("");
@@ -116,6 +115,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     setError("");
     setPasswordRetryError("");
     setImportRes(null);
+    setDetected(null);
 
     const activeWsDir =
       setupMode === "slots"
@@ -139,7 +139,11 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
         approval_threshold_inr:
           approvalThreshold.trim() === "" ? 25000 : Math.max(0, Number(approvalThreshold)),
       });
-      setDetected({ societyId: opened.society_id, ...opened.detected_files });
+      setDetected({
+        societyId: opened.society_id,
+        ...opened.detected_files,
+        created_folders: opened.created_folders,
+      });
 
       const explicitSources =
         setupMode === "slots"
@@ -155,8 +159,12 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
         opened.detected_files.bank_pdfs.length === 0 &&
         opened.detected_files.trackers.length === 0
       ) {
+        setRecentWorkspaces((prev) => [
+          opened.society,
+          ...prev.filter((workspace) => workspace.id !== opened.society_id),
+        ]);
         setError(
-          "No ICICI Bank Statement PDFs or Expense Tracker (.xlsx/.csv) files were found in this folder. Switch to 'Pick Files Directly' or check '? Quick Guide' in the top bar."
+          "Workspace initialized, but no bank statements or Expense Tracker files were found. Add files to statements/ or register/, then choose Re-Scan / Add Month above."
         );
         return;
       }
@@ -165,7 +173,6 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
       const imp = await api.importWorkspace(
         opened.society_id,
         pdfPasswords,
-        fyStartYear,
         explicitSources
       );
       setImportRes(imp);
@@ -205,7 +212,6 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
       const imp = await api.importWorkspace(
         detected.societyId,
         pdfPasswords,
-        fyStartYear,
         explicitSources
       );
       setImportRes(imp);
@@ -472,6 +478,11 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
               Tip: Using Google Sheets? Click <strong>File → Download → Microsoft Excel (.xlsx)</strong>{" "}
               and save it inside your folder.
             </p>
+            <p className="text-xs text-slate-600">
+              Missing folders are created automatically on import: <code>statements/</code>,{" "}
+              <code>register/</code>, <code>All Bills/</code>, and{" "}
+              <code>audit_output/consolidated/</code>. Existing files are not moved.
+            </p>
           </div>
         ) : (
           /* Guided 3-Slot Source Picker (Fixes F1) */
@@ -657,6 +668,13 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
             Imported Sources: {detected.bank_pdfs.length} Bank PDF(s) · {detected.trackers.length}{" "}
             Expense Tracker(s) · Bills: {detected.bills_dir ? "Found" : "Not linked"}
           </div>
+          <p role="status" className="text-slate-700">
+            Workspace folders are ready.{" "}
+            {detected.created_folders.length > 0
+              ? `Created: ${detected.created_folders.join(", ")}.`
+              : "Existing folders were reused."}{" "}
+            Source files were not moved.
+          </p>
           {detected.warnings && detected.warnings.length > 0 && (
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 space-y-1">
               {detected.warnings.map((w, i) => (
@@ -845,6 +863,16 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
               </span>
             )}
           </div>
+          {importRes.audit_scope && (
+            <p className="text-xs text-slate-700">
+              Audit period: <strong>{importRes.audit_scope.financial_year}</strong> (
+              {importRes.audit_scope.start_date} to {importRes.audit_scope.end_date}). Out-of-period
+              records remain stored but are excluded from this audit:{" "}
+              <strong>{importRes.audit_scope.out_of_scope.bank_transactions}</strong> bank
+              transaction(s), <strong>{importRes.audit_scope.out_of_scope.expense_entries}</strong>{" "}
+              expense(s), and <strong>{importRes.audit_scope.out_of_scope.vouchers}</strong> receipt(s).
+            </p>
+          )}
 
           {hasLockedPdfs && (
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5 text-xs">

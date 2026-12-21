@@ -8,6 +8,7 @@ import re
 import sqlite3
 
 from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
+from rwa_audit.fiscal_year import FiscalYear
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
 _STOPWORDS = {
@@ -282,6 +283,16 @@ def _is_cash_method(method: str) -> bool:
 
 def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -> dict:
     """Run deterministic reconciliation for a single month_key (YYYY-MM), preserving manual overrides."""
+    society = conn.execute(
+        "SELECT financial_year, opening_petty_cash_paise FROM societies WHERE id = ?",
+        (society_id,),
+    ).fetchone()
+    if not society:
+        raise ValueError(f"Society id={society_id} not found")
+    fiscal_year = FiscalYear.from_label(society["financial_year"])
+    if not fiscal_year.contains_month(month_key):
+        raise ValueError(f"Month {month_key!r} is outside {society['financial_year']}.")
+
     # Reset previous non-manual matches & bank classifications for this month
     conn.execute(
         """
@@ -598,28 +609,26 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
             )
 
     # Step 4: Petty Cash Imprest Roll-Forward
-    soc = conn.execute(
-        "SELECT opening_petty_cash_paise FROM societies WHERE id = ?", (society_id,)
-    ).fetchone()
-    opening_pc = int(soc["opening_petty_cash_paise"]) if soc else 0
+    opening_pc = int(society["opening_petty_cash_paise"])
     # Add prior months' net petty cash movement
     prior_wd = conn.execute(
         """
         SELECT COALESCE(SUM(bt.debit_paise), 0)
         FROM bank_transactions bt
         JOIN bank_accounts ba ON ba.id = bt.account_id
-        WHERE ba.society_id = ? AND bt.month_key < ? AND bt.classification = 'PETTY_CASH_WITHDRAWAL'
+        WHERE ba.society_id = ? AND bt.month_key >= ? AND bt.month_key < ?
+          AND bt.classification = 'PETTY_CASH_WITHDRAWAL'
         """,
-        (society_id, month_key),
+        (society_id, fiscal_year.start_month_key, month_key),
     ).fetchone()[0]
     prior_cash_exp = conn.execute(
         """
         SELECT COALESCE(SUM(amount_paise), 0)
         FROM expense_entries
-        WHERE society_id = ? AND month_key < ? AND is_non_expense_transfer = 0
+        WHERE society_id = ? AND month_key >= ? AND month_key < ? AND is_non_expense_transfer = 0
           AND LOWER(payment_method) LIKE '%cash%'
         """,
-        (society_id, month_key),
+        (society_id, fiscal_year.start_month_key, month_key),
     ).fetchone()[0]
     month_pc_opening = opening_pc + prior_wd - prior_cash_exp
     month_cash_exp_paise = sum(e["amount_paise"] for e in cash_expenses)

@@ -15,7 +15,7 @@ def test_money_exact_paise_conversion():
     assert format_inr(-50000) == "-₹500.00"
 
 
-def test_init_db_creates_all_ten_tables_idempotently(tmp_path: Path):
+def test_init_db_creates_all_tables_idempotently(tmp_path: Path):
     db_file = tmp_path / "rwa_audit.db"
     conn = init_db(db_file)
     conn.close()
@@ -32,6 +32,7 @@ def test_init_db_creates_all_ten_tables_idempotently(tmp_path: Path):
         "monthly_overrides",
         "audit_findings",
         "sync_log",
+        "expense_tracker_sync_queue",
     }
     assert expected.issubset(tables)
     assert content_hash("2026-04-02", 1000000, "CCTV") == content_hash("2026-04-02", "1000000", "cctv ")

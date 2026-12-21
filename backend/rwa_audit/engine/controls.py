@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from rwa_audit.fiscal_year import FiscalYear
+
 _CORPUS_ALLOWED_KEYWORDS = (
     "capex",
     "capital",
@@ -33,6 +35,16 @@ def run_rwa_controls(
     approval_threshold_paise: int = 2500000,
 ) -> list[dict]:
     """Run Indian RWA statutory controls for a month and persist into audit_findings."""
+    society = conn.execute(
+        "SELECT financial_year FROM societies WHERE id = ?",
+        (society_id,),
+    ).fetchone()
+    if not society:
+        raise ValueError(f"Society id={society_id} not found")
+    fiscal_year = FiscalYear.from_label(society["financial_year"])
+    if not fiscal_year.contains_month(month_key):
+        raise ValueError(f"Month {month_key!r} is outside {society['financial_year']}.")
+
     conn.execute(
         "DELETE FROM audit_findings WHERE society_id = ? AND month_key = ?",
         (society_id, month_key),

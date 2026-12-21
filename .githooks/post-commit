@@ -1,0 +1,17 @@
+#!/bin/sh
+set -u
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  printf 'Warning: could not locate the repository for the post-commit hook.\n' >&2
+  exit 0
+}
+
+if [ -x "$REPO_ROOT/scripts/update-kb.sh" ]; then
+  "$REPO_ROOT/scripts/update-kb.sh" || {
+    printf 'Warning: post-commit knowledge-base or CodeGraph update failed.\n' >&2
+  }
+else
+  printf 'Warning: scripts/update-kb.sh is unavailable; CodeGraph was not refreshed.\n' >&2
+fi
+
+exit 0

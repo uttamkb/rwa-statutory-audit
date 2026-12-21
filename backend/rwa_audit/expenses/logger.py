@@ -13,6 +13,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from rwa_audit.db import content_hash
+from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.money import from_paise, to_paise
 
 DEFAULT_RWA_CATEGORIES: dict[str, list[str]] = {
@@ -131,6 +132,7 @@ def log_expense(
     payload: dict[str, Any],
     receipt_bytes: bytes | None = None,
     receipt_filename: str | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     """Log a daily expense into SQLite, optionally filing its receipt into All Bills/<Month>/."""
     soc = conn.execute("SELECT * FROM societies WHERE id = ?", (society_id,)).fetchone()
@@ -140,6 +142,9 @@ def log_expense(
     txn_date = str(payload.get("txn_date", "")).strip()
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", txn_date):
         raise ValueError("txn_date must be YYYY-MM-DD")
+    fiscal_year = FiscalYear.from_label(soc["financial_year"])
+    if not fiscal_year.contains_date(txn_date):
+        raise ValueError(f"Expense date {txn_date} is outside {soc['financial_year']}.")
 
     amount_paise = to_paise(payload.get("amount_inr"))
     if amount_paise <= 0:
@@ -241,7 +246,8 @@ def log_expense(
             conn.execute("SELECT * FROM vouchers WHERE id = ?", (v_id,)).fetchone()
         )
 
-    conn.commit()
+    if commit:
+        conn.commit()
     exp_dict = dict(
         conn.execute("SELECT * FROM expense_entries WHERE id = ?", (exp_id,)).fetchone()
     )
@@ -249,7 +255,11 @@ def log_expense(
 
 
 def update_logged_expense(
-    conn: sqlite3.Connection, society_id: int, expense_id: int, payload: dict[str, Any]
+    conn: sqlite3.Connection,
+    society_id: int,
+    expense_id: int,
+    payload: dict[str, Any],
+    commit: bool = True,
 ) -> dict[str, Any]:
     existing = conn.execute(
         "SELECT * FROM expense_entries WHERE id = ? AND society_id = ?",
@@ -263,6 +273,15 @@ def update_logged_expense(
     txn_date = str(payload.get("txn_date", existing["txn_date"])).strip()
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", txn_date):
         raise ValueError("txn_date must be YYYY-MM-DD")
+    society = conn.execute(
+        "SELECT financial_year FROM societies WHERE id = ?",
+        (society_id,),
+    ).fetchone()
+    if not society:
+        raise ValueError(f"Society id={society_id} not found")
+    fiscal_year = FiscalYear.from_label(society["financial_year"])
+    if not fiscal_year.contains_date(txn_date):
+        raise ValueError(f"Expense date {txn_date} is outside {society['financial_year']}.")
     month_key = txn_date[:7]
     _, quarter = _month_name_and_quarter(txn_date)
 
@@ -338,21 +357,154 @@ def update_logged_expense(
             """,
             (new_ckey, month_key, society_id, old_ckey),
         )
-    conn.commit()
+    if commit:
+        conn.commit()
     return dict(
         conn.execute("SELECT * FROM expense_entries WHERE id = ?", (expense_id,)).fetchone()
     )
 
 
-def delete_logged_expense(conn: sqlite3.Connection, society_id: int, expense_id: int) -> None:
+def attach_logged_expense_receipt(
+    conn: sqlite3.Connection,
+    society_id: int,
+    expense_id: int,
+    receipt_bytes: bytes,
+    receipt_filename: str,
+    commit: bool = True,
+) -> dict[str, Any]:
+    """Attach or replace a receipt for an app-logged expense."""
+    if not receipt_bytes:
+        raise ValueError("Receipt file is empty.")
+
+    expense = conn.execute(
+        "SELECT * FROM expense_entries WHERE id = ? AND society_id = ?",
+        (expense_id, society_id),
+    ).fetchone()
+    if not expense:
+        raise LookupError(f"Expense entry id={expense_id} not found")
+    if expense["source"] != "APP_LOGGED":
+        raise ValueError("Only expenses logged in the app can have receipts attached here.")
+
+    society = conn.execute(
+        "SELECT financial_year, workspace_dir FROM societies WHERE id = ?",
+        (society_id,),
+    ).fetchone()
+    if not society:
+        raise ValueError(f"Society id={society_id} not found")
+    fiscal_year = FiscalYear.from_label(society["financial_year"])
+    if not fiscal_year.contains_date(expense["txn_date"]):
+        raise ValueError(
+            f"Expense date {expense['txn_date']} is outside {society['financial_year']}."
+        )
+
+    month_key = expense["month_key"]
+    month_name, _ = _month_name_and_quarter(expense["txn_date"])
+    file_hash = hashlib.sha256(receipt_bytes).hexdigest()
+    voucher = conn.execute(
+        "SELECT * FROM vouchers WHERE society_id = ? AND file_hash = ?",
+        (society_id, file_hash),
+    ).fetchone()
+    if not voucher:
+        saved_path, file_hash = _save_receipt_file(
+            Path(society["workspace_dir"]), month_name, receipt_filename, receipt_bytes
+        )
+        sequence = conn.execute(
+            "SELECT COUNT(*) + 1 FROM vouchers WHERE society_id = ? AND month_key = ?",
+            (society_id, month_key),
+        ).fetchone()[0]
+        voucher_code = f"VCH-{month_key}-{int(sequence):03d}"
+        voucher_id = conn.execute(
+            """
+            INSERT INTO vouchers (
+                society_id, voucher_code, month_key, file_path, file_name,
+                file_hash, file_type, ocr_confidence
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'APP_UPLOADED')
+            """,
+            (
+                society_id,
+                voucher_code,
+                month_key,
+                str(saved_path),
+                saved_path.name,
+                file_hash,
+                saved_path.suffix.lstrip(".").lower(),
+            ),
+        ).lastrowid
+        voucher = conn.execute("SELECT * FROM vouchers WHERE id = ?", (voucher_id,)).fetchone()
+
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO monthly_overrides (
+            society_id, month_key, target_type, target_content_key,
+            resolution_type, linked_content_key, note, resolved_by
+        ) VALUES (?, ?, 'EXPENSE_VOUCHER', ?, 'VOUCHED', ?, 'Receipt attached to expense', 'Manager')
+        """,
+        (society_id, month_key, expense["content_key"], file_hash),
+    )
+    existing_match = conn.execute(
+        """
+        SELECT id FROM reconciliation_matches
+        WHERE society_id = ? AND expense_entry_id = ? AND bank_txn_id IS NULL
+        ORDER BY id DESC LIMIT 1
+        """,
+        (society_id, expense_id),
+    ).fetchone()
+    if existing_match:
+        conn.execute(
+            """
+            UPDATE reconciliation_matches
+            SET month_key = ?, voucher_id = ?, match_tier = 'MANUAL_OVERRIDE',
+                status = 'VOUCHED', notes = 'Receipt attached to expense'
+            WHERE id = ?
+            """,
+            (month_key, voucher["id"], existing_match["id"]),
+        )
+    else:
+        conn.execute(
+            """
+            INSERT INTO reconciliation_matches (
+                society_id, month_key, expense_entry_id, voucher_id,
+                match_tier, status, notes
+            ) VALUES (?, ?, ?, ?, 'MANUAL_OVERRIDE', 'VOUCHED', 'Receipt attached to expense')
+            """,
+            (society_id, month_key, expense_id, voucher["id"]),
+        )
+    if not expense["receipt_no"]:
+        conn.execute(
+            "UPDATE expense_entries SET receipt_no = ? WHERE id = ?",
+            (voucher["voucher_code"], expense_id),
+        )
+
+    if commit:
+        conn.commit()
+    return {
+        "expense": dict(
+            conn.execute("SELECT * FROM expense_entries WHERE id = ?", (expense_id,)).fetchone()
+        ),
+        "voucher": dict(voucher),
+    }
+
+
+def delete_logged_expense(
+    conn: sqlite3.Connection, society_id: int, expense_id: int, commit: bool = True
+) -> None:
     existing = conn.execute(
-        "SELECT content_key, source FROM expense_entries WHERE id = ? AND society_id = ?",
+        "SELECT content_key, source, txn_date FROM expense_entries WHERE id = ? AND society_id = ?",
         (expense_id, society_id),
     ).fetchone()
     if not existing:
         raise LookupError(f"Expense entry id={expense_id} not found")
     if existing["source"] != "APP_LOGGED":
         raise ValueError("Only expenses logged in the app can be deleted here.")
+    society = conn.execute(
+        "SELECT financial_year FROM societies WHERE id = ?",
+        (society_id,),
+    ).fetchone()
+    if not society:
+        raise ValueError(f"Society id={society_id} not found")
+    fiscal_year = FiscalYear.from_label(society["financial_year"])
+    if not fiscal_year.contains_date(existing["txn_date"]):
+        raise ValueError(f"Expense date {existing['txn_date']} is outside {society['financial_year']}.")
     matched_bank_ids = [
         r[0]
         for r in conn.execute(
@@ -371,13 +523,22 @@ def delete_logged_expense(conn: sqlite3.Connection, society_id: int, expense_id:
         ).fetchone()
         if not still_matched:
             conn.execute("UPDATE bank_transactions SET classification = 'UNMATCHED' WHERE id = ?", (bid,))
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def export_expense_register_xlsx(
     conn: sqlite3.Connection, society_id: int, out_path: Path
 ) -> Path:
-    """Export all society expenses in the exact Expense_tracker_2026 (.xlsx) format."""
+    """Export in-scope society expenses in the Expense_tracker_2026 (.xlsx) format."""
+    society = conn.execute(
+        "SELECT financial_year FROM societies WHERE id = ?",
+        (society_id,),
+    ).fetchone()
+    if not society:
+        raise ValueError(f"Society id={society_id} not found")
+    fiscal_year = FiscalYear.from_label(society["financial_year"])
+
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
@@ -400,10 +561,10 @@ def export_expense_register_xlsx(
     rows = conn.execute(
         """
         SELECT * FROM expense_entries
-        WHERE society_id = ? AND is_non_expense_transfer = 0
+        WHERE society_id = ? AND txn_date >= ? AND txn_date < ? AND is_non_expense_transfer = 0
         ORDER BY txn_date, id
         """,
-        (society_id,),
+        (society_id, fiscal_year.start_date.isoformat(), fiscal_year.end_date_exclusive.isoformat()),
     ).fetchall()
     for r in rows:
         m_name, q = _month_name_and_quarter(r["txn_date"])
@@ -426,10 +587,10 @@ def export_expense_register_xlsx(
     nt_rows = conn.execute(
         """
         SELECT * FROM expense_entries
-        WHERE society_id = ? AND is_non_expense_transfer = 1
+        WHERE society_id = ? AND txn_date >= ? AND txn_date < ? AND is_non_expense_transfer = 1
         ORDER BY txn_date, id
         """,
-        (society_id,),
+        (society_id, fiscal_year.start_date.isoformat(), fiscal_year.end_date_exclusive.isoformat()),
     ).fetchall()
     if nt_rows:
         ws2 = wb.create_sheet("Non-Expense Transfers")

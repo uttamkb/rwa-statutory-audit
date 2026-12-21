@@ -8,6 +8,55 @@ export interface DesktopBridge {
   openPath?: (targetPath: string) => Promise<void>;
 }
 
+export interface TrackerSyncStatus {
+  target_name: string | null;
+  configured: boolean;
+  pending_count: number;
+  last_error: string;
+}
+
+export interface AgmBudgetInsightsResponse {
+  analysis: {
+    society_name: string;
+    financial_year: string;
+    as_of_date: string;
+    data_through: string;
+    elapsed_months: number;
+    remaining_months: number;
+    months_with_entries: number;
+    expense_entry_count: number;
+    actual_total_paise: number;
+    forecast_total_paise: number | null;
+    confidence: string;
+    categories: Array<{
+      category: string;
+      actual_paise: number;
+      share_percent: number;
+      forecast_paise: number | null;
+      active_months: number;
+      confidence: string;
+    }>;
+    monthly_totals: Array<{
+      month_key: string;
+      amount_paise: number | null;
+      entry_count: number;
+    }>;
+    recommendations: Array<{
+      title: string;
+      evidence: string;
+      action: string;
+      guardrail: string;
+      references: string[];
+    }>;
+  };
+  excel_path: string;
+  report_path: string;
+  excel_filename: string;
+  report_filename: string;
+  report_markdown: string;
+  output_dir: string;
+}
+
 declare global {
   interface Window {
     desktopBridge?: DesktopBridge;
@@ -142,13 +191,13 @@ export class AuditApiClient {
       society_id: number;
       society: Record<string, any>;
       detected_files: { bank_pdfs: string[]; trackers: string[]; bills_dir: string | null };
+      created_folders: string[];
     }>("/workspaces/open", { method: "POST", body: JSON.stringify(payload) });
   }
 
   importWorkspace(
     societyId: number,
     pdfPasswords: Record<string, string> = {},
-    fyStartYear = 2026,
     explicitSources?: {
       bank_pdf_paths?: string[];
       tracker_paths?: string[];
@@ -171,11 +220,20 @@ export class AuditApiClient {
       skipped_unsupported_files?: number;
       password_required_files: string[];
       warnings?: string[];
+      audit_scope: {
+        financial_year: string;
+        start_date: string;
+        end_date: string;
+        out_of_scope: {
+          bank_transactions: number;
+          expense_entries: number;
+          vouchers: number;
+        };
+      };
     }>(`/workspaces/${societyId}/import`, {
       method: "POST",
       body: JSON.stringify({
         pdf_passwords: pdfPasswords,
-        fy_start_year: fyStartYear,
         bank_pdf_paths: explicitSources?.bank_pdf_paths || [],
         tracker_paths: explicitSources?.tracker_paths || [],
         bills_dir: explicitSources?.bills_dir ?? null,
@@ -313,6 +371,13 @@ export class AuditApiClient {
     });
   }
 
+  generateAgmBudgetInsights(societyId: number) {
+    return this.request<AgmBudgetInsightsResponse>(
+      `/workspaces/${societyId}/agm-budget-insights`,
+      { method: "POST" }
+    );
+  }
+
   listExpenses(societyId: number, params?: { month_key?: string; source?: string }) {
     const qs = new URLSearchParams();
     if (params?.month_key) qs.set("month_key", params.month_key);
@@ -322,6 +387,12 @@ export class AuditApiClient {
       expenses: Array<Record<string, any>>;
       categories: Record<string, string[]>;
       approval_threshold_paise?: number;
+      tracker_sync: {
+        target_name: string | null;
+        configured: boolean;
+        pending_count: number;
+        last_error: string;
+      };
     }>(`/workspaces/${societyId}/expenses${suffix}`);
   }
 
@@ -334,20 +405,54 @@ export class AuditApiClient {
       const text = await res.text();
       throw new Error(parseErrorMessage(text, res.status));
     }
-    return res.json() as Promise<{ expense: Record<string, any>; voucher: Record<string, any> | null }>;
+    return res.json() as Promise<{
+      expense: Record<string, any>;
+      voucher: Record<string, any> | null;
+      tracker_sync: TrackerSyncStatus;
+    }>;
+  }
+
+  async attachExpenseReceipt(societyId: number, expenseId: number, formData: FormData) {
+    const res = await fetch(
+      `${this.baseUrl}/workspaces/${societyId}/expenses/${expenseId}/receipt`,
+      { method: "POST", body: formData }
+    );
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(parseErrorMessage(text, res.status));
+    }
+    return res.json() as Promise<{
+      expense: Record<string, any>;
+      voucher: Record<string, any>;
+      tracker_sync: TrackerSyncStatus;
+    }>;
   }
 
   updateExpense(societyId: number, expenseId: number, payload: Record<string, any>) {
-    return this.request<{ expense: Record<string, any> }>(
+    return this.request<{
+      expense: Record<string, any>;
+      tracker_sync: TrackerSyncStatus;
+    }>(
       `/workspaces/${societyId}/expenses/${expenseId}`,
       { method: "PUT", body: JSON.stringify(payload) }
     );
   }
 
   deleteExpense(societyId: number, expenseId: number) {
-    return this.request<{ status: string; expense_id: number }>(
+    return this.request<{
+      status: string;
+      expense_id: number;
+      tracker_sync: TrackerSyncStatus;
+    }>(
       `/workspaces/${societyId}/expenses/${expenseId}`,
       { method: "DELETE" }
+    );
+  }
+
+  retryExpenseTrackerSync(societyId: number) {
+    return this.request<TrackerSyncStatus & { synced_count: number }>(
+      `/workspaces/${societyId}/expenses/sync-tracker`,
+      { method: "POST" }
     );
   }
 

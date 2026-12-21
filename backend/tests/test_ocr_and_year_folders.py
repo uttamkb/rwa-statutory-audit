@@ -51,7 +51,7 @@ def test_parse_receipt_lines_extracts_total_date_vendor():
 def _seed(tmp_path: Path):
     conn = init_db(tmp_path / "ocr.db")
     conn.execute(
-        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Sanvi', 'FY 2026-27', ?)",
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Sanvi', 'FY 2025-26', ?)",
         (str(tmp_path),),
     )
     soc_id = conn.execute("SELECT id FROM societies").fetchone()[0]

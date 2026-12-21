@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from rwa_audit.db import init_db, content_hash
 from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
 from rwa_audit.engine.reconciler import reconcile_month
@@ -116,4 +118,31 @@ def test_reconciler_tiered_tds_cc_petty_cash_and_controls(tmp_path: Path):
     areas = {f["area"] for f in findings}
     assert "Fund Separation" in areas  # Housekeeping paid from Corpus
     assert "Approval Control" in areas  # BESCOM ₹94,559 missing Approved By
+    db.close()
+
+
+def test_fiscal_year_bounds_reconcile_month_and_petty_cash_rollforward(tmp_path: Path):
+    db = init_db(tmp_path / "fy_bounds.db")
+    soc_id, _, oper_id = _seed_society(db, tmp_path)
+    _add_bank_txn(
+        db,
+        oper_id,
+        "2026-03-31",
+        "PRIOR-WITHDRAWAL",
+        "ATM CASH WITHDRAWAL",
+        debit_p=100000,
+    )
+    db.execute(
+        "UPDATE bank_transactions SET classification = 'PETTY_CASH_WITHDRAWAL' WHERE txn_id = ?",
+        ("PRIOR-WITHDRAWAL",),
+    )
+    _add_expense(db, soc_id, "2026-03-31", 50000, "Local Shop", "Prior year cash", method="Cash")
+    db.commit()
+
+    result = reconcile_month(db, soc_id, "2026-04")
+    assert result["petty_cash"]["opening_paise"] == 500000
+    with pytest.raises(ValueError, match="outside FY 2026-27"):
+        reconcile_month(db, soc_id, "2026-03")
+    with pytest.raises(ValueError, match="outside FY 2026-27"):
+        run_rwa_controls(db, soc_id, "2026-03")
     db.close()

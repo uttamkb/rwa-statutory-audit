@@ -184,6 +184,12 @@ CREATE TABLE IF NOT EXISTS bank_csv_profiles (
     UNIQUE(society_id, header_signature)
 );
 
+CREATE TABLE IF NOT EXISTS expense_tracker_sync_queue (
+    society_id INTEGER PRIMARY KEY REFERENCES societies(id) ON DELETE CASCADE,
+    last_error TEXT NOT NULL DEFAULT '',
+    queued_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_bank_txns_month ON bank_transactions(account_id, month_key);
 CREATE INDEX IF NOT EXISTS idx_expenses_month ON expense_entries(society_id, month_key);
 CREATE INDEX IF NOT EXISTS idx_vouchers_month ON vouchers(society_id, month_key);
@@ -206,7 +212,7 @@ def content_hash(*parts: str | int | None) -> str:
 
 
 def init_db(db_path: Path) -> sqlite3.Connection:
-    """Open SQLite DB at db_path, enable WAL + FKs, and ensure all 10 tables exist."""
+    """Open SQLite DB at db_path, enable WAL + FKs, and ensure all tables exist."""
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)

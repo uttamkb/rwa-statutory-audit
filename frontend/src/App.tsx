@@ -61,20 +61,20 @@ export function App() {
   return (
     <AppErrorBoundary>
       <div className="min-h-screen flex flex-col">
-        <header className="h-14 bg-slate-900 text-white px-6 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="min-h-14 bg-slate-900 text-white px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <span className="font-bold tracking-tight whitespace-nowrap">RWA Statutory Audit</span>
             <span className="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
               Offline Local Engine
             </span>
             {societyName && (
-              <span className="text-xs px-2 py-0.5 rounded bg-blue-900/70 text-blue-100 truncate max-w-[260px]">
+              <span className="text-xs px-2 py-0.5 rounded bg-blue-900/70 text-blue-100 truncate max-w-[150px] sm:max-w-[260px]">
                 {societyName}
               </span>
             )}
           </div>
 
-          <nav aria-label="Primary audit steps" className="flex items-center gap-1.5 text-xs">
+          <nav aria-label="Primary audit steps" className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
                 <button
                   type="button"
                   title="Select your society folder, bank PDFs, expense tracker, and bills"

@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2026-12-18 15:08:07 UTC
-- **Branch / Commit:** `main` @ `6eca353` — docs: refresh auto-generated project knowledge base
+- **Updated:** 2026-12-21 06:29:37 UTC
+- **Branch / Commit:** `main` @ `0505fdc` — feat: offline RapidOCR receipt reading, year-aware bill folders, vouch every register row
 
 ---
 
@@ -133,6 +133,7 @@
 
 ## 8. Recent Commits
 
+- `0505fdc` 2026-12-18 — feat: offline RapidOCR receipt reading, year-aware bill folders, vouch every register row
 - `6eca353` 2026-12-18 — docs: refresh auto-generated project knowledge base
 - `3575ae6` 2026-12-18 — feat(logger): fix P0/P1 manager expense logging UX (Edit, Delete confirm, 25k guardrail, receipt preview, search/totals, auto-reconcile)
 - `be78dba` 2026-12-18 — feat(audit): implement Golden Rule receipt auto-matching, locked CC PDF report flags, and release-build script
@@ -142,4 +143,3 @@
 - `b47c6d0` 2026-12-18 — support all kind of bank statement
 - `354d071` 2026-12-18 — test: add Playwright E2E spec for Multi-Bank CSV, 1-time Column Mapper, and Fund Toggle
 - `c51bda6` 2026-12-18 — feat: add Multi-Bank UI badges, 1-time CSV Column Mapper, and 1-click Operating/Corpus toggle
-- `84216cd` 2026-12-18 — feat: wire Multi-Bank detection, 1-time CSV profile API, and Fund Separation auto-refresh

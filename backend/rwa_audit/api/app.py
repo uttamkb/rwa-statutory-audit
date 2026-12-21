@@ -20,13 +20,24 @@ from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
 from rwa_audit.expenses.logger import (
     DEFAULT_RWA_CATEGORIES,
+    attach_logged_expense_receipt,
     delete_logged_expense,
-    export_expense_register_xlsx,
     log_expense,
     update_logged_expense,
 )
+from rwa_audit.expenses.tracker_sync import (
+    enqueue_tracker_export,
+    sync_pending_tracker_writes,
+    tracker_sync_status,
+)
+from rwa_audit.exporters.agm_budget import (
+    build_agm_budget_analysis,
+    export_agm_budget_markdown,
+    export_agm_budget_workbook,
+)
 from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
+from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
 from rwa_audit.parsers.bills_scanner import scan_bills_folder
@@ -57,7 +68,7 @@ class WorkspaceOpenRequest(BaseModel):
 
 class ImportRequest(BaseModel):
     pdf_passwords: dict[str, str] = {}
-    fy_start_year: int = 2026
+    fy_start_year: int | None = None
     bank_pdf_paths: list[str] = []
     tracker_paths: list[str] = []
     bills_dir: str | None = None
@@ -185,6 +196,29 @@ def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = No
     }
 
 
+def _ensure_workspace_folders(ws_dir: Path) -> list[str]:
+    required = ("statements", "register", "All Bills", "audit_output", "audit_output/consolidated")
+    created: list[str] = []
+    for relative_path in required:
+        folder = ws_dir / relative_path
+        if folder.exists():
+            if not folder.is_dir():
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot create workspace folder because '{folder}' is a file.",
+                )
+            continue
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Could not create workspace folder '{folder}': {exc}",
+            ) from exc
+        created.append(relative_path)
+    return created
+
+
 def create_app(
     data_dir: Path | None = None,
     static_dir: Path | None = None,
@@ -249,6 +283,51 @@ def create_app(
             raise HTTPException(status_code=404, detail="Society workspace not found")
         return soc
 
+    def _fiscal_year_for(soc: sqlite3.Row) -> FiscalYear:
+        try:
+            return FiscalYear.from_label(soc["financial_year"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Workspace has an invalid financial year: {soc['financial_year']!r}",
+            ) from exc
+
+    def _require_in_scope_month(soc: sqlite3.Row, month_key: str) -> FiscalYear:
+        fiscal_year = _fiscal_year_for(soc)
+        if not fiscal_year.contains_month(month_key):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Month {month_key!r} is outside {soc['financial_year']}.",
+            )
+        return fiscal_year
+
+    def _out_of_scope_counts(society_id: int, fiscal_year: FiscalYear) -> dict[str, int]:
+        outside = (
+            f"month_key < ? OR month_key > ?"
+        )
+        bank_count = conn.execute(
+            f"""
+            SELECT COUNT(*)
+            FROM bank_transactions bt
+            JOIN bank_accounts ba ON ba.id = bt.account_id
+            WHERE ba.society_id = ? AND ({outside})
+            """,
+            (society_id, fiscal_year.start_month_key, fiscal_year.end_month_key),
+        ).fetchone()[0]
+        expense_count = conn.execute(
+            f"SELECT COUNT(*) FROM expense_entries WHERE society_id = ? AND ({outside})",
+            (society_id, fiscal_year.start_month_key, fiscal_year.end_month_key),
+        ).fetchone()[0]
+        voucher_count = conn.execute(
+            f"SELECT COUNT(*) FROM vouchers WHERE society_id = ? AND ({outside})",
+            (society_id, fiscal_year.start_month_key, fiscal_year.end_month_key),
+        ).fetchone()[0]
+        return {
+            "bank_transactions": int(bank_count),
+            "expense_entries": int(expense_count),
+            "vouchers": int(voucher_count),
+        }
+
     @app.get("/health")
     def health():
         return {"status": "ok", "version": __version__}
@@ -262,9 +341,15 @@ def create_app(
     @app.post("/workspaces/open")
     def open_workspace(req: WorkspaceOpenRequest):
         with db_lock:
+            try:
+                FiscalYear.from_label(req.financial_year)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
             ws_dir = Path(req.workspace_dir).expanduser().resolve()
             if not ws_dir.exists() or not ws_dir.is_dir():
                 raise HTTPException(status_code=400, detail=f"Workspace folder does not exist: {ws_dir}")
+            created_folders = _ensure_workspace_folders(ws_dir)
 
             opening_pc = to_paise(req.opening_petty_cash_inr)
             threshold = to_paise(req.approval_threshold_inr)
@@ -297,12 +382,22 @@ def create_app(
                 "society_id": soc["id"],
                 "society": dict(soc),
                 "detected_files": detected,
+                "created_folders": created_folders,
             }
 
     @app.post("/workspaces/{society_id}/import")
     def import_workspace(society_id: int, req: ImportRequest):
         with db_lock:
             soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
+            if req.fy_start_year is not None and req.fy_start_year != fiscal_year.start_year:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Import FY start year {req.fy_start_year} does not match "
+                        f"workspace financial year {soc['financial_year']}."
+                    ),
+                )
             ws_dir = Path(soc["workspace_dir"])
             saved_sigs = {
                 r[0]
@@ -358,7 +453,6 @@ def create_app(
                 s = import_expense_tracker(conn, society_id, Path(tr_str))
                 exp_imported += s.rows_imported
                 exp_updated += s.rows_updated
-
             vouchers_added = 0
             vouchers_existing = 0
             skipped_unsupported = 0
@@ -368,7 +462,7 @@ def create_app(
                     conn,
                     society_id,
                     Path(target_bills_dir),
-                    fy_start_year=req.fy_start_year,
+                    fy_start_year=fiscal_year.start_year,
                     pdf_passwords=req.pdf_passwords,
                 )
                 vouchers_added = b_res.vouchers_added
@@ -381,11 +475,18 @@ def create_app(
                 "unmapped_bank_files": unmapped_bank_files,
                 "expense_rows_imported": exp_imported,
                 "expense_rows_updated": exp_updated,
+                "expense_tracker": tracker_sync_status(conn, society_id),
                 "vouchers_added": vouchers_added,
                 "vouchers_existing": vouchers_existing,
                 "skipped_unsupported_files": skipped_unsupported,
                 "password_required_files": pw_required,
                 "warnings": detected.get("warnings", []),
+                "audit_scope": {
+                    "financial_year": soc["financial_year"],
+                    "start_date": fiscal_year.start_date.isoformat(),
+                    "end_date": fiscal_year.end_date.isoformat(),
+                    "out_of_scope": _out_of_scope_counts(society_id, fiscal_year),
+                },
             }
 
     @app.post("/workspaces/{society_id}/bank-csv-profiles")
@@ -410,6 +511,7 @@ def create_app(
     def update_account_fund_type(society_id: int, account_id: int, req: FundTypeRequest):
         with db_lock:
             soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
             ft = req.fund_type.upper()
             if ft not in {"CORPUS", "OPERATING"}:
                 raise HTTPException(status_code=400, detail="fund_type must be CORPUS or OPERATING")
@@ -427,6 +529,7 @@ def create_app(
                     "SELECT DISTINCT month_key FROM bank_transactions WHERE account_id = ? ORDER BY month_key",
                     (account_id,),
                 )
+                if fiscal_year.contains_month(r[0])
             ]
             for mk in months:
                 run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
@@ -435,7 +538,8 @@ def create_app(
     @app.get("/workspaces/{society_id}/months")
     def list_months(society_id: int):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
             month_set: set[str] = set()
             for r in conn.execute(
                 """
@@ -455,7 +559,7 @@ def create_app(
                 month_set.add(r[0])
 
             items = []
-            for mk in sorted(month_set):
+            for mk in sorted(m for m in month_set if fiscal_year.contains_month(m)):
                 dr = conn.execute(
                     """
                     SELECT COUNT(*) as cnt, COALESCE(SUM(bt.debit_paise), 0) as total,
@@ -508,6 +612,7 @@ def create_app(
     def run_reconcile_all(society_id: int):
         with db_lock:
             soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
             month_rows = conn.execute(
                 """
                 SELECT DISTINCT month_key FROM (
@@ -519,7 +624,7 @@ def create_app(
                 """,
                 (society_id, society_id),
             ).fetchall()
-            months = [r[0] for r in month_rows]
+            months = [r[0] for r in month_rows if fiscal_year.contains_month(r[0])]
             results = []
             for mk in months:
                 rec = reconcile_month(conn, society_id, mk)
@@ -531,6 +636,7 @@ def create_app(
     def run_month_reconcile(society_id: int, month_key: str):
         with db_lock:
             soc = _get_society(society_id)
+            _require_in_scope_month(soc, month_key)
             rec = reconcile_month(conn, society_id, month_key)
             findings = run_rwa_controls(conn, society_id, month_key, soc["approval_threshold_paise"])
             return {"reconciliation": rec, "findings": findings}
@@ -539,6 +645,7 @@ def create_app(
     def get_month_detail(society_id: int, month_key: str):
         with db_lock:
             soc = _get_society(society_id)
+            _require_in_scope_month(soc, month_key)
             accounts = []
             for r in conn.execute("SELECT * FROM bank_accounts WHERE society_id = ?", (society_id,)):
                 a = dict(r)
@@ -733,7 +840,57 @@ def create_app(
     @app.post("/workspaces/{society_id}/overrides")
     def save_override(society_id: int, req: OverrideRequest):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
+            fiscal_year = _require_in_scope_month(soc, req.month_key)
+            if req.target_type == "BANK_TXN":
+                target = conn.execute(
+                    """
+                    SELECT bt.month_key
+                    FROM bank_transactions bt
+                    JOIN bank_accounts ba ON ba.id = bt.account_id
+                    WHERE bt.id = ? AND ba.society_id = ?
+                    """,
+                    (req.target_id, society_id),
+                ).fetchone()
+            elif req.target_type in {"EXPENSE_VOUCHER", "EXPENSE_ENTRY"}:
+                target = conn.execute(
+                    "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
+                    (req.target_id, society_id),
+                ).fetchone()
+            else:
+                target = None
+            if not target:
+                raise HTTPException(status_code=404, detail="Override target not found")
+            if not fiscal_year.contains_month(target["month_key"]):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Override target is outside the selected financial year.",
+                )
+
+            if req.linked_id is not None:
+                linked = None
+                if req.target_type == "EXPENSE_VOUCHER":
+                    linked = conn.execute(
+                        "SELECT month_key FROM vouchers WHERE id = ? AND society_id = ?",
+                        (req.linked_id, society_id),
+                    ).fetchone()
+                elif req.target_type == "BANK_TXN":
+                    linked = conn.execute(
+                        "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
+                        (req.linked_id, society_id),
+                    ).fetchone()
+                    if not linked:
+                        linked = conn.execute(
+                            "SELECT month_key FROM vouchers WHERE id = ? AND society_id = ?",
+                            (req.linked_id, society_id),
+                        ).fetchone()
+                if req.target_type in {"BANK_TXN", "EXPENSE_VOUCHER"} and not linked:
+                    raise HTTPException(status_code=404, detail="Override link not found")
+                if linked and not fiscal_year.contains_month(linked["month_key"]):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Override link is outside the selected financial year.",
+                    )
             try:
                 ov_id = apply_override(
                     conn,
@@ -754,6 +911,13 @@ def create_app(
     def remove_override(society_id: int, override_id: int):
         with db_lock:
             soc = _get_society(society_id)
+            override = conn.execute(
+                "SELECT month_key FROM monthly_overrides WHERE id = ? AND society_id = ?",
+                (override_id, society_id),
+            ).fetchone()
+            if not override:
+                raise HTTPException(status_code=404, detail=f"Override id={override_id} not found")
+            _require_in_scope_month(soc, override["month_key"])
             try:
                 mk = delete_override(conn, society_id, override_id)
             except ValueError as exc:
@@ -765,7 +929,13 @@ def create_app(
     @app.post("/workspaces/{society_id}/vouchers/unlink")
     def unlink_expense_voucher(society_id: int, req: UnlinkVoucherRequest):
         with db_lock:
-            _get_society(society_id)
+            soc = _get_society(society_id)
+            expense = conn.execute(
+                "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
+                (req.expense_entry_id, society_id),
+            ).fetchone()
+            if expense:
+                _require_in_scope_month(soc, expense["month_key"])
             try:
                 unlink_voucher(conn, society_id, req.expense_entry_id)
             except ValueError as exc:
@@ -777,11 +947,12 @@ def create_app(
         with db_lock:
             soc = _get_society(society_id)
             v = conn.execute(
-                "SELECT file_path, file_name FROM vouchers WHERE id = ? AND society_id = ?",
+                "SELECT file_path, file_name, month_key FROM vouchers WHERE id = ? AND society_id = ?",
                 (voucher_id, society_id),
             ).fetchone()
             if not v:
                 raise HTTPException(status_code=404, detail="Voucher not found")
+            _require_in_scope_month(soc, v["month_key"])
             fpath = Path(v["file_path"]).resolve()
             if fpath.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}:
                 raise HTTPException(status_code=403, detail="Unsupported voucher file type")
@@ -793,6 +964,7 @@ def create_app(
     def export_pack(society_id: int, req: ExportRequest):
         with db_lock:
             soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
             months = req.months
             if not months:
                 months = [
@@ -805,7 +977,10 @@ def create_app(
                         """,
                         (society_id,),
                     )
+                    if fiscal_year.contains_month(r[0])
                 ]
+            for month_key in months:
+                _require_in_scope_month(soc, month_key)
             # Auto-reconcile any month that has not been reconciled yet (fixes F3!)
             for mk in months:
                 has_rec = conn.execute(
@@ -836,6 +1011,27 @@ def create_app(
                 "output_dir": str(out_dir),
             }
 
+    @app.post("/workspaces/{society_id}/agm-budget-insights")
+    def export_agm_budget_insights(society_id: int):
+        with db_lock:
+            soc = _get_society(society_id)
+            analysis = build_agm_budget_analysis(conn, society_id)
+            out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
+            safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
+            excel_name = f"AGM_Budget_Insights_{safe_fy}.xlsx"
+            report_name = f"AGM_Budget_Insights_{safe_fy}.md"
+            excel_path = export_agm_budget_workbook(analysis, out_dir / excel_name)
+            report_path = export_agm_budget_markdown(analysis, out_dir / report_name)
+            return {
+                "analysis": analysis,
+                "excel_path": str(excel_path),
+                "report_path": str(report_path),
+                "excel_filename": excel_name,
+                "report_filename": report_name,
+                "report_markdown": report_path.read_text(encoding="utf-8"),
+                "output_dir": str(out_dir),
+            }
+
     @app.get("/workspaces/{society_id}/exports/{filename}")
     def download_export_file(society_id: int, filename: str):
         with db_lock:
@@ -858,8 +1054,19 @@ def create_app(
     ):
         with db_lock:
             soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
+            if month_key and not fiscal_year.contains_month(month_key):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Month {month_key!r} is outside {soc['financial_year']}.",
+                )
             clauses = ["ee.society_id = ?"]
-            params: list[Any] = [society_id]
+            params: list[Any] = [
+                society_id,
+                fiscal_year.start_date.isoformat(),
+                fiscal_year.end_date_exclusive.isoformat(),
+            ]
+            clauses.extend(["ee.txn_date >= ?", "ee.txn_date < ?"])
             if month_key:
                 clauses.append("ee.month_key = ?")
                 params.append(month_key)
@@ -894,6 +1101,7 @@ def create_app(
                 "expenses": rows,
                 "categories": DEFAULT_RWA_CATEGORIES,
                 "approval_threshold_paise": int(soc["approval_threshold_paise"]),
+                "tracker_sync": tracker_sync_status(conn, society_id),
             }
 
     @app.post("/workspaces/{society_id}/expenses")
@@ -936,18 +1144,24 @@ def create_app(
                     },
                     receipt_bytes=receipt_bytes,
                     receipt_filename=receipt_filename,
+                    commit=False,
                 )
+                enqueue_tracker_export(conn, society_id)
+                conn.commit()
             except ValueError as exc:
+                conn.rollback()
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             mk = result["expense"]["month_key"]
             reconcile_month(conn, society_id, mk)
             run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
+            result["tracker_sync"] = sync_pending_tracker_writes(conn, society_id)
             return result
 
     @app.put("/workspaces/{society_id}/expenses/{expense_id}")
     def edit_expense(society_id: int, expense_id: int, req: ExpenseUpdateRequest):
         with db_lock:
             soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
             old_row = conn.execute(
                 "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
                 (expense_id, society_id),
@@ -955,15 +1169,60 @@ def create_app(
             old_mk = old_row["month_key"] if old_row else None
             payload = {k: v for k, v in req.model_dump().items() if v is not None}
             try:
-                updated = update_logged_expense(conn, society_id, expense_id, payload)
+                updated = update_logged_expense(
+                    conn, society_id, expense_id, payload, commit=False
+                )
+                enqueue_tracker_export(conn, society_id)
+                conn.commit()
             except LookupError as exc:
+                conn.rollback()
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
+                conn.rollback()
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            for mk in sorted({m for m in (old_mk, updated["month_key"]) if m}):
+            for mk in sorted(
+                {m for m in (old_mk, updated["month_key"]) if m and fiscal_year.contains_month(m)}
+            ):
                 reconcile_month(conn, society_id, mk)
                 run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
-            return {"expense": updated}
+            return {
+                "expense": updated,
+                "tracker_sync": sync_pending_tracker_writes(conn, society_id),
+            }
+
+    @app.post("/workspaces/{society_id}/expenses/{expense_id}/receipt")
+    def attach_expense_receipt(
+        society_id: int,
+        expense_id: int,
+        receipt: UploadFile = File(...),
+    ):
+        with db_lock:
+            soc = _get_society(society_id)
+            if not receipt.filename:
+                raise HTTPException(status_code=400, detail="Choose a receipt file to attach.")
+            receipt_bytes = receipt.file.read()
+            try:
+                result = attach_logged_expense_receipt(
+                    conn,
+                    society_id,
+                    expense_id,
+                    receipt_bytes,
+                    receipt.filename,
+                    commit=False,
+                )
+            except LookupError as exc:
+                conn.rollback()
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                conn.rollback()
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            enqueue_tracker_export(conn, society_id)
+            conn.commit()
+            month_key = result["expense"]["month_key"]
+            reconcile_month(conn, society_id, month_key)
+            run_rwa_controls(conn, society_id, month_key, soc["approval_threshold_paise"])
+            result["tracker_sync"] = sync_pending_tracker_writes(conn, society_id)
+            return result
 
     @app.delete("/workspaces/{society_id}/expenses/{expense_id}")
     def remove_expense(society_id: int, expense_id: int):
@@ -974,29 +1233,53 @@ def create_app(
                 (expense_id, society_id),
             ).fetchone()
             old_mk = old_row["month_key"] if old_row else None
+            if old_mk:
+                _require_in_scope_month(soc, old_mk)
             try:
-                delete_logged_expense(conn, society_id, expense_id)
+                delete_logged_expense(
+                    conn, society_id, expense_id, commit=False
+                )
+                enqueue_tracker_export(conn, society_id)
+                conn.commit()
             except LookupError as exc:
+                conn.rollback()
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
+                conn.rollback()
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             if old_mk:
                 reconcile_month(conn, society_id, old_mk)
                 run_rwa_controls(conn, society_id, old_mk, soc["approval_threshold_paise"])
-            return {"status": "deleted", "expense_id": expense_id}
+            return {
+                "status": "deleted",
+                "expense_id": expense_id,
+                "tracker_sync": sync_pending_tracker_writes(conn, society_id),
+            }
+
+    @app.post("/workspaces/{society_id}/expenses/sync-tracker")
+    def retry_expense_tracker_sync(society_id: int):
+        with db_lock:
+            _get_society(society_id)
+            return sync_pending_tracker_writes(conn, society_id)
 
     @app.post("/workspaces/{society_id}/expenses/export-xlsx")
     def export_expenses_xlsx(society_id: int):
         with db_lock:
-            soc = _get_society(society_id)
-            out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
-            safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
-            filename = f"Expense_tracker_{safe_fy}_AppExport.xlsx"
-            out_path = export_expense_register_xlsx(conn, society_id, out_dir / filename)
+            _get_society(society_id)
+            enqueue_tracker_export(conn, society_id)
+            conn.commit()
+            sync_status = sync_pending_tracker_writes(conn, society_id)
+            if sync_status["pending_count"] > 0:
+                raise HTTPException(
+                    status_code=503,
+                    detail=sync_status["last_error"] or "Excel register export is still pending.",
+                )
+            out_path = Path(sync_status["output_path"])
             return {
                 "excel_path": str(out_path),
-                "filename": filename,
-                "output_dir": str(out_dir),
+                "filename": out_path.name,
+                "output_dir": str(out_path.parent),
+                "tracker_sync": sync_status,
             }
 
     @app.get("/workspaces/{society_id}/gdrive/status")

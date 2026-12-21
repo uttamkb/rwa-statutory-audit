@@ -8,6 +8,7 @@ import sqlite3
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.money import from_paise
 
 _HEADER_FILL = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
@@ -60,14 +61,18 @@ def export_excel_audit_pack(
     ws1["A1"] = f"{soc_name} — Statutory Expense Audit Pack ({fy})"
     ws1["A1"].font = _TITLE_FONT
     ws1["A2"] = f"Audit Period Months: {', '.join(months)}"
-    ws1.append([])
+    ws1["A3"] = (
+        "Balances are measured immediately before the first and after the last included "
+        "transaction; source-statement verification covers the full imported statement."
+    )
     ws1.append([
         "Fund Type", "Account Number", "Account Name",
         "Opening Balance (₹)", "Total Credits (₹)", "Total Debits (₹)",
-        "Closing Balance (₹)", "Balance Verified (₹0.00)",
+        "Closing Balance (₹)", "Source Statement Verified (₹0.00)",
     ])
     _style_headers(ws1, 4, 8)
     for acct in conn.execute("SELECT * FROM bank_accounts WHERE society_id = ? ORDER BY fund_type", (society_id,)):
+        period_opening, period_closing = included_period_balances(conn, acct["id"], months)
         sums = conn.execute(
             f"""
             SELECT COALESCE(SUM(credit_paise), 0) as cr, COALESCE(SUM(debit_paise), 0) as dr
@@ -80,10 +85,10 @@ def export_excel_audit_pack(
             acct["fund_type"],
             acct["account_no"],
             acct["account_name"],
-            float(from_paise(acct["opening_balance_paise"])),
+            float(from_paise(period_opening)) if period_opening is not None else None,
             float(from_paise(sums["cr"])),
             float(from_paise(sums["dr"])),
-            float(from_paise(acct["closing_balance_paise"])),
+            float(from_paise(period_closing)) if period_closing is not None else None,
             "YES (0.00 variance)" if acct["balance_verified"] else "NO",
         ])
         for col_i in (4, 5, 6, 7):

@@ -1,6 +1,19 @@
 import React, { useState } from "react";
-import { AuditApiClient, formatInrFromPaise, formatMonthLabel } from "../api/client";
-import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, FileText, FolderOpen } from "lucide-react";
+import {
+  AgmBudgetInsightsResponse,
+  AuditApiClient,
+  formatInrFromPaise,
+  formatMonthLabel,
+} from "../api/client";
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+} from "lucide-react";
 import { HelpTip } from "../components/HelpTip";
 
 interface Props {
@@ -15,6 +28,9 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState("");
+  const [agmBusy, setAgmBusy] = useState(false);
+  const [agmResult, setAgmResult] = useState<AgmBudgetInsightsResponse | null>(null);
+  const [agmError, setAgmError] = useState("");
 
   function toggleMonth(mk: string) {
     setSelectedMonths((prev) =>
@@ -33,6 +49,18 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
       setError(err.message || "Export failed");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleGenerateAgmInsights() {
+    setAgmBusy(true);
+    setAgmError("");
+    try {
+      setAgmResult(await api.generateAgmBudgetInsights(societyId));
+    } catch (err) {
+      setAgmError(err instanceof Error ? err.message : "AGM insights could not be generated");
+    } finally {
+      setAgmBusy(false);
     }
   }
 
@@ -83,6 +111,90 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
             </label>
           ))}
         </div>
+      </section>
+
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <h2 className="text-sm font-bold text-slate-900">AGM Budget & Expense Insights</h2>
+            <p className="text-xs leading-5 text-slate-600 mt-1">
+              Creates a category breakdown, an indicative full-year run-rate, and practical review ideas from
+              this FY&apos;s expense register. The forecast is a planning baseline, not an approved budget.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleGenerateAgmInsights}
+            disabled={agmBusy}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-800 text-white text-xs font-semibold hover:bg-blue-900 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+          >
+            <BarChart3 className="w-4 h-4" aria-hidden="true" />
+            {agmBusy ? "Analysing expense register..." : "Generate AGM insights"}
+          </button>
+        </div>
+
+        {agmError && (
+          <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+            {agmError}
+          </div>
+        )}
+
+        {agmResult && (
+          <div aria-live="polite" className="space-y-4 border-t border-slate-200 pt-4">
+            <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-5 gap-y-3 text-xs">
+              <div>
+                <dt className="text-slate-600">Actual spend to date</dt>
+                <dd className="font-bold tabular-nums text-slate-900 mt-0.5">
+                  {formatInrFromPaise(agmResult.analysis.actual_total_paise)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-600">Indicative FY run-rate</dt>
+                <dd className="font-bold tabular-nums text-slate-900 mt-0.5">
+                  {agmResult.analysis.forecast_total_paise === null
+                    ? "Not available"
+                    : formatInrFromPaise(agmResult.analysis.forecast_total_paise)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-600">Register coverage</dt>
+                <dd className="font-semibold text-slate-900 mt-0.5">
+                  {agmResult.analysis.months_with_entries} of {agmResult.analysis.elapsed_months} elapsed months
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-600">Projection confidence</dt>
+                <dd className="font-semibold text-slate-900 mt-0.5">{agmResult.analysis.confidence}</dd>
+              </div>
+            </dl>
+
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={api.exportDownloadUrl(societyId, agmResult.excel_filename)}
+                download
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
+              >
+                <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Download AGM workbook
+              </a>
+              <a
+                href={api.exportDownloadUrl(societyId, agmResult.report_filename)}
+                download
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
+              >
+                <FileText className="w-4 h-4" aria-hidden="true" /> Download meeting report
+              </a>
+            </div>
+
+            <details className="text-xs">
+              <summary className="cursor-pointer font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700">
+                Preview meeting report
+              </summary>
+              <pre className="mt-3 text-xs text-slate-800 whitespace-pre-wrap bg-slate-50 p-4 rounded-lg border border-slate-200 max-h-96 overflow-y-auto">
+                {agmResult.report_markdown}
+              </pre>
+            </details>
+          </div>
+        )}
       </section>
 
       {error && (

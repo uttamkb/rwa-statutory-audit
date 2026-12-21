@@ -4,6 +4,7 @@ import {
   formatDisplayDate,
   formatInrFromPaise,
   formatMonthLabel,
+  TrackerSyncStatus,
 } from "../api/client";
 import { HelpTip } from "../components/HelpTip";
 import { AlertTriangle, Eye, FileText, Pencil, Trash2, Upload, X } from "lucide-react";
@@ -24,7 +25,7 @@ const PAYMENT_METHODS = [
 ];
 
 const INPUT_CLS =
-  "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:border-blue-600";
+  "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white placeholder:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:border-blue-600";
 
 function todayIso(): string {
   const d = new Date();
@@ -38,6 +39,12 @@ function parseAmountInput(raw: string): number {
   const cleaned = raw.replace(/[₹,\s]/g, "").trim();
   if (!cleaned) return NaN;
   return Number(cleaned);
+}
+
+function trackerWritebackNote(status?: TrackerSyncStatus): string {
+  if (!status?.configured) return " App-managed Excel register refresh is pending.";
+  if (status.pending_count > 0) return ` Tracker update is pending: ${status.last_error || "retry required."}`;
+  return ` Synced to app-managed register ${status.target_name}.`;
 }
 
 export function LogExpense({ api, societyId }: Props) {
@@ -62,6 +69,11 @@ export function LogExpense({ api, societyId }: Props) {
   const [description, setDescription] = useState("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [editingVoucher, setEditingVoucher] = useState<{
+    voucherId: number;
+    voucherCode: string;
+    fileName: string;
+  } | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
@@ -79,6 +91,14 @@ export function LogExpense({ api, societyId }: Props) {
 
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [syncingTracker, setSyncingTracker] = useState(false);
+  const [trackerSyncLoaded, setTrackerSyncLoaded] = useState(false);
+  const [trackerSync, setTrackerSync] = useState<TrackerSyncStatus>({
+    target_name: null,
+    configured: false,
+    pending_count: 0,
+    last_error: "",
+  });
   const [exportResult, setExportResult] = useState<{
     excel_path: string;
     filename: string;
@@ -96,6 +116,7 @@ export function LogExpense({ api, societyId }: Props) {
     setApprovedBy("");
     setDescription("");
     setReceiptFile(null);
+    setEditingVoucher(null);
     setDuplicateWarning(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
@@ -134,6 +155,8 @@ export function LogExpense({ api, societyId }: Props) {
       if (seq !== reqSeqRef.current) return;
       setExpenses(res.expenses);
       setCategories(res.categories);
+      setTrackerSync(res.tracker_sync);
+      setTrackerSyncLoaded(true);
       if (typeof res.approval_threshold_paise === "number") {
         setApprovalThresholdPaise(res.approval_threshold_paise);
       }
@@ -253,6 +276,15 @@ export function LogExpense({ api, societyId }: Props) {
     setApprovedBy(row.approved_by || "");
     setDescription(row.description || "");
     setReceiptFile(null);
+    setEditingVoucher(
+      row.voucher_id && row.voucher_code
+        ? {
+            voucherId: row.voucher_id,
+            voucherCode: row.voucher_code,
+            fileName: row.voucher_file_name || row.voucher_code,
+          }
+        : null
+    );
     if (fileInputRef.current) fileInputRef.current.value = "";
     amountInputRef.current?.focus();
   };
@@ -306,6 +338,7 @@ export function LogExpense({ api, societyId }: Props) {
 
     setDuplicateWarning(null);
     setSaving(true);
+    let expenseDetailsSaved = false;
     try {
       if (editingId !== null) {
         const res = await api.updateExpense(societyId, editingId, {
@@ -319,8 +352,20 @@ export function LogExpense({ api, societyId }: Props) {
           receipt_no: receiptNo.trim(),
           approved_by: approvedBy.trim(),
         });
+        expenseDetailsSaved = true;
+        let trackerStatus = res.tracker_sync;
+        setTrackerSync(trackerStatus);
+        let receiptNote = "";
+        if (receiptFile) {
+          const formData = new FormData();
+          formData.append("receipt", receiptFile);
+          const attached = await api.attachExpenseReceipt(societyId, editingId, formData);
+          trackerStatus = attached.tracker_sync;
+          setTrackerSync(trackerStatus);
+          receiptNote = ` Receipt saved & linked as ${attached.voucher.voucher_code}.`;
+        }
         setNotice(
-          `Expense updated (${formatInrFromPaise(res.expense.amount_paise)}). Monthly Audit controls refreshed.`
+          `Expense updated (${formatInrFromPaise(res.expense.amount_paise)}).${receiptNote}${trackerWritebackNote(trackerStatus)} Monthly Audit controls refreshed.`
         );
         resetForm(true);
       } else {
@@ -338,16 +383,28 @@ export function LogExpense({ api, societyId }: Props) {
           fd.append("receipt", receiptFile);
         }
         const res = await api.logExpense(societyId, fd);
+        setTrackerSync(res.tracker_sync);
         const voucherNote = res.voucher
           ? ` Receipt saved & linked as ${res.voucher.voucher_code}.`
           : " No bill attached yet — flagged for manual receipt verification in Monthly Audit.";
-        setNotice(`Expense saved (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}`);
+        setNotice(
+          `Expense saved to SQLite (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}${trackerWritebackNote(res.tracker_sync)}`
+        );
         resetForm(true);
       }
       await loadExpenses(filterSource);
       amountInputRef.current?.focus();
     } catch (err: any) {
-      setError(err.message || "Failed to save expense.");
+      if (expenseDetailsSaved) {
+        await loadExpenses(filterSource);
+        setError(
+          `Expense details were updated, but the receipt could not be attached: ${
+            err.message || "Please try again."
+          }`
+        );
+      } else {
+        setError(err.message || "Failed to save expense.");
+      }
     } finally {
       setSaving(false);
     }
@@ -365,15 +422,38 @@ export function LogExpense({ api, societyId }: Props) {
     setExportResult(null);
     setDeletingId(expenseId);
     try {
-      await api.deleteExpense(societyId, expenseId);
+      const deleted = await api.deleteExpense(societyId, expenseId);
+      setTrackerSync(deleted.tracker_sync);
       if (editingId === expenseId) resetForm(true);
       setConfirmDeleteId(null);
-      setNotice("Expense deleted and Monthly Audit refreshed.");
+      setNotice(
+        `Expense deleted from SQLite.${trackerWritebackNote(deleted.tracker_sync)} Monthly Audit refreshed.`
+      );
       await loadExpenses(filterSource);
     } catch (err: any) {
       setError(err.message || "Failed to delete expense.");
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleRetryTrackerSync = async () => {
+    if (syncingTracker) return;
+    setSyncingTracker(true);
+    setError(null);
+    try {
+      const status = await api.retryExpenseTrackerSync(societyId);
+      setTrackerSync(status);
+      if (status.pending_count === 0) {
+        setNotice(`All expense changes synced to ${status.target_name}.`);
+        await loadExpenses(filterSource);
+      } else {
+        setError(status.last_error || `${status.pending_count} tracker change(s) are still pending.`);
+      }
+    } catch (err: any) {
+      setError(err.message || "Could not retry the Expense Tracker update.");
+    } finally {
+      setSyncingTracker(false);
     }
   };
 
@@ -384,9 +464,10 @@ export function LogExpense({ api, societyId }: Props) {
     try {
       const res = await api.exportExpensesXlsx(societyId);
       setExportResult(res);
-      setNotice(`Updated Excel Register exported: ${res.filename}`);
+      setNotice(`App-managed Excel register refreshed: ${res.filename}`);
     } catch (err: any) {
       setError(err.message || "Failed to export Excel register.");
+      await loadExpenses(filterSource);
     } finally {
       setExporting(false);
     }
@@ -415,10 +496,41 @@ export function LogExpense({ api, societyId }: Props) {
             align="right"
             side="bottom"
             label="About Excel Register Export"
-            text="Creates a fresh Excel register combining imported rows and app-logged expenses. Your original spreadsheet is never overwritten."
+            text="The app refreshes this local workbook after each SQLite save. The imported source tracker is preserved unchanged; use this button to download the current app-managed register."
           />
         </div>
       </div>
+
+      {trackerSyncLoaded && (
+        <div
+          role={trackerSync.pending_count > 0 ? "alert" : "status"}
+          className={`rounded-lg border px-4 py-3 text-sm ${
+            trackerSync.pending_count > 0 || !trackerSync.configured
+              ? "border-amber-300 bg-amber-50 text-amber-950"
+              : "border-slate-200 bg-slate-50 text-slate-700"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              {trackerSync.pending_count > 0
+                ? `${trackerSync.pending_count} expense change(s) are saved in SQLite but not yet written to the app-managed workbook.${trackerSync.last_error ? ` ${trackerSync.last_error}` : ""}`
+                : trackerSync.configured
+                  ? `After each SQLite save, the app refreshes the app-managed workbook ${trackerSync.target_name}. The imported source tracker is unchanged.`
+                  : "Expenses remain safe in SQLite; the app-managed Excel register will be created after the next save."}
+            </span>
+            {trackerSync.pending_count > 0 && trackerSync.configured && (
+              <button
+                type="button"
+                onClick={handleRetryTrackerSync}
+                disabled={syncingTracker}
+                className="rounded-md border border-amber-500 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                {syncingTracker ? "Retrying..." : "Retry tracker update"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Persistent ARIA live region so assistive tech reliably announces updates */}
       <div aria-live="polite" role="status">
@@ -542,6 +654,9 @@ export function LogExpense({ api, societyId }: Props) {
                     <option key={v} value={v} />
                   ))}
                 </datalist>
+                <span className="mt-1 block text-[11px] font-normal text-slate-600">
+                  Choose a previous payee or type a new name. New names are saved with this expense.
+                </span>
               </label>
               <label className="block text-xs font-semibold text-slate-700">
                 Payment Method
@@ -657,73 +772,93 @@ export function LogExpense({ api, societyId }: Props) {
               />
             </label>
 
-            {editingId === null && (
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragActive(true);
-                }}
-                onDragLeave={() => setDragActive(false)}
-                onDrop={handleDrop}
-                className={`rounded-lg border border-dashed p-3 transition-colors ${
-                  dragActive
-                    ? "border-blue-600 bg-blue-50"
-                    : "border-slate-300 bg-slate-50"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    <Upload className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
-                    <label
-                      htmlFor="expense-receipt-file"
-                      className="text-xs font-semibold text-slate-700"
-                    >
-                      Attach Receipt Photo or PDF (Optional)
-                    </label>
-                    <HelpTip
-                      align="left"
-                      label="How receipt attachment works"
-                      text="Drag and drop or choose a JPG, PNG, WebP, or PDF bill. It is saved safely in your monthly Bills folder, stamped with a Voucher Code, and pre-linked for Monthly Audit."
-                    />
-                  </div>
-                  {receiptFile && (
-                    <button
-                      type="button"
-                      onClick={() => handleFileSelect(null)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-rose-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
-                    >
-                      <X className="w-3 h-3" aria-hidden="true" /> Remove
-                    </button>
-                  )}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={handleDrop}
+              className={`rounded-lg border border-dashed p-3 transition-colors ${
+                dragActive ? "border-blue-600 bg-blue-50" : "border-slate-300 bg-slate-50"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  <Upload className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
+                  <label
+                    htmlFor="expense-receipt-file"
+                    className="text-xs font-semibold text-slate-700"
+                  >
+                    {editingId === null
+                      ? "Attach Receipt Photo or PDF (Optional)"
+                      : "Attach or Replace Receipt Photo or PDF"}
+                  </label>
+                  <HelpTip
+                    align="left"
+                    label="How receipt attachment works"
+                    text="Drag and drop or choose a JPG, PNG, WebP, or PDF bill. It is saved in the expense month’s Bills folder, stamped with a Voucher Code, and linked for Monthly Audit."
+                  />
                 </div>
-                <input
-                  id="expense-receipt-file"
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".jpg,.jpeg,.png,.webp,.pdf"
-                  onChange={(e) => handleFileSelect(e.target.files?.[0] || null)}
-                  className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
-                />
                 {receiptFile && (
-                  <div className="mt-2 flex items-center gap-3">
-                    {receiptPreviewUrl ? (
-                      <img
-                        src={receiptPreviewUrl}
-                        alt={`Preview of ${receiptFile.name}`}
-                        className="w-12 h-12 object-cover rounded border border-slate-300 bg-white shrink-0"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded border border-slate-300 bg-white flex items-center justify-center shrink-0">
-                        <FileText className="w-5 h-5 text-slate-600" aria-hidden="true" />
-                      </div>
-                    )}
-                    <p className="text-xs text-emerald-800 font-medium break-all">
-                      Selected: {receiptFile.name} ({Math.max(1, Math.round(receiptFile.size / 1024))} KB)
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleFileSelect(null)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-rose-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                  >
+                    <X className="w-3 h-3" aria-hidden="true" /> Remove
+                  </button>
                 )}
               </div>
-            )}
+              {editingId !== null && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                  {editingVoucher ? (
+                    <>
+                      <span>
+                        Current receipt: <strong>{editingVoucher.voucherCode}</strong> ·{" "}
+                        {editingVoucher.fileName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewVoucher(editingVoucher)}
+                        className="font-semibold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+                      >
+                        Preview
+                      </button>
+                    </>
+                  ) : (
+                    <span>No receipt is attached yet.</span>
+                  )}
+                </div>
+              )}
+              <input
+                id="expense-receipt-file"
+                ref={fileInputRef}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.pdf"
+                onChange={(e) => handleFileSelect(e.target.files?.[0] || null)}
+                className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+              />
+              {receiptFile && (
+                <div className="mt-2 flex items-center gap-3">
+                  {receiptPreviewUrl ? (
+                    <img
+                      src={receiptPreviewUrl}
+                      alt={`Preview of ${receiptFile.name}`}
+                      className="w-12 h-12 object-cover rounded border border-slate-300 bg-white shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded border border-slate-300 bg-white flex items-center justify-center shrink-0">
+                      <FileText className="w-5 h-5 text-slate-600" aria-hidden="true" />
+                    </div>
+                  )}
+                  <p className="text-xs text-emerald-800 font-medium break-all">
+                    Selected: {receiptFile.name} ({Math.max(1, Math.round(receiptFile.size / 1024))} KB)
+                    {editingVoucher ? " · Replaces the linked receipt when saved" : ""}
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
 
           {duplicateWarning && (
@@ -826,7 +961,7 @@ export function LogExpense({ api, societyId }: Props) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search vendor, note, invoice #, or ₹ amount..."
-              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             />
             <select
               aria-label="Filter expenses by month"

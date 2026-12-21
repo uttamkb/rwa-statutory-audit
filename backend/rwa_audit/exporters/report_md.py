@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 
+from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.money import format_inr
 
 
@@ -104,15 +105,21 @@ def export_markdown_report(
         "",
         f"**Period Covered:** {', '.join(months)}",
         "",
-        "## Executive Summary & Bank Balance Tie-Out",
+        "## Executive Summary & Included-Period Balance Snapshot",
         "",
-        "| Fund | Account No | Opening Balance | Closing Balance | Running Balance Verified |",
+        "Opening and closing balances are measured immediately before the first and after the last included transaction. "
+        "Running-balance verification refers to the full imported source statement.",
+        "",
+        "| Fund | Account No | Opening Balance | Closing Balance | Source Statement Verified |",
         "|---|---|---:|---:|---|",
     ]
     for a in accounts:
+        period_opening, period_closing = included_period_balances(conn, a["id"], months)
         lines.append(
-            f"| {a['fund_type']} | `{a['account_no']}` | {format_inr(a['opening_balance_paise'])} "
-            f"| {format_inr(a['closing_balance_paise'])} | {'YES (₹0.00 variance)' if a['balance_verified'] else 'NO'} |"
+            f"| {a['fund_type']} | `{a['account_no']}` | "
+            f"{format_inr(period_opening) if period_opening is not None else 'N/A'} "
+            f"| {format_inr(period_closing) if period_closing is not None else 'N/A'} "
+            f"| {'YES (₹0.00 variance)' if a['balance_verified'] else 'NO'} |"
         )
 
     lines.extend([

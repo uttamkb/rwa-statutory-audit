@@ -138,11 +138,52 @@ def test_expense_logger_api_endpoints(tmp_path: Path):
     # Update expense
     upd_resp = client.put(
         f"/workspaces/{soc_id}/expenses/{exp_id}",
-        json={"approved_by": "Secretary", "amount_inr": "14300.00"},
+        json={
+            "approved_by": "Secretary",
+            "amount_inr": "14300.00",
+            "txn_date": "2026-06-08",
+        },
     )
     assert upd_resp.status_code == 200
     assert upd_resp.json()["expense"]["approved_by"] == "Secretary"
     assert upd_resp.json()["expense"]["amount_paise"] == 1430000
+    assert upd_resp.json()["expense"]["month_key"] == "2026-06"
+
+    receipt_resp = client.post(
+        f"/workspaces/{soc_id}/expenses/{exp_id}/receipt",
+        files={"receipt": ("replacement.pdf", b"%PDF-1.4 replacement receipt", "application/pdf")},
+    )
+    assert receipt_resp.status_code == 200, receipt_resp.text
+    replacement = receipt_resp.json()
+    assert replacement["voucher"]["file_name"] == "replacement.pdf"
+    assert Path(replacement["voucher"]["file_path"]).parent.name == "June"
+    assert Path(replacement["voucher"]["file_path"]).is_file()
+    assert Path(created["voucher"]["file_path"]).parent.name == "May"
+    assert Path(created["voucher"]["file_path"]).is_file()
+    assert replacement["expense"]["receipt_no"] == "BILL-501"
+
+    listed_after_receipt = client.get(
+        f"/workspaces/{soc_id}/expenses",
+        params={"month_key": "2026-06", "source": "APP_LOGGED"},
+    ).json()["expenses"][0]
+    assert listed_after_receipt["voucher_id"] == replacement["voucher"]["id"]
+    assert listed_after_receipt["voucher_file_name"] == "replacement.pdf"
+
+    out_of_scope_create = client.post(
+        f"/workspaces/{soc_id}/expenses",
+        data={
+            "txn_date": "2026-03-31",
+            "category": "Utilities",
+            "amount_inr": "100",
+            "payment_method": "NEFT",
+        },
+    )
+    assert out_of_scope_create.status_code == 400
+    out_of_scope_update = client.put(
+        f"/workspaces/{soc_id}/expenses/{exp_id}",
+        json={"txn_date": "2027-04-01"},
+    )
+    assert out_of_scope_update.status_code == 400
 
     # Export Excel register & download it
     exp_resp = client.post(f"/workspaces/{soc_id}/expenses/export-xlsx")
