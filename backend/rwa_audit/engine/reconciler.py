@@ -281,6 +281,61 @@ def _is_cash_method(method: str) -> bool:
     return "cash" in (method or "").lower()
 
 
+def _link_card_items(conn, society_id: int, month_key: str, cc_expenses: list, payments: list) -> tuple[list[int], int]:
+    """Match card-statement lines to Credit Card register rows by exact amount, date (<=7d) and merchant.
+
+    Only a 1-to-1 match is linked (to the month's card-bill payment, so it shows as matched);
+    anything with several candidates is left alone. Returns (linked expense ids, ambiguous items).
+    """
+    if not cc_expenses or not payments:
+        return [], 0
+    items = conn.execute(
+        "SELECT id, txn_date, merchant, amount_paise FROM credit_card_items WHERE society_id = ?",
+        (society_id,),
+    ).fetchall()
+    if not items:
+        return [], 0
+
+    def _cands(e) -> list:
+        near = [
+            i for i in items
+            if i["amount_paise"] == e["amount_paise"] and _days_between(i["txn_date"], e["txn_date"]) <= 7
+        ]
+        if len(near) > 1:
+            named = [i for i in near if _has_token_overlap(i["merchant"], e["vendor_name"], e["description"])]
+            near = named or near
+        return near
+
+    by_exp = {e["id"]: _cands(e) for e in cc_expenses}
+    exp_per_item: dict[int, int] = {}
+    for cands in by_exp.values():
+        for i in cands:
+            exp_per_item[i["id"]] = exp_per_item.get(i["id"], 0) + 1
+    ambiguous_items = {
+        i["id"] for cands in by_exp.values() for i in cands
+        if len(cands) > 1 or exp_per_item[i["id"]] > 1
+    }
+    linked: list[int] = []
+    for e in cc_expenses:
+        cands = by_exp[e["id"]]
+        if len(cands) != 1 or exp_per_item[cands[0]["id"]] != 1:
+            continue
+        pay = min(payments, key=lambda p: (_days_between(p["txn_date"], e["txn_date"]), p["id"]))
+        item = cands[0]
+        conn.execute(
+            """
+            INSERT INTO reconciliation_matches (
+                society_id, month_key, bank_txn_id, expense_entry_id, match_tier, tds_paise, status, notes
+            ) VALUES (?, ?, ?, ?, 'TIER3_SPLIT_CC', 0, 'MATCHED', ?)
+            """,
+            (society_id, month_key, pay["id"], e["id"],
+             f"Card statement line: {item['merchant']} on {item['txn_date']} (settled via card bill payment)"),
+        )
+        conn.execute("UPDATE credit_card_items SET linked_bank_txn_id = ? WHERE id = ?", (pay["id"], item["id"]))
+        linked.append(e["id"])
+    return linked, len(ambiguous_items)
+
+
 def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -> dict:
     """Run deterministic reconciliation for a single month_key (YYYY-MM), preserving manual overrides."""
     society = conn.execute(
@@ -419,6 +474,7 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
 
     # Step 2: Classify Credit Card bill payments & Petty Cash withdrawals on bank side
     cc_bill_payments_paise = 0
+    cc_payment_txns: list = []
     cash_withdrawals_paise = 0
     tds_challans_paise = 0
 
@@ -428,6 +484,7 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
         if _CC_BANK_RE.search(b["narration"]):
             matched_bank_ids.add(b["id"])
             cc_bill_payments_paise += b["debit_paise"]
+            cc_payment_txns.append(b)
             conn.execute(
                 "UPDATE bank_transactions SET classification = 'CC_BILL_PAYMENT' WHERE id = ?",
                 (b["id"],),
@@ -608,6 +665,16 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
                 (society_id, month_key, b["id"]),
             )
 
+    # Step 3C: link card-statement lines to the register's Credit Card rows (unique matches only)
+    cc_linked, cc_ambiguous = _link_card_items(
+        conn, society_id, month_key,
+        [e for e in cc_expenses if e["id"] not in matched_exp_ids],
+        cc_payment_txns,
+    )
+    for eid in cc_linked:
+        matched_exp_ids.add(eid)
+    tier_counts["TIER3_SPLIT_CC"] += len(cc_linked)
+
     # Step 4: Petty Cash Imprest Roll-Forward
     opening_pc = int(society["opening_petty_cash_paise"])
     # Add prior months' net petty cash movement
@@ -707,6 +774,8 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
         "cc_bill_payments_paise": cc_bill_payments_paise,
         "cc_register_swipes_paise": cc_register_swipes_paise,
         "cc_variance_paise": cc_bill_payments_paise - cc_register_swipes_paise,
+        "cc_items_linked": len(cc_linked),
+        "cc_items_ambiguous": cc_ambiguous,
         "transfers": transfer_stats,
         "petty_cash": {
             "opening_paise": month_pc_opening,

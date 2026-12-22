@@ -28,6 +28,8 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   } | null>(null);
   const [ocrMissing, setOcrMissing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [lockedPdfs, setLockedPdfs] = useState<string[]>([]);
+  const [pdfPw, setPdfPw] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
 
@@ -97,13 +99,14 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     }
   }
 
-  async function handleRefreshAndReconcileMonth() {
+  async function handleRefreshAndReconcileMonth(unlockPasswords: Record<string, string> = {}) {
     if (!activeMonth) return;
     const monthLabel = formatMonthLabel(activeMonth);
     setBusy(true);
     setError("");
     try {
-      const imported = await api.importWorkspace(societyId);
+      const imported = await api.importWorkspace(societyId, unlockPasswords);
+      setLockedPdfs(imported.password_required_files ?? []);
       await api.reconcileMonth(societyId, activeMonth);
       await loadMonths();
       await loadDetail(activeMonth);
@@ -356,7 +359,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              onClick={handleRefreshAndReconcileMonth}
+              onClick={() => handleRefreshAndReconcileMonth()}
               disabled={busy || !activeMonth}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
@@ -451,6 +454,48 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
         )}
 
         {/* Accessible Tab Bar (Fixes F16, F18) */}
+        {lockedPdfs.length > 0 && (
+          <form
+            role="alert"
+            aria-label="Unlock password-protected PDFs"
+            className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const entered = Object.fromEntries(
+                Object.entries(pdfPw).filter(([, v]) => v.trim())
+              );
+              void handleRefreshAndReconcileMonth(entered);
+            }}
+          >
+            <p className="font-semibold">
+              {lockedPdfs.length} PDF(s) are password-protected (card statements are needed to match Credit Card
+              rows). Enter the password once — it is saved for this workspace and reused next time.
+            </p>
+            {lockedPdfs.map((fp, idx) => (
+              <div key={fp} className="flex flex-wrap items-center gap-2">
+                <label htmlFor={`locked-pw-${idx}`} title={fp} className="font-mono min-w-[240px] break-all">
+                  {fp.split(/[\\/]/).slice(-2).join("/")}
+                </label>
+                <input
+                  id={`locked-pw-${idx}`}
+                  type="password"
+                  autoComplete="off"
+                  placeholder="PDF password"
+                  value={pdfPw[fp] || ""}
+                  onChange={(e) => setPdfPw((p) => ({ ...p, [fp]: e.target.value }))}
+                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white flex-1 min-w-[160px]"
+                />
+              </div>
+            ))}
+            <button
+              type="submit"
+              disabled={busy || !Object.values(pdfPw).some((v) => v.trim())}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold disabled:opacity-50"
+            >
+              Unlock, save password &amp; re-reconcile
+            </button>
+          </form>
+        )}
         {ocrMissing && (
           <div
             role="status"

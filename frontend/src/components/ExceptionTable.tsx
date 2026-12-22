@@ -354,6 +354,19 @@ export const ExceptionTable: React.FC<Props> = ({
                             ? `Bridged (${r.payment_method})`
                             : r.payment_method || "Unmatched"}
                         </span>
+                        {pmLower.includes("credit") && (
+                          <span className="text-slate-600 text-xs">
+                            {!r.card_statement_loaded
+                              ? "No card statement loaded — add it to All Bills and refresh"
+                              : (r.card_candidates?.length ?? 0) === 0
+                              ? "Not found on card statement (check amount/date)"
+                              : `Card statement: ${r.card_candidates.length} possible line${
+                                  r.card_candidates.length > 1 ? "s" : ""
+                                } — ${r.card_candidates
+                                  .map((c: any) => `${c.merchant} ${c.txn_date}`)
+                                  .join("; ")}`}
+                          </span>
+                        )}
                         {r.voucher_code && (
                           <span className="text-emerald-700 font-semibold">
                             Bill found · {r.voucher_code}

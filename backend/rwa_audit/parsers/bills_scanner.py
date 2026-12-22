@@ -38,7 +38,51 @@ _AMOUNT_RE = re.compile(
     re.I,
 )
 _INV_RE = re.compile(r"(?:invoice|bill|receipt)\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Za-z0-9/\-_]+)", re.I)
-_CC_TXN_RE = re.compile(r"(\d{2}[/-]\d{2}[/-]\d{4})\s+(.+?)\s+([0-9,]+\.\d{2})\s*(CR|DR)?$", re.I)
+_CC_TXN_RE = re.compile(
+    r"^\s*(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{1,2}[\s\-]+[A-Za-z]{3,9}[\s\-,]+\d{2,4})"
+    r"\s+(.+?)\s+(?:₹|Rs\.?|INR)?\s*([0-9][0-9,]*\.\d{2})\s*(CR|DR|Cr|Dr)?\s*$",
+)
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_SERIAL_RE = re.compile(r"^\d{8,}\s+")          # bank reference/serial number before the merchant
+_TRAILING_POINTS_RE = re.compile(r"(?:\s+-?\d{1,6})+$")  # reward points / intl flag after the merchant
+
+
+def _parse_card_date(raw: str) -> str:
+    raw = raw.strip()
+    m = re.match(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$", raw)
+    if m:
+        d, mo, y = (int(x) for x in m.groups())
+    else:
+        m = re.match(r"(\d{1,2})[\s\-]+([A-Za-z]{3,9})[\s\-,]+(\d{2,4})$", raw)
+        if not m or m.group(2)[:3].lower() not in _MONTHS:
+            raise ValueError(raw)
+        d, mo, y = int(m.group(1)), _MONTHS[m.group(2)[:3].lower()], int(m.group(3))
+    if y < 100:
+        y += 2000
+    return f"{y:04d}-{mo:02d}-{d:02d}"
+
+
+def parse_card_lines(text: str) -> list[dict]:
+    """Purchases (debits) from the text of a credit-card statement; credits/payments are skipped."""
+    items: list[dict] = []
+    for line in text.splitlines():
+        m = _CC_TXN_RE.search(line.strip())
+        if not m:
+            continue
+        d_raw, merchant, amt_raw, crdr = m.groups()
+        if (crdr or "").upper() == "CR":
+            continue
+        merchant = _TRAILING_POINTS_RE.sub("", _SERIAL_RE.sub("", merchant.strip())).strip()
+        try:
+            txn_date = _parse_card_date(d_raw)
+            amount = to_paise(amt_raw)
+        except ValueError:
+            continue
+        if not merchant or amount <= 0:
+            continue
+        items.append({"txn_date": txn_date, "merchant": merchant, "amount_paise": amount})
+    return items
 
 
 @dataclass
@@ -49,6 +93,7 @@ class BillsScanResult:
     skipped_unsupported_files: int = 0
     cc_statements_found: list[str] = field(default_factory=list)
     password_required_files: list[str] = field(default_factory=list)
+    unlocked_passwords: dict[str, str] = field(default_factory=dict)  # file name -> password that worked
     images_ocred: int = 0
 
 
@@ -100,6 +145,7 @@ def extract_pdf_hints(pdf_path: Path, password: str | None = None) -> dict:
 
     is_cc = (
         "credit card" in full_text.lower()
+        or "card statement" in full_text.lower()
         or "corporate" in pdf_path.name.lower()
         or bool(re.search(r"\d{4}X{4,}\d{4}", pdf_path.name, re.I))
     )
@@ -114,23 +160,7 @@ def extract_pdf_hints(pdf_path: Path, password: str | None = None) -> dict:
         except ValueError:
             pass
 
-    cc_items: list[dict] = []
-    if is_cc and full_text:
-        for line in full_text.splitlines():
-            m = _CC_TXN_RE.search(line.strip())
-            if m:
-                d_raw, merchant, amt_raw, crdr = m.groups()
-                if (crdr or "").upper() == "CR":
-                    continue
-                parts = re.split(r"[/-]", d_raw)
-                txn_date = f"{parts[2]}-{parts[1]}-{parts[0]}"
-                cc_items.append(
-                    {
-                        "txn_date": txn_date,
-                        "merchant": merchant.strip(),
-                        "amount_paise": to_paise(amt_raw),
-                    }
-                )
+    cc_items = parse_card_lines(full_text) if is_cc and full_text else []
 
     # The keyword regex stays primary for digital PDFs (measured better than the photo parser on
     # them: the line parser mistook quantities/SAC codes for totals). It is capped so run-together
@@ -223,6 +253,15 @@ def scan_bills_folder(
                 pw = passwords.get(file_path.name) or passwords.get(str(file_path))
                 hints = extract_pdf_hints(file_path, password=pw)
                 if hints.get("password_required"):
+                    # other statements usually share a password: try the ones we already know
+                    for alt in dict.fromkeys(p for p in passwords.values() if p and p != pw):
+                        trial = extract_pdf_hints(file_path, password=alt)
+                        if not trial.get("password_required"):
+                            hints, pw = trial, alt
+                            break
+                if pw and not hints.get("password_required"):
+                    result.unlocked_passwords[file_path.name] = pw
+                if hints.get("password_required"):
                     result.password_required_files.append(str(file_path))
                     ocr_conf = "PASSWORD_REQUIRED"
                 else:
@@ -236,6 +275,12 @@ def scan_bills_folder(
                         ocr_conf = "PDF_TEXT"
                     if hints.get("is_cc_statement"):
                         result.cc_statements_found.append(str(file_path))
+                        if hints.get("cc_items"):
+                            # a re-scan replaces this statement's lines instead of duplicating them
+                            conn.execute(
+                                "DELETE FROM credit_card_items WHERE society_id = ? AND statement_file = ?",
+                                (society_id, file_path.name),
+                            )
                         for item in hints.get("cc_items", []):
                             ckey = content_hash(
                                 society_id, file_path.name, item["txn_date"], item["merchant"], item["amount_paise"]

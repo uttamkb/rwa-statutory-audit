@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS expense_entries (
     is_non_expense_transfer INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS pdf_passwords (
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    password TEXT NOT NULL,
+    PRIMARY KEY (society_id, file_name)
+);
+
 CREATE TABLE IF NOT EXISTS credit_card_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,

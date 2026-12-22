@@ -475,13 +475,28 @@ def create_app(
             skipped_unsupported = 0
             pw_required: list[str] = []
             if target_bills_dir:
+                # saved passwords first, then whatever was typed this time (keys may be full paths)
+                known_pw = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        "SELECT file_name, password FROM pdf_passwords WHERE society_id = ?", (society_id,)
+                    )
+                }
+                known_pw.update({Path(k).name: v for k, v in req.pdf_passwords.items() if v and v.strip()})
                 b_res = scan_bills_folder(
                     conn,
                     society_id,
                     Path(target_bills_dir),
                     fy_start_year=fiscal_year.start_year,
-                    pdf_passwords=req.pdf_passwords,
+                    pdf_passwords=known_pw,
                 )
+                for fname, pw in b_res.unlocked_passwords.items():
+                    conn.execute(
+                        "INSERT INTO pdf_passwords (society_id, file_name, password) VALUES (?, ?, ?) "
+                        "ON CONFLICT(society_id, file_name) DO UPDATE SET password = excluded.password",
+                        (society_id, fname, pw),
+                    )
+                conn.commit()
                 vouchers_added = b_res.vouchers_added
                 vouchers_existing = b_res.vouchers_existing
                 skipped_unsupported = b_res.skipped_unsupported_files
@@ -747,6 +762,22 @@ def create_app(
                 )
                 if e["id"] not in matched_exp_ids
             ]
+            card_items = [
+                dict(i)
+                for i in conn.execute(
+                    "SELECT txn_date, merchant, amount_paise FROM credit_card_items WHERE society_id = ?",
+                    (society_id,),
+                )
+            ]
+            for e in unmatched_expenses:
+                if "credit" not in (e.get("payment_method") or "").lower():
+                    continue
+                e["card_statement_loaded"] = bool(card_items)
+                e["card_candidates"] = [
+                    i for i in card_items
+                    if i["amount_paise"] == e["amount_paise"]
+                    and abs((_date.fromisoformat(i["txn_date"]) - _date.fromisoformat(e["txn_date"])).days) <= 7
+                ]
             linked_voucher_ids = {
                 r[0]
                 for r in conn.execute(

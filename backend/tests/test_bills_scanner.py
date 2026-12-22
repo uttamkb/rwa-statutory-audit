@@ -54,3 +54,21 @@ def test_scan_bills_folder_indexes_images_ignores_junk_and_flags_encrypted_pdf(t
     assert "VCH-2026-04-001" in codes
     assert "VCH-2026-11-001" in codes
     db.close()
+
+
+def test_parse_card_lines_handles_common_statement_layouts():
+    from rwa_audit.parsers.bills_scanner import parse_card_lines
+
+    text = "\n".join([
+        "Date SerNo Transaction Details Reward Points Amount (in Rs)",
+        "06/04/2026 12345678901 AMAZON PAY INDIA BANGALORE IN 28 14,203.00",
+        "11-04-2026 SWIGGY INSTAMART BANGALORE 2,805.00",
+        "12 Apr 2026 KAVERIONWHEELS ₹20,910.00 Dr",
+        "15/04/2026 PAYMENT RECEIVED THANK YOU 42,724.64 CR",
+        "Total Amount Due 41,021.19",
+    ])
+    got = parse_card_lines(text)
+    assert [(i["txn_date"], i["amount_paise"]) for i in got] == [
+        ("2026-04-06", 1420300), ("2026-04-11", 280500), ("2026-04-12", 2091000)
+    ]
+    assert got[0]["merchant"] == "AMAZON PAY INDIA BANGALORE IN"

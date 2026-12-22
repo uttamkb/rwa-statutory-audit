@@ -146,3 +146,49 @@ def test_fiscal_year_bounds_reconcile_month_and_petty_cash_rollforward(tmp_path:
     with pytest.raises(ValueError, match="outside FY 2026-27"):
         run_rwa_controls(db, soc_id, "2026-03")
     db.close()
+
+
+def _add_cc_item(db, soc_id, txn_date, merchant, amount_p, key):
+    db.execute(
+        """
+        INSERT INTO credit_card_items (society_id, content_key, statement_file, statement_month,
+                                       txn_date, merchant, amount_paise)
+        VALUES (?, ?, 'card.pdf', ?, ?, ?, ?)
+        """,
+        (soc_id, key, txn_date[:7], txn_date, merchant, amount_p),
+    )
+
+
+def test_card_statement_items_link_unique_card_expenses_only(tmp_path: Path):
+    db = init_db(tmp_path / "cc.db")
+    soc_id, _corp, oper_id = _seed_society(db, tmp_path)
+    pay_id = _add_bank_txn(db, oper_id, "2026-04-15", "CC1", "BIL/BPAY/001/I CICI BANK CRED/001", debit_p=2000000)
+    amazon = _add_expense(db, soc_id, "2026-04-06", 1420300, "Amazon", "Monitors", method="Credit Card")
+    swiggy = _add_expense(db, soc_id, "2026-04-06", 280500, "Swiggy Instamart", "Induction", method="Credit Card")
+    # two identical-amount rows, two identical statement lines -> ambiguous, must stay unlinked
+    twin_a = _add_expense(db, soc_id, "2026-04-11", 19200, "Flipkart", "Tools A", method="Credit Card")
+    twin_b = _add_expense(db, soc_id, "2026-04-11", 19200, "Flipkart", "Tools B", method="Credit Card")
+    lonely = _add_expense(db, soc_id, "2026-04-13", 22219, "Zomato", "Tea", method="Credit Card")
+    _add_cc_item(db, soc_id, "2026-04-07", "AMAZON PAY INDIA", 1420300, "k1")
+    _add_cc_item(db, soc_id, "2026-04-06", "SWIGGY INSTAMART BANGALORE", 280500, "k2")
+    _add_cc_item(db, soc_id, "2026-04-11", "FLIPKART INTERNET", 19200, "k3")
+    _add_cc_item(db, soc_id, "2026-04-11", "FLIPKART INTERNET", 19200, "k4")
+    db.commit()
+
+    rec = reconcile_month(db, soc_id, "2026-04")
+
+    linked = {
+        r[0]: r[1]
+        for r in db.execute(
+            "SELECT expense_entry_id, bank_txn_id FROM reconciliation_matches "
+            "WHERE society_id = ? AND expense_entry_id IS NOT NULL AND bank_txn_id IS NOT NULL",
+            (soc_id,),
+        )
+    }
+    assert linked == {amazon: pay_id, swiggy: pay_id}
+    assert twin_a not in linked and twin_b not in linked and lonely not in linked
+    assert rec["cc_items_linked"] == 2
+    assert rec["cc_items_ambiguous"] == 2  # the two Flipkart statement lines
+    # idempotent: a second run gives the same links
+    assert reconcile_month(db, soc_id, "2026-04")["cc_items_linked"] == 2
+    db.close()

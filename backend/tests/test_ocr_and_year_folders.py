@@ -294,3 +294,33 @@ def test_health_reports_whether_ocr_is_installed(tmp_path: Path):
     body = TestClient(create_app(data_dir=tmp_path / "appdata")).get("/health").json()
     assert body["status"] == "ok"
     assert body["ocr"] == ("installed" if ocr_installed() else "missing")
+
+
+def test_pdf_password_is_saved_once_unlocked_and_reused(tmp_path: Path, monkeypatch):
+    from rwa_audit.parsers import bills_scanner
+
+    client, soc_id, _vid = _open_workspace_with_one_photo(tmp_path)
+    month_dir = tmp_path / "ws" / "All Bills" / "April"
+    (month_dir / "card_a.pdf").write_bytes(b"%PDF-1.4 a")
+    (month_dir / "card_b.pdf").write_bytes(b"%PDF-1.4 b")
+
+    def fake_hints(path, password=None):
+        if password != "secret":
+            return {"password_required": True, "is_cc_statement": False, "raw_text": ""}
+        return {"password_required": False, "is_cc_statement": False, "raw_text": "unlocked text",
+                "invoice_no": "", "amount_paise": 0, "vendor": "", "txn_date": ""}
+
+    monkeypatch.setattr(bills_scanner, "extract_pdf_hints", fake_hints)
+    url = f"/workspaces/{soc_id}/import"
+
+    first = client.post(url, json={}).json()
+    assert len(first["password_required_files"]) == 2
+
+    wrong = client.post(url, json={"pdf_passwords": {str(month_dir / "card_a.pdf"): "nope"}}).json()
+    assert len(wrong["password_required_files"]) == 2  # a wrong password is not saved
+
+    ok = client.post(url, json={"pdf_passwords": {str(month_dir / "card_a.pdf"): "secret"}}).json()
+    assert ok["password_required_files"] == []  # card_b shares the same password
+
+    again = client.post(url, json={}).json()  # nothing typed: the saved password is reused
+    assert again["password_required_files"] == []
