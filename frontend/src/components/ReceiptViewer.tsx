@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
 import { HelpTip } from "./HelpTip";
-import { moneyFigures, suggestExpenses, type ExpenseCandidate } from "../lib/receiptMatch";
+import { moneyFigures, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../lib/receiptMatch";
 
 type VoucherPatch = { amount_inr?: string; vendor?: string; date?: string };
 
@@ -16,6 +16,7 @@ interface Props {
   /** Expense rows that still lack a receipt, used to suggest where an unlinked bill belongs. */
   expenseCandidates?: ExpenseCandidate[];
   onLinkSuggestion?: (voucherId: number, expense: ExpenseCandidate) => Promise<void>;
+  onLinkGroup?: (voucherId: number, expenses: ExpenseCandidate[]) => Promise<void>;
   /** Save what a person read off the bill (amount / vendor / date). */
   onCorrectVoucher?: (voucherId: number, patch: VoucherPatch) => Promise<void>;
 }
@@ -29,6 +30,7 @@ export const ReceiptViewer: React.FC<Props> = ({
   onLinkVoucher,
   expenseCandidates = [],
   onLinkSuggestion,
+  onLinkGroup,
   onCorrectVoucher,
 }) => {
   const [filterMode, setFilterMode] = useState<"all" | "unlinked" | "unparsed">("all");
@@ -90,9 +92,28 @@ export const ReceiptViewer: React.FC<Props> = ({
   const origDate: string = active?.ocr_date || "";
   const figures = useMemo(() => moneyFigures(rawText), [rawText]);
   const suggestions = useMemo(
-    () => (active && !active.is_linked && onLinkSuggestion ? suggestExpenses(active, expenseCandidates) : []),
+    () => {
+      if (!active || !onLinkSuggestion) return [];
+      const all = suggestExpenses(active, expenseCandidates);
+      // a bill that is already linked may still cover another payment to the same vendor
+      return active.is_linked ? all.filter((sg) => sg.reasons.includes("Vendor name on bill")) : all;
+    },
     [active, expenseCandidates, onLinkSuggestion]
   );
+  const splitGroups = useMemo(
+    () => (active && onLinkGroup ? suggestSplitGroups(active, expenseCandidates) : []),
+    [active, expenseCandidates, onLinkGroup]
+  );
+  const [linkingGroup, setLinkingGroup] = useState(false);
+  async function handleLinkGroup(expenses: ExpenseCandidate[]) {
+    if (!active || !onLinkGroup) return;
+    setLinkingGroup(true);
+    try {
+      await onLinkGroup(active.id, expenses);
+    } finally {
+      setLinkingGroup(false);
+    }
+  }
   const editPatch: VoucherPatch = {};
   if (editAmount.trim() !== origAmount) editPatch.amount_inr = editAmount.trim();
   if (editVendor.trim() !== origVendor) editPatch.vendor = editVendor.trim();
@@ -338,7 +359,8 @@ export const ReceiptViewer: React.FC<Props> = ({
             <span className="font-mono font-semibold text-slate-900">{active.voucher_code}</span>
             {active.is_linked && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
-                <CheckCircle2 className="w-3 h-3" aria-hidden="true" /> Linked
+                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />{" "}
+                {active.linked_count > 1 ? `Linked to ${active.linked_count} expenses` : "Linked"}
               </span>
             )}
             {active.ocr_amount_paise > 0 && (
@@ -352,6 +374,43 @@ export const ReceiptViewer: React.FC<Props> = ({
       )}
 
       {/* Likely expenses: turns "browse and hunt" into "confirm one of three" */}
+      {active && splitGroups.length > 0 && (
+        <div className="border-t border-slate-200 bg-sky-50/70 px-4 py-2.5 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-900">
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> One bill, several payments
+          </div>
+          <ul className="space-y-1.5">
+            {splitGroups.map((g) => (
+              <li
+                key={g.expenses.map((e) => e.id).join("-")}
+                className="flex items-center gap-2 rounded-lg border border-sky-200 bg-white px-2.5 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-slate-900 truncate">
+                    <strong>{g.expenses[0].vendor || "Expense"}</strong>
+                    <span className="tabular-nums text-slate-700">
+                      {" "}· {g.expenses.map((e) => formatInrFromPaise(e.amountPaise)).join(" + ")} ={" "}
+                      {formatInrFromPaise(g.totalPaise)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-sky-800 truncate">{g.reasons.join(" · ")}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleLinkGroup(g.expenses)}
+                  disabled={linkingGroup}
+                  aria-label={`Link this bill to all ${g.expenses.length} payments`}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-700 text-white text-xs font-semibold hover:bg-sky-800 disabled:opacity-50"
+                >
+                  <Link2 className="w-3 h-3" aria-hidden="true" />
+                  {linkingGroup ? "Linking..." : `Link all ${g.expenses.length}`}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {active && suggestions.length > 0 && (
         <div className="border-t border-slate-200 bg-emerald-50/60 px-4 py-2.5 space-y-1.5">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
@@ -600,6 +659,9 @@ export const ReceiptViewer: React.FC<Props> = ({
               <span className="truncate max-w-[140px]">{v.file_name}</span>
               {v.is_linked && (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+              )}
+              {v.linked_count > 1 && (
+                <span className="text-[10px] font-semibold text-emerald-800 shrink-0">×{v.linked_count}</span>
               )}
             </button>
           ))}

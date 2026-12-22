@@ -15,6 +15,12 @@ export interface Suggestion {
   reasons: string[];
 }
 
+export interface SplitSuggestion {
+  expenses: ExpenseCandidate[];
+  totalPaise: number;
+  reasons: string[];
+}
+
 export interface MoneyFigure {
   paise: number;
   text: string;
@@ -110,6 +116,50 @@ export function suggestExpenses(voucher: any, candidates: ExpenseCandidate[], li
   }
   ranked.sort((a, b) => b.score - a.score || a.expense.id - b.expense.id);
   return ranked.slice(0, limit);
+}
+
+function* subsets<T>(items: T[], size: number, start = 0, acc: T[] = []): Generator<T[]> {
+  if (acc.length === size) { yield acc; return; }
+  for (let i = start; i < items.length; i++) yield* subsets(items, size, i + 1, [...acc, items[i]]);
+}
+
+/**
+ * One invoice paid in several instalments: 2-4 same-vendor expenses whose amounts add up to a figure
+ * on the bill (its amount, or any total in its text). Only offered when the vendor is on the bill.
+ */
+export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[], limit = 2): SplitSuggestion[] {
+  if (!voucher || candidates.length < 2) return [];
+  const rawText: string = voucher.ocr_raw_text || "";
+  const billTokens = tokens(`${voucher.ocr_vendor || ""} ${rawText} ${voucher.file_name || ""}`);
+  const targets = new Set<number>(moneyFigures(rawText, 40).map((f) => f.paise));
+  if (voucher.ocr_amount_paise > 0) targets.add(voucher.ocr_amount_paise);
+  if (!targets.size) return [];
+
+  // group by vendor key, keep groups whose vendor is named on the bill
+  const groups = new Map<string, ExpenseCandidate[]>();
+  for (const c of candidates) {
+    const vt = [...tokens(c.vendor)];
+    if (!vt.length || !vt.some((t) => billTokens.has(t))) continue;
+    const key = vt.sort().join(" ");
+    groups.set(key, [...(groups.get(key) || []), c]);
+  }
+  const out: SplitSuggestion[] = [];
+  for (const pool of groups.values()) {
+    const capped = pool.slice(0, 12);
+    for (let size = 2; size <= Math.min(4, capped.length); size++) {
+      for (const combo of subsets(capped, size)) {
+        const total = combo.reduce((a, c) => a + c.amountPaise, 0);
+        if (!targets.has(total)) continue;
+        out.push({
+          expenses: combo,
+          totalPaise: total,
+          reasons: [`${size} payments add up to the bill total`, "Vendor name on bill"],
+        });
+      }
+    }
+  }
+  out.sort((a, b) => a.expenses.length - b.expenses.length || a.expenses[0].id - b.expenses[0].id);
+  return out.slice(0, limit);
 }
 
 /** Expense rows that still lack a receipt, from the month-detail payload. */

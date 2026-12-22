@@ -778,13 +778,15 @@ def create_app(
                     if i["amount_paise"] == e["amount_paise"]
                     and abs((_date.fromisoformat(i["txn_date"]) - _date.fromisoformat(e["txn_date"])).days) <= 7
                 ]
-            linked_voucher_ids = {
-                r[0]
+            linked_counts = {
+                r[0]: r[1]
                 for r in conn.execute(
-                    "SELECT voucher_id FROM reconciliation_matches WHERE society_id = ? AND voucher_id IS NOT NULL",
+                    "SELECT voucher_id, COUNT(DISTINCT expense_entry_id) FROM reconciliation_matches "
+                    "WHERE society_id = ? AND voucher_id IS NOT NULL GROUP BY voucher_id",
                     (society_id,),
                 )
             }
+            linked_voucher_ids = set(linked_counts)
             vouchers = []
             for v in conn.execute(
                 "SELECT * FROM vouchers WHERE society_id = ? AND month_key = ? ORDER BY voucher_code",
@@ -792,6 +794,7 @@ def create_app(
             ):
                 vd = dict(v)
                 vd["is_linked"] = vd["id"] in linked_voucher_ids
+                vd["linked_count"] = int(linked_counts.get(vd["id"], 0))
                 vouchers.append(vd)
             findings = [
                 dict(f)

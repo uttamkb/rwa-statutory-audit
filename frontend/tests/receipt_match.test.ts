@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildExpenseCandidates, moneyFigures, suggestExpenses, type ExpenseCandidate } from "../src/lib/receiptMatch";
+import { buildExpenseCandidates, moneyFigures, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../src/lib/receiptMatch";
 
 const exp = (id: number, vendor: string, amountPaise: number, date = ""): ExpenseCandidate => ({
   id, vendor, amountPaise, date, description: "", label: `${vendor}`,
@@ -57,5 +57,24 @@ describe("buildExpenseCandidates", () => {
     };
     expect(buildExpenseCandidates(detail, (p) => `₹${p / 100}`).map((c) => c.id)).toEqual([1, 3]);
     expect(buildExpenseCandidates(null, () => "")).toEqual([]);
+  });
+});
+
+describe("suggestSplitGroups", () => {
+  const bill = { ocr_raw_text: "AS Security Solution Tax Invoice Grand Total 36,500.00", ocr_amount_paise: 3_650_000, file_name: "inv.pdf" };
+
+  it("offers two same-vendor payments that add up to the bill total", () => {
+    const got = suggestSplitGroups(bill, [
+      exp(1, "AS Security Solution", 1_000_000), exp(2, "AS Security Solution", 2_650_000),
+      exp(3, "AS Security Solution", 500_000), exp(4, "Other Vendor", 2_650_000),
+    ]);
+    expect(got).toHaveLength(1);
+    expect(got[0].expenses.map((e) => e.id)).toEqual([1, 2]);
+    expect(got[0].totalPaise).toBe(3_650_000);
+  });
+
+  it("ignores sums that do not match, other vendors, and vendors not on the bill", () => {
+    expect(suggestSplitGroups(bill, [exp(1, "AS Security Solution", 1_000_000), exp(2, "AS Security Solution", 2_000_000)])).toEqual([]);
+    expect(suggestSplitGroups(bill, [exp(1, "Zeta Traders", 1_000_000), exp(2, "Zeta Traders", 2_650_000)])).toEqual([]);
   });
 });

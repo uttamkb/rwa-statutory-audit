@@ -324,3 +324,30 @@ def test_pdf_password_is_saved_once_unlocked_and_reused(tmp_path: Path, monkeypa
 
     again = client.post(url, json={}).json()  # nothing typed: the saved password is reused
     assert again["password_required_files"] == []
+
+
+def test_one_bill_can_vouch_two_expenses_paid_in_two_bank_debits(tmp_path: Path):
+    client, soc_id, vid = _open_workspace_with_one_photo(tmp_path)
+    (tmp_path / "ws" / "Expense_tracker_2026.csv").write_text(
+        "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By\n"
+        "2026-04-02,April,Q1,Security,CCTV,Advance for camera,10000,NEFT,AS Security Solution,,\n"
+        "2026-04-05,April,Q1,Security,CCTV,Payment for CCTV,26500,NEFT,AS Security Solution,,\n",
+        encoding="utf-8",
+    )
+    assert client.post(f"/workspaces/{soc_id}/import", json={}).status_code == 200
+    detail = client.get(f"/workspaces/{soc_id}/months/2026-04").json()
+    exps = [e for e in detail["unmatched_expenses"] if e["vendor_name"] == "AS Security Solution"]
+    assert len(exps) == 2
+    for e in exps:
+        r = client.post(f"/workspaces/{soc_id}/overrides", json={
+            "month_key": "2026-04", "target_type": "EXPENSE_VOUCHER", "target_id": e["id"],
+            "resolution_type": "VOUCHED", "linked_id": vid, "note": "one invoice, two payments"})
+        assert r.status_code == 200, r.text
+    detail = client.get(f"/workspaces/{soc_id}/months/2026-04").json()
+    after = {e["id"]: e for e in detail["unmatched_expenses"]}
+    assert all(after[e["id"]]["voucher_id"] == vid for e in exps)
+    assert next(v for v in detail["vouchers"] if v["id"] == vid)["linked_count"] == 2
+    # re-reconciling keeps both links
+    client.post(f"/workspaces/{soc_id}/months/2026-04/reconcile")
+    detail = client.get(f"/workspaces/{soc_id}/months/2026-04").json()
+    assert all({x["id"]: x for x in detail["unmatched_expenses"]}[e["id"]]["voucher_id"] == vid for e in exps)

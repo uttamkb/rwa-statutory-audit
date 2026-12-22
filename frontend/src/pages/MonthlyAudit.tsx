@@ -180,6 +180,12 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     await handleLinkVoucher(voucherId, { id: expense.id, label: expense.label });
   }
 
+  async function handleLinkGroup(voucherId: number, expenses: ExpenseCandidate[]) {
+    for (const exp of expenses) {
+      await handleLinkVoucher(voucherId, { id: exp.id, label: exp.label });
+    }
+  }
+
   async function handleCorrectVoucher(
     voucherId: number,
     patch: { amount_inr?: string; vendor?: string; date?: string }
@@ -707,6 +713,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   onLinkVoucher={(voucherId) => handleLinkVoucher(voucherId)}
                   expenseCandidates={buildExpenseCandidates(detail, formatInrFromPaise)}
                   onLinkSuggestion={handleLinkSuggestion}
+                  onLinkGroup={handleLinkGroup}
                   onCorrectVoucher={handleCorrectVoucher}
                 />
               </div>
