@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AuditApiClient, formatInrFromPaise, formatMonthLabel } from "../api/client";
 import { ExceptionTable } from "../components/ExceptionTable";
 import { ReceiptViewer } from "../components/ReceiptViewer";
+import { buildExpenseCandidates, type ExpenseCandidate } from "../lib/receiptMatch";
 import { HelpTip } from "../components/HelpTip";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 
@@ -25,9 +26,14 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     label: string;
     voucherId?: number | null;
   } | null>(null);
+  const [ocrMissing, setOcrMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    api.health().then((h) => setOcrMissing(h.ocr === "missing")).catch(() => undefined);
+  }, [api]);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -140,8 +146,11 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     }
   }
 
-  async function handleLinkVoucher(voucherId: number) {
-    if (!selectedExp || !activeMonth || selectedExp.month_key !== activeMonth) {
+  async function handleLinkVoucher(
+    voucherId: number,
+    target: { id: number; label: string } | null = selectedExp
+  ) {
+    if (!target || !activeMonth || (target === selectedExp && selectedExp?.month_key !== activeMonth)) {
       setError("Selected expense does not belong to the active month. Please re-select.");
       return;
     }
@@ -150,16 +159,37 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
       await api.saveOverride(societyId, {
         month_key: activeMonth,
         target_type: "EXPENSE_VOUCHER",
-        target_id: selectedExp.id,
+        target_id: target.id,
         resolution_type: "VOUCHED",
         linked_id: voucherId,
         note: "Linked via Side-by-Side Receipt Viewer",
       });
       await loadMonths();
       await loadDetail(activeMonth);
-      showToast(`Linked receipt to ${selectedExp.label}.`);
+      showToast(`Linked receipt to ${target.label}.`);
     } catch (err: any) {
       setError(err.message || "Failed to link receipt.");
+      throw err; // lets the viewer stay on this bill instead of advancing
+    }
+  }
+
+  async function handleLinkSuggestion(voucherId: number, expense: ExpenseCandidate) {
+    await handleLinkVoucher(voucherId, { id: expense.id, label: expense.label });
+  }
+
+  async function handleCorrectVoucher(
+    voucherId: number,
+    patch: { amount_inr?: string; vendor?: string; date?: string }
+  ) {
+    setError("");
+    try {
+      await api.correctVoucher(societyId, voucherId, patch);
+      await loadMonths();
+      if (activeMonth) await loadDetail(activeMonth);
+      showToast("Bill details saved and month re-reconciled.");
+    } catch (err: any) {
+      setError(err.message || "Failed to save bill details.");
+      throw err;
     }
   }
 
@@ -421,6 +451,19 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
         )}
 
         {/* Accessible Tab Bar (Fixes F16, F18) */}
+        {ocrMissing && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              <strong>Photo reading (OCR) is not installed in this copy of the app.</strong> Bill photos
+              will not be read automatically. You can still link bills by hand, or type the amount in the
+              receipt panel&apos;s &quot;Read text&quot; section.
+            </span>
+          </div>
+        )}
         <div role="tablist" aria-label="Audit views" className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
           {(
             [
@@ -616,7 +659,10 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   vouchers={detail.vouchers}
                   focusVoucherId={selectedExp?.voucherId}
                   selectedExpense={selectedExp}
-                  onLinkVoucher={handleLinkVoucher}
+                  onLinkVoucher={(voucherId) => handleLinkVoucher(voucherId)}
+                  expenseCandidates={buildExpenseCandidates(detail, formatInrFromPaise)}
+                  onLinkSuggestion={handleLinkSuggestion}
+                  onCorrectVoucher={handleCorrectVoucher}
                 />
               </div>
             )}

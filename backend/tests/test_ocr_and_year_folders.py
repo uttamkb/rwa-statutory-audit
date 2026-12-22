@@ -8,7 +8,7 @@ from rwa_audit.db import content_hash, init_db
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.parsers import bills_scanner
 from rwa_audit.parsers.bills_scanner import normalize_month_folder, scan_bills_folder
-from rwa_audit.parsers.ocr import OcrResult, parse_receipt_lines
+from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, OcrResult, parse_receipt_lines
 
 # Real RapidOCR line output from two Sanvi phone-photo bills (Feb 2026 folder)
 SV_SERVICES_LINES = [
@@ -46,6 +46,74 @@ def test_parse_receipt_lines_extracts_total_date_vendor():
     assert sk.amount_paise == 3_22_823_00  # Total Payable beats line items
     assert sk.txn_date == "2026-01-30"
     assert "SECURITY" in sk.vendor.upper()
+
+
+def test_total_line_that_also_carries_a_date_still_yields_the_amount():
+    """Regression: a date on the total line used to wipe out every number on it."""
+    res = parse_receipt_lines(["ACME PLUMBING WORKS", "Grand Total 42,000 Dt. 01/04/2026"])
+    assert res.amount_paise == 42_000_00
+    assert res.txn_date == "2026-04-01"
+
+
+def test_subtotal_words_and_quantity_lines_never_win_over_the_payable_total():
+    assert parse_receipt_lines(
+        ["BRIGHT ELECTRICALS", "Sub Total 10,000", "CGST 900", "SGST 900", "Total 11,800"]
+    ).amount_paise == 11_800_00
+    assert parse_receipt_lines(
+        ["CLEAN CORP", "Total Amount in Words: Eleven Thousand", "SAC CODE:998729", "Grand Total", "11,800"]
+    ).amount_paise == 11_800_00
+    assert parse_receipt_lines(
+        ["DELTA SUPPLIES", "Total Qty 12", "Net Payable 5,400"]
+    ).amount_paise == 5_400_00
+
+
+def test_amount_takes_the_first_money_figure_after_the_label_not_the_largest():
+    # "1" is a serial/qty column; the payable figure follows it on the same line.
+    assert parse_receipt_lines(["EAGLE SECURITY", "Total Payable 1 98,000"]).amount_paise == 98_000_00
+
+
+def test_rs_prefix_without_space_does_not_drop_the_leading_digit():
+    """Regression: 'Total Rs.5,400' used to read as Rs.400 (the 5 was rejected after the dot)."""
+    assert parse_receipt_lines(["ACME", "Total Rs.5,400"]).amount_paise == 5_400_00
+    assert parse_receipt_lines(["ACME", "Grand Total Rs.12,500.50"]).amount_paise == 12_500_50
+    # decimals must still not be split into a second number
+    assert parse_receipt_lines(["ACME", "Total 5400.50"]).amount_paise == 5_400_50
+
+
+def test_unreadable_receipt_degrades_to_zero_without_raising():
+    res = parse_receipt_lines(["%%%", "   ", "###"])
+    assert res.amount_paise == 0 and res.txn_date == "" and res.invoice_no == ""
+
+
+def _box(text, cx, cy, h=20.0):
+    return {"t": text, "cx": cx, "cy": cy, "h": h, "s": 1.0, "placed": True}
+
+
+def test_amount_above_label_in_a_skewed_photo_is_found_by_geometry():
+    """Regression: on a rotated photo the figure sits ABOVE 'Grand Total' and list order misses it."""
+    items = [_box("42,000", 775, 244), _box("Grand Total", 775, 324), _box("To", 421, 786)]
+    lines = ["Amouunut", "Grand Total", "To", "42,000"]  # scrambled reading order: nothing after the label
+    assert parse_receipt_lines(lines, items).amount_paise == 42_000_00
+    # without geometry the same lines yield nothing - the fallback is what recovers it
+    assert parse_receipt_lines(["Grand Total", "To"]).amount_paise == 0
+
+
+def test_geometry_prefers_stronger_label_and_ignores_distant_numbers():
+    items = [
+        _box("Total", 100, 100), _box("1,000", 140, 100),            # weak label, near
+        _box("Grand Total", 100, 400), _box("5,000", 140, 400),      # strong label, near
+        _box("Ph 9900377329", 100, 900),                              # far away: must not count
+    ]
+    assert parse_receipt_lines([i["t"] for i in items], items).amount_paise == 5_000_00
+    # the figure is >3 text-heights away AND >2 lines later, so neither parser may claim it
+    far = [_box("Grand Total", 100, 100), _box("To", 100, 140), _box("Date", 100, 180),
+           _box("Sign", 100, 220), _box("5,000", 100, 2000)]
+    assert parse_receipt_lines([i["t"] for i in far], far).amount_paise == 0
+
+
+def test_absurd_amounts_are_dropped_not_stored():
+    huge = parse_receipt_lines(["ACME", "Grand Total 8,42,41,00,00,000"])
+    assert huge.amount_paise == 0 or huge.amount_paise <= MAX_PLAUSIBLE_PAISE
 
 
 def _seed(tmp_path: Path):
@@ -161,3 +229,68 @@ def test_renamed_folder_moves_existing_bills_and_ocr_is_cached(tmp_path: Path, m
     assert row["voucher_code"].startswith("VCH-2026-02-")
     assert row["ocr_confidence"] == "IMAGE_OCR"
     assert "February 2026" in row["file_path"]
+
+
+def _open_workspace_with_one_photo(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from rwa_audit.api.app import create_app
+
+    ws = tmp_path / "ws"
+    month_dir = ws / "All Bills" / "April"
+    month_dir.mkdir(parents=True)
+    (month_dir / "photo_001.jpg").write_bytes(b"\xff\xd8\xff\xe0testjpg")
+    (ws / "Expense_tracker_2026.csv").write_text(
+        "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By\n"
+        "2026-04-05,April,Q2,Utilities,Diesel,Generator Diesel,36396,NEFT,Surya Power,,\n",
+        encoding="utf-8",
+    )
+    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    soc_id = client.post(
+        "/workspaces/open",
+        json={"workspace_dir": str(ws), "society_name": "S", "financial_year": "FY 2026-27",
+              "opening_petty_cash_inr": 0},
+    ).json()["society_id"]
+    assert client.post(f"/workspaces/{soc_id}/import", json={}).status_code == 200
+    vid = client.get(f"/workspaces/{soc_id}/months/2026-04").json()["vouchers"][0]["id"]
+    return client, soc_id, vid
+
+
+def test_manual_correction_is_stored_locked_and_survives_a_rescan(tmp_path: Path):
+    client, soc_id, vid = _open_workspace_with_one_photo(tmp_path)
+
+    r = client.patch(f"/workspaces/{soc_id}/vouchers/{vid}",
+                     json={"amount_inr": "36,396", "vendor": "Surya Power", "date": "2026-04-05"})
+    assert r.status_code == 200, r.text
+    got = r.json()["voucher"]
+    assert (got["ocr_amount_paise"], got["ocr_vendor"], got["ocr_date"], got["ocr_confidence"]) == (
+        36_396_00, "Surya Power", "2026-04-05", "MANUAL")
+
+    # Re-importing re-scans the folder: the human-entered values must not be clobbered
+    assert client.post(f"/workspaces/{soc_id}/import", json={}).status_code == 200
+    v = client.get(f"/workspaces/{soc_id}/months/2026-04").json()["vouchers"][0]
+    assert (v["ocr_amount_paise"], v["ocr_vendor"], v["ocr_confidence"]) == (36_396_00, "Surya Power", "MANUAL")
+
+
+def test_manual_correction_rejects_bad_input_and_unknown_vouchers(tmp_path: Path):
+    client, soc_id, vid = _open_workspace_with_one_photo(tmp_path)
+    url = f"/workspaces/{soc_id}/vouchers/{vid}"
+    assert client.patch(url, json={"amount_inr": "abc"}).status_code == 400
+    assert client.patch(url, json={"amount_inr": "99999999999"}).status_code == 400  # > Rs 1 crore
+    assert client.patch(url, json={"date": "05/04/2026"}).status_code == 400
+    assert client.patch(url, json={}).status_code == 400
+    assert client.patch(f"/workspaces/{soc_id}/vouchers/999999", json={"vendor": "x"}).status_code == 404
+    # nothing above may have changed the voucher or locked it
+    v = client.get(f"/workspaces/{soc_id}/months/2026-04").json()["vouchers"][0]
+    assert v["ocr_confidence"] != "MANUAL"
+
+
+def test_health_reports_whether_ocr_is_installed(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from rwa_audit.api.app import create_app
+    from rwa_audit.parsers.ocr import ocr_installed
+
+    body = TestClient(create_app(data_dir=tmp_path / "appdata")).get("/health").json()
+    assert body["status"] == "ok"
+    assert body["ocr"] == ("installed" if ocr_installed() else "missing")

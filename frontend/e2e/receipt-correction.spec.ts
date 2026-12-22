@@ -1,0 +1,75 @@
+import { test, expect } from "@playwright/test";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+/** A bill OCR cannot read (no text, no descriptive filename) plus two expenses with the same amount. */
+function createWorkspaceWithUnreadableBill(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-e2e-corr-"));
+  const bills = path.join(dir, "All Bills", "April");
+  fs.mkdirSync(bills, { recursive: true });
+  const tinyJpg = Buffer.from(
+    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
+    "base64"
+  );
+  fs.writeFileSync(path.join(bills, "photo_001.jpg"), Buffer.concat([tinyJpg, Buffer.from("unreadable")]));
+  fs.writeFileSync(
+    path.join(dir, "Expense_tracker_2026.csv"),
+    [
+      "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By",
+      "2026-04-05,April,Q2,Utilities,Electricity,Power bill,94559,NEFT,BESCOM,,Treasurer",
+      "2026-04-06,April,Q2,Utilities,Water,Tanker,94559,NEFT,Cauvery Tankers,,Treasurer",
+    ].join("\n"),
+    "utf-8"
+  );
+  return dir;
+}
+
+test("unreadable bill: enter what is printed on it, pick the suggested expense, link and move on", async ({ page }) => {
+  const wsDir = createWorkspaceWithUnreadableBill();
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Receipt Correction RWA");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+
+  const viewer = page.getByRole("region", { name: "Receipt viewer" });
+  await expect(viewer).toBeVisible();
+
+  // The bill has no parsed amount: it is in the Unparsed queue and its entry form opens by itself
+  await viewer.getByRole("button", { name: /^Unparsed \(1\)/ }).click();
+  await expect(viewer.getByText("Not auto-parsed").first()).toBeVisible();
+  await expect(viewer.getByText(/No text could be read/i)).toBeVisible();
+  // No amount yet -> nothing to suggest
+  await expect(viewer.getByText("Likely expense for this bill")).toHaveCount(0);
+
+  // Type what is printed on the bill and save (vendor deliberately unhelpful so it cannot auto-link)
+  await viewer.getByLabel("Amount (₹)").fill("94,559");
+  await viewer.getByLabel("Vendor").fill("Meter Reading Co");
+  await viewer.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(/Bill details saved/i)).toBeVisible();
+
+  // Same amount on two expenses -> not unique, so it stays unlinked and the app suggests both
+  await viewer.getByRole("button", { name: /^All \(1\)/ }).click();
+  await expect(viewer.getByText("Likely expense for this bill")).toBeVisible();
+  await expect(viewer.getByText("Amount matches")).toHaveCount(2);
+  await viewer.getByRole("button", { name: /Read text/ }).click(); // collapsed once the amount is known
+  await expect(viewer.getByText("MANUAL")).toBeVisible();
+
+  // One click links it to the right expense
+  await viewer.getByRole("button", { name: /Link this bill to BESCOM/i }).click();
+  await expect(page.getByText(/Linked receipt to BESCOM/i)).toBeVisible();
+  await expect(viewer.getByText("Linked", { exact: true })).toBeVisible();
+  await expect(viewer.getByText("Likely expense for this bill")).toHaveCount(0);
+
+  // The correction is permanent: re-scanning the bills folder must not overwrite it
+  await page.getByRole("button", { name: /Refresh & Reconcile Apr 2026/i }).click();
+  await expect(page.getByText(/Refreshed workspace files/i)).toBeVisible();
+  const after = page.getByRole("region", { name: "Receipt viewer" });
+  await after.getByRole("button", { name: /Read text/ }).click();
+  await expect(after.getByText("MANUAL")).toBeVisible();
+  await expect(after.getByLabel("Amount (₹)")).toHaveValue("94559.00");
+});

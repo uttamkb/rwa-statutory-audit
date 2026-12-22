@@ -31,7 +31,14 @@ def main():
         ocr_args = ["--collect-all", "rapidocr", "--collect-all", "onnxruntime"]
         print("RapidOCR models ready - bundling offline OCR")
     except (subprocess.CalledProcessError, OSError):
-        print("WARNING: RapidOCR not installed - building WITHOUT photo OCR (pip install -e 'backend[ocr]')")
+        if "--allow-no-ocr" not in sys.argv and os.environ.get("RWA_ALLOW_NO_OCR") != "1":
+            sys.exit(
+                "ERROR: RapidOCR is not importable in this Python "
+                f"({sys.version.split()[0]}), so the installer would ship WITHOUT receipt OCR.\n"
+                "Use Python 3.11-3.13 and `pip install -e 'backend[ocr]'`, "
+                "or pass --allow-no-ocr to build without it on purpose."
+            )
+        print("WARNING: building WITHOUT photo OCR (--allow-no-ocr)")
 
     cmd = [
         sys.executable,

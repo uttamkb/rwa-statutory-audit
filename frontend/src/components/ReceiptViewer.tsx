@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
-import { CheckCircle2, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
 import { HelpTip } from "./HelpTip";
+import { moneyFigures, suggestExpenses, type ExpenseCandidate } from "../lib/receiptMatch";
+
+type VoucherPatch = { amount_inr?: string; vendor?: string; date?: string };
 
 interface Props {
   api: AuditApiClient;
@@ -10,6 +13,11 @@ interface Props {
   focusVoucherId?: number | null;
   selectedExpense: { id: number; month_key: string; label: string } | null;
   onLinkVoucher: (voucherId: number) => Promise<void>;
+  /** Expense rows that still lack a receipt, used to suggest where an unlinked bill belongs. */
+  expenseCandidates?: ExpenseCandidate[];
+  onLinkSuggestion?: (voucherId: number, expense: ExpenseCandidate) => Promise<void>;
+  /** Save what a person read off the bill (amount / vendor / date). */
+  onCorrectVoucher?: (voucherId: number, patch: VoucherPatch) => Promise<void>;
 }
 
 export const ReceiptViewer: React.FC<Props> = ({
@@ -19,14 +27,23 @@ export const ReceiptViewer: React.FC<Props> = ({
   focusVoucherId,
   selectedExpense,
   onLinkVoucher,
+  expenseCandidates = [],
+  onLinkSuggestion,
+  onCorrectVoucher,
 }) => {
-  const [filterMode, setFilterMode] = useState<"all" | "unlinked">("all");
+  const [filterMode, setFilterMode] = useState<"all" | "unlinked" | "unparsed">("all");
   const [search, setSearch] = useState("");
   const [activeId, setActiveId] = useState<number | null>(vouchers[0]?.id ?? null);
   const [zoomPct, setZoomPct] = useState(100);
   const [rotation, setRotation] = useState(0);
   const [imgError, setImgError] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [textOpen, setTextOpen] = useState<boolean | null>(null); // null = follow the auto rule
+  const [linkingSuggestion, setLinkingSuggestion] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [editAmount, setEditAmount] = useState("");
+  const [editVendor, setEditVendor] = useState("");
+  const [editDate, setEditDate] = useState("");
 
   useEffect(() => {
     if (focusVoucherId && vouchers.some((v) => v.id === focusVoucherId)) {
@@ -34,15 +51,21 @@ export const ReceiptViewer: React.FC<Props> = ({
       setZoomPct(100);
       setRotation(0);
       setImgError(false);
+      setTextOpen(null);
     }
   }, [focusVoucherId, vouchers]);
 
+  const isUnparsed = (v: any) => !(v.ocr_amount_paise > 0);
+
   const visibleVouchers = vouchers.filter((v) => {
     if (filterMode === "unlinked" && v.is_linked) return false;
+    if (filterMode === "unparsed" && !isUnparsed(v)) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
-      const hay = `${v.voucher_code} ${v.file_name} ${v.ocr_invoice_no || ""} ${
-        v.ocr_amount_paise ? formatInrFromPaise(v.ocr_amount_paise) : ""
+      const hay = `${v.voucher_code} ${v.file_name} ${v.ocr_invoice_no || ""} ${v.ocr_vendor || ""} ${
+        v.ocr_date || ""
+      } ${v.ocr_amount_paise ? formatInrFromPaise(v.ocr_amount_paise) : ""} ${
+        v.ocr_raw_text || ""
       }`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -56,6 +79,38 @@ export const ReceiptViewer: React.FC<Props> = ({
 
   const fileUrl = active ? api.voucherFileUrl(societyId, active.id) : "";
   const isPdf = active?.file_type === "pdf";
+  const rawText: string = (active?.ocr_raw_text || "").trim();
+  const activeUnparsed = active ? isUnparsed(active) : false;
+  // Auto-open the text for a bill we could not price: that text is how the user identifies it.
+  const showText = textOpen ?? activeUnparsed;
+  const unparsedCount = vouchers.filter(isUnparsed).length;
+
+  const origAmount = active && active.ocr_amount_paise > 0 ? (active.ocr_amount_paise / 100).toFixed(2) : "";
+  const origVendor: string = active?.ocr_vendor || "";
+  const origDate: string = active?.ocr_date || "";
+  const figures = useMemo(() => moneyFigures(rawText), [rawText]);
+  const suggestions = useMemo(
+    () => (active && !active.is_linked && onLinkSuggestion ? suggestExpenses(active, expenseCandidates) : []),
+    [active, expenseCandidates, onLinkSuggestion]
+  );
+  const editPatch: VoucherPatch = {};
+  if (editAmount.trim() !== origAmount) editPatch.amount_inr = editAmount.trim();
+  if (editVendor.trim() !== origVendor) editPatch.vendor = editVendor.trim();
+  if (editDate !== origDate) editPatch.date = editDate;
+  const dirty = Object.keys(editPatch).length > 0 && !(editPatch.amount_inr === "" && Object.keys(editPatch).length === 1);
+
+  // The edit form follows the bill on screen (and re-seeds after a save refreshes the data)
+  useEffect(() => {
+    setEditAmount(origAmount);
+    setEditVendor(origVendor);
+    setEditDate(origDate);
+  }, [active?.id, origAmount, origVendor, origDate]);
+
+  const NO_TEXT_REASON: Record<string, string> = {
+    PASSWORD_REQUIRED: "This PDF is password-protected. Unlock it in the Workspace screen, then re-scan bills.",
+    VISUAL_ONLY: "No text could be read from this file. Open the image above and link it by eye.",
+    UNREAD: "This bill has not been scanned yet. Run Scan Bills from the Workspace screen.",
+  };
 
   function stepVoucher(delta: number) {
     if (visibleVouchers.length === 0) return;
@@ -64,15 +119,70 @@ export const ReceiptViewer: React.FC<Props> = ({
     setZoomPct(100);
     setRotation(0);
     setImgError(false);
+    setTextOpen(null);
+  }
+
+  /** Next bill still waiting for a receipt link, after the current one (wraps), within the current filter. */
+  function nextUnlinkedId(afterId: number): number | null {
+    const at = visibleVouchers.findIndex((v) => v.id === afterId);
+    for (let k = 1; k < visibleVouchers.length; k++) {
+      const v = visibleVouchers[(at + k) % visibleVouchers.length];
+      if (!v.is_linked && v.id !== afterId) return v.id;
+    }
+    return null;
+  }
+
+  function goTo(id: number | null) {
+    if (id === null) return;
+    setActiveId(id);
+    setZoomPct(100);
+    setRotation(0);
+    setImgError(false);
+    setTextOpen(null);
   }
 
   async function handleLink() {
     if (!active || !selectedExpense) return;
+    const next = nextUnlinkedId(active.id);
     setLinking(true);
     try {
       await onLinkVoucher(active.id);
+      goTo(next); // queue mode: straight on to the next bill that needs a link
     } finally {
       setLinking(false);
+    }
+  }
+
+  async function handleLinkSuggestion(expense: ExpenseCandidate) {
+    if (!active || !onLinkSuggestion) return;
+    const next = nextUnlinkedId(active.id);
+    setLinkingSuggestion(expense.id);
+    try {
+      await onLinkSuggestion(active.id, expense);
+      goTo(next);
+    } catch {
+      /* the page already shows the error; stay on this bill */
+    } finally {
+      setLinkingSuggestion(null);
+    }
+  }
+
+  async function handleSaveCorrection() {
+    if (!active || !onCorrectVoucher || !dirty) return;
+    // A bill that stops matching the current filter (e.g. Unparsed) hands over to the next one
+    const willLeaveQueue = filterMode === "unparsed" && Number((editPatch.amount_inr || "").replace(/,/g, "")) > 0;
+    const at = visibleVouchers.findIndex((v) => v.id === active.id);
+    const next = willLeaveQueue && visibleVouchers.length > 1 ? visibleVouchers[(at + 1) % visibleVouchers.length].id : null;
+    setSaving(true);
+    try {
+      const patch = { ...editPatch };
+      if (patch.amount_inr === "") delete patch.amount_inr; // blank amount = leave as it was
+      await onCorrectVoucher(active.id, patch);
+      goTo(next);
+    } catch {
+      /* the page already shows the error */
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -184,7 +294,9 @@ export const ReceiptViewer: React.FC<Props> = ({
       <div className="flex-1 overflow-auto bg-slate-100 p-4 min-h-[340px]">
         {!active ? (
           <div className="h-full flex items-center justify-center text-sm text-slate-700">
-            No receipts match this filter for the selected month.
+            {filterMode === "unparsed"
+              ? "Every bill in this month was read successfully."
+              : "No receipts match this filter for the selected month."}
           </div>
         ) : isPdf ? (
           active.ocr_confidence === "PASSWORD_REQUIRED" ? (
@@ -239,6 +351,183 @@ export const ReceiptViewer: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Likely expenses: turns "browse and hunt" into "confirm one of three" */}
+      {active && suggestions.length > 0 && (
+        <div className="border-t border-slate-200 bg-emerald-50/60 px-4 py-2.5 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Likely expense for this bill
+          </div>
+          <ul className="space-y-1.5">
+            {suggestions.map((sg) => (
+              <li
+                key={sg.expense.id}
+                className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-slate-900 truncate">
+                    <strong>{sg.expense.vendor || sg.expense.description || "Expense"}</strong>
+                    <span className="tabular-nums text-slate-700">
+                      {" "}· {formatInrFromPaise(sg.expense.amountPaise)}
+                    </span>
+                    {sg.expense.date && <span className="text-slate-600"> · {sg.expense.date}</span>}
+                  </div>
+                  <div className="text-[11px] text-emerald-800 truncate">{sg.reasons.join(" · ")}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleLinkSuggestion(sg.expense)}
+                  disabled={linkingSuggestion !== null}
+                  aria-label={`Link this bill to ${sg.expense.label}`}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-1"
+                >
+                  <Link2 className="w-3 h-3" aria-hidden="true" />
+                  {linkingSuggestion === sg.expense.id ? "Linking..." : "Link"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Read text: what OCR actually saw, so an unpriced bill can still be identified and linked */}
+      {active && (
+        <div className="border-t border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => setTextOpen(!showText)}
+            aria-expanded={showText}
+            className="w-full px-4 py-2 flex items-center gap-2 text-xs text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+          >
+            <ScanText className="w-3.5 h-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+            <span className="font-semibold text-slate-900">Read text</span>
+            {activeUnparsed ? (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                <AlertTriangle className="w-3 h-3" aria-hidden="true" /> Not auto-parsed
+              </span>
+            ) : (
+              <span className="text-slate-500">read automatically</span>
+            )}
+            <ChevronDown
+              className={`w-3.5 h-3.5 ml-auto shrink-0 text-slate-500 transition-transform ${
+                showText ? "rotate-180" : ""
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {showText && (
+            <div className="px-4 pb-3 space-y-2">
+              {activeUnparsed && rawText && (
+                <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                  No amount could be read from this bill. Pick a suggested expense, or enter the
+                  amount below (click a figure from the text) and save.
+                </p>
+              )}
+
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {active.ocr_vendor && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800">
+                    Vendor: <strong>{active.ocr_vendor}</strong>
+                  </span>
+                )}
+                {active.ocr_date && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 tabular-nums">
+                    Date: <strong>{active.ocr_date}</strong>
+                  </span>
+                )}
+                {active.ocr_invoice_no && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800">
+                    Invoice: <strong>{active.ocr_invoice_no}</strong>
+                  </span>
+                )}
+                {active.ocr_confidence && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">
+                    {active.ocr_confidence}
+                  </span>
+                )}
+              </div>
+
+              {figures.length > 0 && onCorrectVoucher && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-slate-600">Amounts on the bill — click to use:</span>
+                  {figures.map((f) => (
+                    <button
+                      key={f.paise}
+                      type="button"
+                      onClick={() => setEditAmount((f.paise / 100).toFixed(2))}
+                      aria-pressed={editAmount === (f.paise / 100).toFixed(2)}
+                      className={`px-1.5 py-0.5 rounded border tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                        editAmount === (f.paise / 100).toFixed(2)
+                          ? "bg-blue-700 border-blue-700 text-white font-semibold"
+                          : "bg-white border-slate-300 text-slate-800 hover:bg-blue-50"
+                      }`}
+                    >
+                      {formatInrFromPaise(f.paise)}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {onCorrectVoucher && (
+                <form
+                  className="grid grid-cols-1 sm:grid-cols-[1fr_1.4fr_1fr_auto] gap-2 items-end"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSaveCorrection();
+                  }}
+                >
+                  <label className="text-[11px] text-slate-600">
+                    Amount (₹)
+                    <input
+                      inputMode="decimal"
+                      value={editAmount}
+                      onChange={(e) => setEditAmount(e.target.value)}
+                      placeholder="e.g. 42000"
+                      className="mt-0.5 w-full text-xs px-2 py-1 border border-slate-300 rounded-md text-slate-900 tabular-nums"
+                    />
+                  </label>
+                  <label className="text-[11px] text-slate-600">
+                    Vendor
+                    <input
+                      value={editVendor}
+                      onChange={(e) => setEditVendor(e.target.value)}
+                      className="mt-0.5 w-full text-xs px-2 py-1 border border-slate-300 rounded-md text-slate-900"
+                    />
+                  </label>
+                  <label className="text-[11px] text-slate-600">
+                    Bill date
+                    <input
+                      type="date"
+                      value={editDate}
+                      onChange={(e) => setEditDate(e.target.value)}
+                      className="mt-0.5 w-full text-xs px-2 py-1 border border-slate-300 rounded-md text-slate-900"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={!dirty || saving}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
+                  >
+                    <Save className="w-3 h-3" aria-hidden="true" />
+                    {saving ? "Saving..." : "Save"}
+                  </button>
+                </form>
+              )}
+
+              {rawText ? (
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-slate-200 bg-slate-50 p-2 text-[11px] leading-relaxed text-slate-800 font-mono">
+                  {rawText}
+                </pre>
+              ) : (
+                <p className="text-xs text-slate-600">
+                  {NO_TEXT_REASON[active.ocr_confidence] || NO_TEXT_REASON.VISUAL_ONLY}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Filter + Voucher Pill Strip */}
       <div className="p-2.5 border-t border-slate-200 bg-white space-y-2">
         <div className="flex items-center gap-2">
@@ -265,12 +554,25 @@ export const ReceiptViewer: React.FC<Props> = ({
             >
               Unlinked ({vouchers.filter((v) => !v.is_linked).length})
             </button>
+            <button
+              type="button"
+              aria-pressed={filterMode === "unparsed"}
+              onClick={() => setFilterMode("unparsed")}
+              title="Bills where OCR could not read an amount"
+              className={`px-2.5 py-1 border-l border-slate-300 ${
+                filterMode === "unparsed"
+                  ? "bg-slate-900 text-white font-semibold"
+                  : "bg-white text-slate-700"
+              }`}
+            >
+              Unparsed ({unparsedCount})
+            </button>
           </div>
           <input
-            aria-label="Filter receipts by filename or voucher code"
+            aria-label="Filter receipts by filename, voucher code, or text read from the bill"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Find bill..."
+            placeholder="Find bill by name, vendor or text on it..."
             className="flex-1 text-xs px-2.5 py-1 border border-slate-300 rounded-lg"
           />
         </div>
@@ -286,6 +588,7 @@ export const ReceiptViewer: React.FC<Props> = ({
                 setZoomPct(100);
                 setRotation(0);
                 setImgError(false);
+                setTextOpen(null);
               }}
               className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 ${
                 active?.id === v.id

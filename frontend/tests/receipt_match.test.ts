@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { buildExpenseCandidates, moneyFigures, suggestExpenses, type ExpenseCandidate } from "../src/lib/receiptMatch";
+
+const exp = (id: number, vendor: string, amountPaise: number, date = ""): ExpenseCandidate => ({
+  id, vendor, amountPaise, date, description: "", label: `${vendor}`,
+});
+
+describe("moneyFigures", () => {
+  it("keeps amounts, drops dates, years, phone numbers and tiny values", () => {
+    const text = "Dt 01/04/2026 Mob 9900377329 Year 2026 Qty 12 Rate 1,07,300 Total 42,000.50 GST 29EHCPS2767H1Z";
+    expect(moneyFigures(text).map((f) => f.paise)).toEqual([10_730_000, 4_200_050]);
+  });
+  it("reads amounts written as Rs.500 but not digits glued to letters", () => {
+    expect(moneyFigures("Rs.500 only, GSTIN 29EHCPS2767H1Z, PAN EHCPS2767H").map((f) => f.paise)).toEqual([50_000]);
+  });
+  it("de-duplicates repeated figures", () => {
+    expect(moneyFigures("42,000 42,000 42,000")).toHaveLength(1);
+  });
+});
+
+describe("suggestExpenses", () => {
+  it("ranks exact amount + vendor above a lone vendor match", () => {
+    const voucher = { ocr_amount_paise: 4_200_000, ocr_vendor: "Surya Power Corp", ocr_raw_text: "Surya Power Corp Grand Total 42,000", file_name: "p.jpg" };
+    const s = suggestExpenses(voucher, [exp(1, "Surya Power", 1_000_00), exp(2, "Surya Power", 4_200_000), exp(3, "Amazon", 4_200_000)]);
+    expect(s.map((x) => x.expense.id)).toEqual([2, 3, 1]);
+    expect(s[0].reasons).toContain("Amount matches");
+  });
+
+  it("finds an expense for an UNPARSED bill from the figure inside its text", () => {
+    const voucher = { ocr_amount_paise: 0, ocr_vendor: "", ocr_raw_text: "Cash memo\nGowtham\n25,000 only", file_name: "photo_1.jpg" };
+    const s = suggestExpenses(voucher, [exp(7, "Gowtham Lawyer", 2_500_000), exp(8, "Surya Power", 3_639_600)]);
+    expect(s).toHaveLength(1);
+    expect(s[0].expense.id).toBe(7);
+    expect(s[0].reasons).toEqual(expect.arrayContaining(["Amount found in bill text", "Vendor name on bill"]));
+  });
+
+  it("never suggests on date alone and caps at three", () => {
+    const voucher = { ocr_amount_paise: 0, ocr_vendor: "", ocr_raw_text: "nothing useful", ocr_date: "2026-04-05", file_name: "p.jpg" };
+    expect(suggestExpenses(voucher, [exp(1, "Anyone", 100_00, "2026-04-05")])).toEqual([]);
+    const many = [1, 2, 3, 4, 5].map((i) => exp(i, "Acme", 5_000_00));
+    const v2 = { ocr_amount_paise: 5_000_00, ocr_raw_text: "", file_name: "p.jpg" };
+    expect(suggestExpenses(v2, many)).toHaveLength(3);
+  });
+});
+
+describe("buildExpenseCandidates", () => {
+  it("includes only expenses that still lack a receipt", () => {
+    const detail = {
+      unmatched_expenses: [
+        { id: 1, vendor_name: "A", amount_paise: 100_00, txn_date: "2026-04-01", voucher_id: null },
+        { id: 2, vendor_name: "B", amount_paise: 200_00, txn_date: "2026-04-02", voucher_id: 9 },
+      ],
+      matched: [
+        { expense_entry_id: 3, vendor_name: "C", amount_paise: 300_00, bank_date: "2026-04-03", voucher_id: null },
+        { expense_entry_id: 4, vendor_name: "D", amount_paise: 400_00, bank_date: "2026-04-04", voucher_id: 5 },
+      ],
+    };
+    expect(buildExpenseCandidates(detail, (p) => `₹${p / 100}`).map((c) => c.id)).toEqual([1, 3]);
+    expect(buildExpenseCandidates(null, () => "")).toEqual([]);
+  });
+});

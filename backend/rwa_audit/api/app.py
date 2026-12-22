@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+from datetime import date as _date
 from pathlib import Path
 import sqlite3
 import threading
@@ -40,6 +41,7 @@ from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
 from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.money import to_paise
+from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_installed
 from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
 from rwa_audit.parsers.bills_scanner import scan_bills_folder
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
@@ -103,6 +105,14 @@ class ExportRequest(BaseModel):
 
 class UnlinkVoucherRequest(BaseModel):
     expense_entry_id: int
+
+
+class VoucherCorrectionRequest(BaseModel):
+    """Human fix for what OCR read wrong. Omitted fields are left as they are; "" clears a field."""
+
+    amount_inr: float | str | None = None
+    vendor: str | None = None
+    date: str | None = None
 
 
 class ExpenseUpdateRequest(BaseModel):
@@ -337,7 +347,7 @@ def create_app(
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "version": __version__}
+        return {"status": "ok", "version": __version__, "ocr": "installed" if ocr_installed() else "missing"}
 
     @app.get("/workspaces")
     def list_workspaces():
@@ -948,6 +958,59 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             return {"status": "unlinked"}
+
+    @app.patch("/workspaces/{society_id}/vouchers/{voucher_id}")
+    def correct_voucher(society_id: int, voucher_id: int, req: VoucherCorrectionRequest):
+        """Record what a person read off a bill. Locks the voucher (MANUAL) against re-scan overwrites."""
+        with db_lock:
+            soc = _get_society(society_id)
+            v = conn.execute(
+                "SELECT month_key FROM vouchers WHERE id = ? AND society_id = ?",
+                (voucher_id, society_id),
+            ).fetchone()
+            if not v:
+                raise HTTPException(status_code=404, detail="Voucher not found")
+            _require_in_scope_month(soc, v["month_key"])
+
+            sets: list[str] = []
+            params: list[Any] = []
+            if req.amount_inr is not None:
+                try:
+                    paise = to_paise(req.amount_inr)
+                except (ValueError, ArithmeticError) as exc:
+                    raise HTTPException(status_code=400, detail="Amount is not a valid number.") from exc
+                if paise < 0 or paise > MAX_PLAUSIBLE_PAISE:
+                    raise HTTPException(status_code=400, detail="Amount is out of range.")
+                sets.append("ocr_amount_paise = ?")
+                params.append(paise)
+            if req.vendor is not None:
+                sets.append("ocr_vendor = ?")
+                params.append(req.vendor.strip()[:120])
+            if req.date is not None:
+                d = req.date.strip()
+                if d:
+                    try:
+                        d = _date.fromisoformat(d).isoformat()
+                    except ValueError as exc:
+                        raise HTTPException(status_code=400, detail="Date must be YYYY-MM-DD.") from exc
+                sets.append("ocr_date = ?")
+                params.append(d)
+            if not sets:
+                raise HTTPException(status_code=400, detail="Nothing to correct.")
+            conn.execute(
+                f"UPDATE vouchers SET {', '.join(sets)}, ocr_confidence = 'MANUAL' "
+                "WHERE id = ? AND society_id = ?",
+                (*params, voucher_id, society_id),
+            )
+            conn.commit()
+            # A corrected amount/vendor can unlock an auto-match: re-reconcile just this month
+            reconcile_month(conn, society_id, v["month_key"])
+            run_rwa_controls(conn, society_id, v["month_key"], soc["approval_threshold_paise"])
+            row = conn.execute(
+                "SELECT id, ocr_amount_paise, ocr_vendor, ocr_date, ocr_confidence FROM vouchers WHERE id = ?",
+                (voucher_id,),
+            ).fetchone()
+            return {"status": "corrected", "voucher": dict(row)}
 
     @app.get("/workspaces/{society_id}/vouchers/{voucher_id}/file")
     def get_voucher_file(society_id: int, voucher_id: int):

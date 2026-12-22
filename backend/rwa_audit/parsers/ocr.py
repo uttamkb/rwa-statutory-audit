@@ -35,8 +35,14 @@ _TOTAL_LABELS = [
     "gross total",
     "total",
 ]
-_TOTAL_LABEL_RE = re.compile(r"(" + "|".join(re.escape(lbl) for lbl in _TOTAL_LABELS) + r")", re.I)
-_NUM_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{2,8}(?:\.\d{1,2})?)(?![\d,])")
+_TOTAL_LABEL_RE = re.compile(r"\b(" + "|".join(re.escape(lbl) for lbl in _TOTAL_LABELS) + r")\b", re.I)
+# Lines that look like a total but never carry the payable figure.
+_AMOUNT_SKIP_RE = re.compile(
+    r"(\bsub\s*-?\s*total\b|\bin\s*words?\b|\btotal\s*(?:qty|quantity|items?|nos?|pcs?|units?|days?|hours?|hrs?)\b"
+    r"|\b(?:previous|opening|closing)\s+balance\b|\bbalance\s+b/?f\b)",
+    re.I,
+)
+_NUM_RE = re.compile(r"(?<![\d,])(?<!\d\.)(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{2,8}(?:\.\d{1,2})?)(?![\d,])")
 _DATE_NUM_RE = re.compile(r"(?<!\d)(\d{1,2})[/\-.](\d{1,2})[/\-.](20\d{2}|\d{2})(?!\d)")
 _DATE_TXT_RE = re.compile(
     r"(?<!\d)(\d{1,2})[\s\-/.]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s\-/.,]*(20\d{2})", re.I
@@ -56,6 +62,13 @@ class OcrResult:
     txn_date: str = ""
     vendor: str = ""
     invoice_no: str = ""
+
+
+def ocr_installed() -> bool:
+    """Cheap check (no model load) that the OCR packages are present; safe to call from /health."""
+    import importlib.util
+
+    return all(importlib.util.find_spec(m) is not None for m in ("rapidocr", "onnxruntime"))
 
 
 def ocr_available() -> bool:
@@ -78,7 +91,8 @@ def _get_engine():
     return _engine
 
 
-def _run_engine(source) -> list[str]:
+def _run_engine_items(source) -> list[dict]:
+    """OCR a path/array into positioned text boxes: {t, cx, cy, h, s}. [] when OCR is unavailable."""
     engine = _get_engine()
     if engine is None:
         return []
@@ -87,13 +101,45 @@ def _run_engine(source) -> list[str]:
     except Exception as exc:
         log.warning("OCR failed: %s", exc)
         return []
-    return [str(t).strip() for t in (getattr(res, "txts", None) or []) if str(t).strip()]
+    txts = getattr(res, "txts", None)
+    if not txts:
+        return []
+    boxes = getattr(res, "boxes", None)
+    scores = getattr(res, "scores", None)
+    items: list[dict] = []
+    for i, raw in enumerate(txts):
+        text = str(raw).strip()
+        if not text:
+            continue
+        item = {"t": text, "cx": 0.0, "cy": 0.0, "h": 0.0, "s": 1.0, "placed": False}
+        try:
+            xs = [float(pt[0]) for pt in boxes[i]]
+            ys = [float(pt[1]) for pt in boxes[i]]
+            item.update(
+                cx=sum(xs) / len(xs),
+                cy=sum(ys) / len(ys),
+                # min side ~ text height even when the photo is rotated 90 degrees
+                h=max(1.0, min(max(xs) - min(xs), max(ys) - min(ys))),
+                placed=True,
+            )
+        except (TypeError, IndexError, ValueError):
+            pass
+        try:
+            item["s"] = float(scores[i])
+        except (TypeError, IndexError, ValueError):
+            pass
+        items.append(item)
+    return items
+
+
+def _run_engine(source) -> list[str]:
+    return [it["t"] for it in _run_engine_items(source)]
 
 
 def ocr_image(path: Path) -> OcrResult | None:
     """OCR a receipt image. Returns None when OCR is unavailable or reads nothing."""
-    lines = _run_engine(str(path))
-    return parse_receipt_lines(lines) if lines else None
+    items = _run_engine_items(str(path))
+    return parse_receipt_lines([it["t"] for it in items], items) if items else None
 
 
 def ocr_pdf_first_page(path: Path, password: str | None = None) -> OcrResult | None:
@@ -108,11 +154,11 @@ def ocr_pdf_first_page(path: Path, password: str | None = None) -> OcrResult | N
             if not pdf.pages:
                 return None
             img = pdf.pages[0].to_image(resolution=200).original.convert("RGB")
-            lines = _run_engine(np.array(img))
+            items = _run_engine_items(np.array(img))
     except Exception as exc:
         log.warning("Scanned PDF OCR failed for %s: %s", path.name, exc)
         return None
-    return parse_receipt_lines(lines) if lines else None
+    return parse_receipt_lines([it["t"] for it in items], items) if items else None
 
 
 def _parse_amount(token: str) -> int:
@@ -122,22 +168,45 @@ def _parse_amount(token: str) -> int:
         return 0
 
 
+def _numbers_outside_dates(chunk: str) -> list[int]:
+    """Amounts in a chunk, skipping digits that belong to a date (1/2/2026, 30 Jan 2026)."""
+    date_spans = [m.span() for m in _DATE_NUM_RE.finditer(chunk)]
+    date_spans += [m.span() for m in _DATE_TXT_RE.finditer(chunk)]
+    out: list[int] = []
+    for m in _NUM_RE.finditer(chunk):
+        start, end = m.span(1)
+        if any(start < d_end and d_start < end for d_start, d_end in date_spans):
+            continue  # this number is part of a date, not money
+        paise = _parse_amount(m.group(1))
+        if paise:
+            out.append(paise)
+    return out
+
+
+def _chunk_amount(chunk: str) -> int:
+    """First plausible money figure in reading order; sub-₹100 values only as a fallback."""
+    vals = _numbers_outside_dates(chunk)
+    if not vals:
+        return 0
+    big = [v for v in vals if v >= 100_00]  # serials and quantities are usually small
+    return (big or vals)[0]
+
+
 def _extract_amount(lines: list[str]) -> int:
     """Pick the payable total: numbers on/after a total label beat any free-floating number."""
     labelled: list[tuple[int, int]] = []  # (label_rank, paise)
     for i, line in enumerate(lines):
+        if _AMOUNT_SKIP_RE.search(line):
+            continue
         m = _TOTAL_LABEL_RE.search(line)
         if not m:
             continue
         rank = _TOTAL_LABELS.index(m.group(1).lower())
-        tail = line[m.end():]
-        window = [tail] + lines[i + 1 : i + 3]
+        window = [line[m.end():]] + lines[i + 1 : i + 3]
         for chunk in window:
-            nums = [n for n in _NUM_RE.findall(chunk) if not _DATE_NUM_RE.search(chunk)]
-            vals = [_parse_amount(n) for n in nums]
-            vals = [v for v in vals if v >= 100_00]  # ignore < ₹100 (serials, qty)
-            if vals:
-                labelled.append((rank, max(vals)))
+            value = _chunk_amount(chunk)
+            if value:
+                labelled.append((rank, value))
                 break
     if labelled:
         best_rank = min(r for r, _ in labelled)
@@ -171,12 +240,64 @@ def _extract_vendor(lines: list[str]) -> str:
     return ""
 
 
-def parse_receipt_lines(lines: list[str]) -> OcrResult:
+# A single society receipt above this is an OCR/regex artefact (phone numbers, GSTINs run together).
+MAX_PLAUSIBLE_PAISE = 1_00_00_000 * 100  # Rs 1 crore
+
+
+_SPATIAL_MAX_DY = 3.0  # text-heights
+
+
+def _spatial_amount(items: list[dict]) -> int:
+    """Amount from box geometry, for photos where reading order is scrambled by rotation or skew.
+
+    For each total label, take money on the label's own text, else the nearest money box within a
+    few text-heights in *either* direction. Stronger labels win; then own-text; then proximity.
+    """
+    placed = [it for it in items if it.get("placed")]
+    best: tuple[int, int, float, int] | None = None  # (label_rank, kind, distance, paise)
+    for label in placed:
+        if _AMOUNT_SKIP_RE.search(label["t"]):
+            continue
+        m = _TOTAL_LABEL_RE.search(label["t"])
+        if not m:
+            continue
+        rank = _TOTAL_LABELS.index(re.sub(r"\s+", " ", m.group(1).lower()))
+        own = _numbers_outside_dates(label["t"][m.end():])
+        own = [v for v in own if v >= 100_00]
+        if own:
+            cand = (rank, 0, 0.0, own[0])
+        else:
+            cand = None
+            for other in placed:
+                if other is label:
+                    continue
+                vals = [v for v in _numbers_outside_dates(other["t"]) if v >= 100_00]
+                if not vals:
+                    continue
+                dy = abs(other["cy"] - label["cy"]) / label["h"]
+                dx = abs(other["cx"] - label["cx"]) / label["h"]
+                if dy > _SPATIAL_MAX_DY or dx > 14.0:
+                    continue
+                dist = dy + dx * 0.25
+                if cand is None or dist < cand[2]:
+                    cand = (rank, 1, dist, vals[0])
+        if cand and (best is None or cand[:3] < best[:3]):
+            best = cand
+    return best[3] if best else 0
+
+
+def parse_receipt_lines(lines: list[str], items: list[dict] | None = None) -> OcrResult:
+    """Parse OCR text. `items` (positioned boxes) enables the geometry fallback for amounts."""
     text = "\n".join(lines)
     inv = _INV_RE.search(text)
+    amount = _extract_amount(lines)
+    if not amount and items:
+        amount = _spatial_amount(items)
+    if amount > MAX_PLAUSIBLE_PAISE:
+        amount = 0
     return OcrResult(
         raw_text=text[:8000],
-        amount_paise=_extract_amount(lines),
+        amount_paise=amount,
         txn_date=_extract_date(text),
         vendor=_extract_vendor(lines),
         invoice_no=inv.group(1).strip() if inv else "",

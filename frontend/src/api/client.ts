@@ -173,7 +173,7 @@ export class AuditApiClient {
   }
 
   health() {
-    return this.request<{ status: string; version: string }>("/health");
+    return this.request<{ status: string; version: string; ocr?: "installed" | "missing" }>("/health");
   }
 
   listWorkspaces() {
@@ -345,6 +345,20 @@ export class AuditApiClient {
     return this.request<{ status: string }>(`/workspaces/${societyId}/vouchers/unlink`, {
       method: "POST",
       body: JSON.stringify({ expense_entry_id: expenseEntryId }),
+    });
+  }
+
+  correctVoucher(
+    societyId: number,
+    voucherId: number,
+    patch: { amount_inr?: string; vendor?: string; date?: string }
+  ) {
+    return this.request<{
+      status: string;
+      voucher: { id: number; ocr_amount_paise: number; ocr_vendor: string; ocr_date: string; ocr_confidence: string };
+    }>(`/workspaces/${societyId}/vouchers/${voucherId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
     });
   }
 

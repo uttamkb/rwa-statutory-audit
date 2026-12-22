@@ -13,7 +13,7 @@ from pdfminer.pdfdocument import PDFPasswordIncorrect
 
 from rwa_audit.db import content_hash
 from rwa_audit.money import to_paise
-from rwa_audit.parsers.ocr import ocr_image, ocr_pdf_first_page
+from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_image, ocr_pdf_first_page, parse_receipt_lines
 
 _SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 _JUNK_NAMES = {"desktop.ini", ".ds_store", "thumbs.db"}
@@ -132,12 +132,22 @@ def extract_pdf_hints(pdf_path: Path, password: str | None = None) -> dict:
                     }
                 )
 
+    # The keyword regex stays primary for digital PDFs (measured better than the photo parser on
+    # them: the line parser mistook quantities/SAC codes for totals). It is capped so run-together
+    # digits cannot become crores; when it finds nothing plausible, the label-aware parser steps in.
+    parsed = parse_receipt_lines([ln for ln in full_text.splitlines() if ln.strip()]) if full_text else None
+    if best_amt > MAX_PLAUSIBLE_PAISE:
+        best_amt = 0
+    fallback = parsed.amount_paise if parsed and not is_cc and parsed.amount_paise >= 100_00 else 0
+    amount = best_amt or fallback
     return {
         "password_required": False,
         "is_cc_statement": is_cc,
         "raw_text": full_text[:8000],
         "invoice_no": inv_match.group(1).strip() if inv_match else "",
-        "amount_paise": best_amt,
+        "amount_paise": amount,
+        "vendor": parsed.vendor if parsed and not is_cc else "",
+        "txn_date": parsed.txn_date if parsed and not is_cc else "",
         "cc_items": cc_items,
     }
 
@@ -206,7 +216,8 @@ def scan_bills_folder(
             ocr_vendor = ""
             ocr_date = ""
             ocr_conf = "VISUAL_ONLY"
-            already_ocred = bool(existing) and existing[2] in ("IMAGE_OCR", "SCANNED_PDF_OCR")
+            manual = bool(existing) and existing[2] == "MANUAL"  # a person fixed this bill: never overwrite
+            already_ocred = manual or (bool(existing) and existing[2] in ("IMAGE_OCR", "SCANNED_PDF_OCR"))
 
             if ext == ".pdf":
                 pw = passwords.get(file_path.name) or passwords.get(str(file_path))
@@ -218,6 +229,8 @@ def scan_bills_folder(
                     ocr_raw = hints.get("raw_text", "")
                     ocr_inv = hints.get("invoice_no", "")
                     ocr_amt = int(hints.get("amount_paise", 0))
+                    ocr_vendor = hints.get("vendor", "")
+                    ocr_date = hints.get("txn_date", "")
                     if ocr_raw:
                         result.pdf_texts_extracted += 1
                         ocr_conf = "PDF_TEXT"
@@ -260,6 +273,12 @@ def scan_bills_folder(
                     ocr_vendor, ocr_date = o.vendor, o.txn_date
                     ocr_conf = "SCANNED_PDF_OCR"
                     result.images_ocred += 1
+
+            if manual:
+                # blank values + COALESCE/CASE in the UPDATE below keep the human-entered ones
+                ocr_raw = ocr_inv = ocr_vendor = ocr_date = ""
+                ocr_amt = 0
+                ocr_conf = "MANUAL"
 
             if existing:
                 if already_ocred and ocr_conf == "VISUAL_ONLY":

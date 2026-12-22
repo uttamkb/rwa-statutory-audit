@@ -1,0 +1,139 @@
+/** Pure helpers that connect an OCR'd bill to the expense rows it probably belongs to. */
+
+export interface ExpenseCandidate {
+  id: number;
+  vendor: string;
+  amountPaise: number;
+  date: string; // ISO yyyy-mm-dd, "" when unknown
+  description: string;
+  label: string;
+}
+
+export interface Suggestion {
+  expense: ExpenseCandidate;
+  score: number;
+  reasons: string[];
+}
+
+export interface MoneyFigure {
+  paise: number;
+  text: string;
+}
+
+const MAX_PAISE = 1_00_00_000 * 100; // Rs 1 crore, mirrors the backend cap
+const STOPWORDS = new Set([
+  "the", "and", "for", "pvt", "ltd", "private", "limited", "services", "service", "enterprises",
+  "enterprise", "traders", "trading", "works", "sanvi", "sowparnika", "phase", "apartment", "apartments",
+  "association", "owners", "bill", "invoice", "total", "amount", "payment", "charges",
+]);
+
+const DATE_LIKE = /\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}/g;
+// Not glued to letters (GSTIN/PAN digits) or longer digit runs (phone numbers); "Rs.500" is allowed.
+const MONEY = /(?<![A-Za-z\d,])(?<!\d\.)(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{2,8}(?:\.\d{1,2})?)(?![A-Za-z\d,])/g;
+
+function tokens(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const t of (text || "").toLowerCase().split(/[^a-z0-9]+/)) {
+    if (t.length >= 3 && !STOPWORDS.has(t) && !/^\d+$/.test(t)) out.add(t);
+  }
+  return out;
+}
+
+function toPaise(raw: string): number {
+  return Math.round(Number(raw.replace(/,/g, "")) * 100);
+}
+
+/** Money-looking figures in free text, minus dates, phone numbers and bare years. In reading order. */
+export function moneyFigures(text: string, limit = 12): MoneyFigure[] {
+  const cleaned = (text || "").replace(DATE_LIKE, " ");
+  const seen = new Set<number>();
+  const out: MoneyFigure[] = [];
+  for (const m of cleaned.matchAll(MONEY)) {
+    const raw = m[1];
+    if (/^20\d\d$/.test(raw)) continue; // a bare year, not Rs 2,0xx
+    const paise = toPaise(raw);
+    if (!Number.isFinite(paise) || paise < 100_00 || paise > MAX_PAISE || seen.has(paise)) continue;
+    seen.add(paise);
+    out.push({ paise, text: raw });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function daysBetween(a: string, b: string): number | null {
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  if (Number.isNaN(x) || Number.isNaN(y)) return null;
+  return Math.abs(Math.round((x - y) / 86_400_000));
+}
+
+/** Rank expenses that this bill could be the receipt for. Needs an amount or vendor signal to qualify. */
+export function suggestExpenses(voucher: any, candidates: ExpenseCandidate[], limit = 3): Suggestion[] {
+  if (!voucher || !candidates.length) return [];
+  const billPaise: number = voucher.ocr_amount_paise || 0;
+  const rawText: string = voucher.ocr_raw_text || "";
+  const textFigures = new Set(moneyFigures(rawText, 60).map((f) => f.paise));
+  const billTokens = tokens(`${voucher.ocr_vendor || ""} ${rawText} ${voucher.file_name || ""}`);
+
+  const ranked: Suggestion[] = [];
+  for (const exp of candidates) {
+    let score = 0;
+    let signal = false;
+    const reasons: string[] = [];
+
+    if (billPaise > 0 && billPaise === exp.amountPaise) {
+      score += 60; signal = true; reasons.push("Amount matches");
+    } else if (billPaise > 0 && exp.amountPaise > 0 && Math.abs(billPaise - exp.amountPaise) / exp.amountPaise <= 0.01) {
+      score += 30; signal = true; reasons.push("Amount within 1%");
+    } else if (exp.amountPaise > 0 && textFigures.has(exp.amountPaise)) {
+      score += 50; signal = true; reasons.push("Amount found in bill text");
+    }
+
+    const vendorTokens = tokens(exp.vendor);
+    if (vendorTokens.size) {
+      let hit = 0;
+      vendorTokens.forEach((t) => { if (billTokens.has(t)) hit += 1; });
+      if (hit > 0) {
+        score += Math.round(30 * (hit / vendorTokens.size));
+        signal = true;
+        reasons.push("Vendor name on bill");
+      }
+    }
+
+    const gap = voucher.ocr_date && exp.date ? daysBetween(voucher.ocr_date, exp.date) : null;
+    if (gap !== null && gap <= 20) {
+      score += 10;
+      reasons.push(gap === 0 ? "Same date" : `Date within ${gap} day${gap === 1 ? "" : "s"}`);
+    }
+
+    if (signal && score >= 30) ranked.push({ expense: exp, score, reasons });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.expense.id - b.expense.id);
+  return ranked.slice(0, limit);
+}
+
+/** Expense rows that still lack a receipt, from the month-detail payload. */
+export function buildExpenseCandidates(
+  detail: { unmatched_expenses?: any[]; matched?: any[] } | null,
+  formatInr: (paise: number) => string
+): ExpenseCandidate[] {
+  if (!detail) return [];
+  const make = (id: number, vendor: string, description: string, paise: number, date: string): ExpenseCandidate => ({
+    id,
+    vendor: vendor || "",
+    amountPaise: paise || 0,
+    date: date || "",
+    description: description || "",
+    label: `${vendor || description || "expense"} · ${formatInr(paise || 0)}`,
+  });
+  const out: ExpenseCandidate[] = [];
+  for (const e of detail.unmatched_expenses || []) {
+    if (!e.voucher_id) out.push(make(e.id, e.vendor_name, e.description, e.amount_paise, e.txn_date));
+  }
+  for (const r of detail.matched || []) {
+    if (r.expense_entry_id && !r.voucher_id) {
+      out.push(make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.bank_date));
+    }
+  }
+  return out;
+}

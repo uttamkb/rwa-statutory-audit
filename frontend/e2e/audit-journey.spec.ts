@@ -62,6 +62,11 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   await searchBox.fill("94559");
   await expect(page.getByRole("table").getByText("BESCOM").first()).toBeVisible();
 
+  // The descriptively named bescom_april.jpg is vouched automatically; unlink it to exercise manual attach
+  await expect(page.getByText(/Bill found · VCH-2026-04-001/)).toBeVisible();
+  await page.getByRole("button", { name: /Unlink receipt VCH-2026-04-001/i }).click();
+  await expect(page.getByText(/Receipt unlinked/i)).toBeVisible();
+
   // Select BESCOM in April, then switch to May — verify selectedExp resets (Fixes F1!)
   await page.getByRole("button", { name: "Attach Bill" }).first().click();
   await expect(page.getByRole("button", { name: /Link to BESCOM/i })).toBeVisible();
@@ -94,10 +99,10 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
     .getByLabel(/Attach Receipt Photo or PDF/i)
     .setInputFiles(path.join(wsDir, "All Bills", "April", "bescom_april.jpg"));
   await page.getByRole("button", { name: "Save Expense" }).click();
-  await expect(page.getByText(/Expense saved \(₹4,250\.50\)/i)).toBeVisible();
+  await expect(page.getByText(/Expense saved to SQLite \(₹4,250\.50\)/i)).toBeVisible();
   await expect(page.getByRole("table").getByText("Aqua Water Tankers")).toBeVisible();
   await page.getByRole("button", { name: /Export Updated Excel Register/i }).click();
-  await expect(page.getByText(/Updated Excel Register exported/i)).toBeVisible();
+  await expect(page.getByText(/Excel register refreshed/i)).toBeVisible();
   await expect(page.getByRole("link", { name: /Download \.xlsx/i })).toBeVisible();
 
   // 4. Consolidated Export — Pre-export checkboxes, inline Management Report preview & download links
@@ -218,7 +223,7 @@ test("manager daily expense logger: ₹25k guardrail, duplicate check, Edit, rec
   await page.getByLabel(/Attach Receipt Photo or PDF/i).setInputFiles(julyBillPath);
   await expect(page.getByRole("button", { name: /Remove/i })).toBeVisible();
   await page.getByRole("button", { name: "Save Expense" }).click();
-  await expect(page.getByText(/Expense saved \(₹30,000\.00\)/i)).toBeVisible();
+  await expect(page.getByText(/Expense saved to SQLite \(₹30,000\.00\)/i)).toBeVisible();
   await expect(page.getByText("Approval needed")).toBeVisible();
 
   // 2. Duplicate-entry guard triggers when logging identical date + amount + vendor
