@@ -38,7 +38,7 @@ include = ["rwa_audit*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "--cov=rwa_audit --cov-report=term-missing:skip-covered --cov-fail-under=83"
+addopts = "--cov=rwa_audit --cov-report=term-missing:skip-covered --cov-fail-under=88"
 
 [tool.coverage.run]
 source = ["rwa_audit"]
