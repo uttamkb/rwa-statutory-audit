@@ -192,3 +192,28 @@ def test_card_statement_items_link_unique_card_expenses_only(tmp_path: Path):
     # idempotent: a second run gives the same links
     assert reconcile_month(db, soc_id, "2026-04")["cc_items_linked"] == 2
     db.close()
+
+
+def test_remediation_for_known_areas():
+    from rwa_audit.engine.controls import remediation_for
+
+    expected = {
+        "Completeness (Unrecorded Bank Outflows)": "unrecorded",
+        "Receipt Verification (Manual Approval)": "matched",
+        "Double Counting (Credit Card)": "unmatched",
+        "Fund Separation": "matched",
+        "Approval Control": "unmatched",
+        "Locked Corporate CC / Encrypted PDFs": None,
+    }
+    for area, tab in expected.items():
+        r = remediation_for(area)
+        assert r["target_tab"] == tab, area
+        assert r["remediation"].strip(), area
+
+
+def test_remediation_for_unknown_area_is_generic():
+    from rwa_audit.engine.controls import remediation_for
+
+    r = remediation_for("Brand New Control")
+    assert r["remediation"].strip()
+    assert r["target_tab"] is None

@@ -54,6 +54,7 @@ def test_api_end_to_end_workspace_flow(tmp_path: Path):
     r_detail = client.get(f"/workspaces/{soc_id}/months/2026-04")
     assert r_detail.status_code == 200
     detail = r_detail.json()
+    assert all(f["remediation"] and "target_tab" in f for f in detail["findings"])
     assert len(detail["vouchers"]) == 1
     voucher_id = detail["vouchers"][0]["id"]
     expense_id = detail["unmatched_expenses"][0]["id"]

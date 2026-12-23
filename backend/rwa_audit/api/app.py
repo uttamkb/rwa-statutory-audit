@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from rwa_audit import __version__
 from rwa_audit.db import init_db
-from rwa_audit.engine.controls import run_rwa_controls
+from rwa_audit.engine.controls import remediation_for, run_rwa_controls
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
 from rwa_audit.expenses.logger import (
@@ -803,6 +803,8 @@ def create_app(
                     (society_id, month_key),
                 )
             ]
+            for f in findings:
+                f.update(remediation_for(f["area"]))
 
             # Build Indian RWA Bridges summary (Credit Card, Petty Cash, TDS)
             cc_bank = conn.execute(
