@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
 import { HelpTip } from "./HelpTip";
@@ -20,6 +20,41 @@ interface Props {
   /** Save what a person read off the bill (amount / vendor / date). */
   onCorrectVoucher?: (voucherId: number, patch: VoucherPatch) => Promise<void>;
 }
+
+/** Loads a bill's picture only once its tile scrolls into the strip; a broken file falls back to an icon. */
+const BillThumb: React.FC<{ src: string; rootRef: React.RefObject<HTMLElement | null> }> = ({ src, rootRef }) => {
+  const box = useRef<HTMLDivElement>(null);
+  const [show, setShow] = useState(false);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || show) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setShow(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setShow(true);
+          io.disconnect();
+        }
+      },
+      { root: rootRef.current, rootMargin: "120px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [show, rootRef]);
+  return (
+    <div ref={box} className="h-full w-full flex items-center justify-center">
+      {broken ? (
+        <FileText className="w-6 h-6 text-slate-400" aria-hidden="true" />
+      ) : show ? (
+        <img src={src} alt="" decoding="async" onError={() => setBroken(true)} className="h-full w-full object-cover" />
+      ) : null}
+    </div>
+  );
+};
 
 export const ReceiptViewer: React.FC<Props> = ({
   api,
@@ -43,6 +78,7 @@ export const ReceiptViewer: React.FC<Props> = ({
   const [textOpen, setTextOpen] = useState<boolean | null>(null); // null = follow the auto rule
   const [linkingSuggestion, setLinkingSuggestion] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const stripRef = useRef<HTMLDivElement>(null);
   const [editAmount, setEditAmount] = useState("");
   const [editVendor, setEditVendor] = useState("");
   const [editDate, setEditDate] = useState("");
@@ -171,14 +207,23 @@ export const ReceiptViewer: React.FC<Props> = ({
     () => (selectedCandidate ? rankVouchersForExpense(selectedCandidate, vouchers) : []),
     [selectedCandidate, vouchers]
   );
-  const selectedExpenseId = selectedExpense?.id ?? null;
+  // Runs on every click of "Attach Bill" (selectedExpense is a new object per click), not on bill refreshes.
   useEffect(() => {
-    if (selectedExpenseId === null || focusVoucherId) return;
-    setFilterMode((m) => (m === "all" ? "unlinked" : m));
-    if (likelyBills.length > 0) goTo(likelyBills[0].voucher.id);
-    // only when a different expense is picked, not on every bills refresh
+    if (!selectedExpense) return;
+    if (focusVoucherId) {
+      // The expense already has a bill: make sure no leftover filter or search hides it.
+      setFilterMode("all");
+      setSearch("");
+      return;
+    }
+    if (likelyBills.length > 0) {
+      // Shortlisted bills are unlinked, so this filter always shows the one we jump to.
+      setFilterMode("unlinked");
+      setSearch("");
+      goTo(likelyBills[0].voucher.id);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedExpenseId]);
+  }, [selectedExpense]);
 
   async function handleLink() {
     if (!active || !selectedExpense) return;
@@ -338,7 +383,11 @@ export const ReceiptViewer: React.FC<Props> = ({
                 key={r.voucher.id}
                 type="button"
                 aria-pressed={active?.id === r.voucher.id}
-                onClick={() => goTo(r.voucher.id)}
+                onClick={() => {
+                  setSearch("");
+                  setFilterMode((m) => (m === "all" ? m : "unlinked"));
+                  goTo(r.voucher.id);
+                }}
                 title={r.reasons.join(" · ")}
                 className={`px-2 py-1 rounded-lg border ${
                   active?.id === r.voucher.id
@@ -678,13 +727,13 @@ export const ReceiptViewer: React.FC<Props> = ({
           />
         </div>
 
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <div ref={stripRef} role="group" aria-label="All bills" className="flex gap-2 overflow-x-auto pb-1">
           {visibleVouchers.map((v) => (
             <button
               key={v.id}
               type="button"
               aria-pressed={active?.id === v.id}
-              aria-label={`${v.voucher_code} ${v.file_name}`}
+              aria-label={`${v.voucher_code} ${v.file_name}${isUnparsed(v) ? ", not read" : ""}${v.is_linked ? ", linked" : ""}`}
               title={v.file_name}
               onClick={() => goTo(v.id)}
               className={`shrink-0 w-20 rounded-lg border overflow-hidden text-left ${
@@ -695,12 +744,7 @@ export const ReceiptViewer: React.FC<Props> = ({
                 {v.file_type === "pdf" ? (
                   <FileText className="w-6 h-6 text-slate-500" aria-hidden="true" />
                 ) : (
-                  <img
-                    src={api.voucherFileUrl(societyId, v.id)}
-                    alt=""
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
+                  <BillThumb src={api.voucherFileUrl(societyId, v.id)} rootRef={stripRef} />
                 )}
                 {isUnparsed(v) && (
                   <span className="absolute top-0.5 left-0.5 px-1 rounded bg-amber-200 text-[9px] font-semibold text-amber-900">

@@ -88,7 +88,8 @@ test("selecting an expense shortlists its likely bill and shows every bill as a 
   const viewer = page.getByRole("region", { name: "Receipt viewer" });
   // An unreadable bill is still reachable by eye: thumbnail with a "Not read" badge
   await expect(viewer.getByText("Not read")).toBeVisible();
-  await expect(viewer.getByRole("button", { name: /^VCH-/ })).toHaveCount(1);
+  const strip = viewer.getByRole("group", { name: "All bills" });
+  await expect(strip.getByRole("button", { name: /^VCH-/ })).toHaveCount(1);
 
   // Once the amount is typed in, picking the expense puts that bill first
   await viewer.getByRole("button", { name: /^Unparsed \(1\)/ }).click();
@@ -97,7 +98,16 @@ test("selecting an expense shortlists its likely bill and shows every bill as a 
   await viewer.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(/Bill details saved/i)).toBeVisible();
 
+  // Leave the viewer on a filter and a search that hide the bill, as a manager mid-search would
+  await viewer.getByRole("button", { name: /^Unparsed \(0\)/ }).click();
+  await viewer.getByLabel(/Filter receipts/).fill("zzz-no-such-text");
+
   await page.getByRole("button", { name: "Attach Bill" }).first().click();
   await expect(viewer.getByText(/^Likely bills for/)).toBeVisible();
-  await expect(viewer.getByRole("button", { name: /Amount matches/ })).toHaveCount(1);
+  const chip = viewer.getByRole("button", { name: /Amount matches/ });
+  await expect(chip).toHaveCount(1);
+  // The bill must actually be on screen, even though the Unparsed filter was active a moment ago
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  await expect(viewer.getByText(/Every bill in this month was read successfully/)).toHaveCount(0);
+  await expect(viewer.getByText(/No receipts match this filter/)).toHaveCount(0);
 });
