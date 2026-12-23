@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildExpenseCandidates, moneyFigures, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../src/lib/receiptMatch";
+import { buildExpenseCandidates, moneyFigures, rankVouchersForExpense, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../src/lib/receiptMatch";
 
 const exp = (id: number, vendor: string, amountPaise: number, date = ""): ExpenseCandidate => ({
   id, vendor, amountPaise, date, description: "", label: `${vendor}`,
@@ -76,5 +76,36 @@ describe("suggestSplitGroups", () => {
   it("ignores sums that do not match, other vendors, and vendors not on the bill", () => {
     expect(suggestSplitGroups(bill, [exp(1, "AS Security Solution", 1_000_000), exp(2, "AS Security Solution", 2_000_000)])).toEqual([]);
     expect(suggestSplitGroups(bill, [exp(1, "Zeta Traders", 1_000_000), exp(2, "Zeta Traders", 2_650_000)])).toEqual([]);
+  });
+});
+
+describe("rankVouchersForExpense", () => {
+  const bescom = exp(98, "BESCOM", 9_830_700, "2026-04-08");
+  const v = (id: number, extra: Record<string, any> = {}) => ({
+    id, voucher_code: `V${id}`, file_name: `f${id}.jpg`, ocr_vendor: "", ocr_raw_text: "", ocr_amount_paise: 0,
+    ocr_date: "", is_linked: false, ...extra,
+  });
+  it("puts the bill that shows the amount ahead of a vendor-only bill", () => {
+    const out = rankVouchersForExpense(bescom, [
+      v(1, { ocr_raw_text: "BESCOM electricity" }),
+      v(2, { ocr_raw_text: "Total 98,307.00" }),
+    ]);
+    expect(out.map((r) => r.voucher.id)).toEqual([2, 1]);
+    expect(out[0].reasons).toContain("Amount found in bill text");
+  });
+  it("never shortlists linked bills or bills with no readable text", () => {
+    const out = rankVouchersForExpense(bescom, [
+      v(1, { ocr_raw_text: "BESCOM 98,307.00", is_linked: true }),
+      v(2),
+    ]);
+    expect(out).toEqual([]);
+  });
+  it("keeps equal scores in id order and honours the limit", () => {
+    const bills = [3, 1, 2].map((id) => v(id, { ocr_raw_text: "BESCOM" }));
+    expect(rankVouchersForExpense(bescom, bills).map((r) => r.voucher.id)).toEqual([1, 2, 3]);
+    expect(rankVouchersForExpense(bescom, bills, 2)).toHaveLength(2);
+  });
+  it("returns [] for no bills", () => {
+    expect(rankVouchersForExpense(bescom, [])).toEqual([]);
   });
 });

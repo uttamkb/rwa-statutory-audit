@@ -118,6 +118,59 @@ export function suggestExpenses(voucher: any, candidates: ExpenseCandidate[], li
   return ranked.slice(0, limit);
 }
 
+export interface VoucherRank {
+  voucher: any;
+  score: number;
+  reasons: string[];
+}
+
+/**
+ * The reverse of suggestExpenses: given the expense a person selected, which unlinked bills probably belong to it.
+ * Bills with nothing readable never appear here; they stay reachable by eye in the thumbnail strip.
+ */
+export function rankVouchersForExpense(expense: ExpenseCandidate, vouchers: any[], limit = 5): VoucherRank[] {
+  if (!expense || !vouchers.length) return [];
+  const vendorTokens = tokens(expense.vendor);
+  const ranked: VoucherRank[] = [];
+  for (const voucher of vouchers) {
+    if (voucher.is_linked) continue;
+    const rawText: string = voucher.ocr_raw_text || "";
+    const billPaise: number = voucher.ocr_amount_paise || 0;
+    let score = 0;
+    let signal = false;
+    const reasons: string[] = [];
+
+    if (billPaise > 0 && billPaise === expense.amountPaise) {
+      score += 60; signal = true; reasons.push("Amount matches");
+    } else if (billPaise > 0 && expense.amountPaise > 0 && Math.abs(billPaise - expense.amountPaise) / expense.amountPaise <= 0.01) {
+      score += 30; signal = true; reasons.push("Amount within 1%");
+    } else if (expense.amountPaise > 0 && moneyFigures(rawText, 60).some((f) => f.paise === expense.amountPaise)) {
+      score += 50; signal = true; reasons.push("Amount found in bill text");
+    }
+
+    if (vendorTokens.size) {
+      const billTokens = tokens(`${voucher.ocr_vendor || ""} ${rawText} ${voucher.file_name || ""}`);
+      let hit = 0;
+      vendorTokens.forEach((t) => { if (billTokens.has(t)) hit += 1; });
+      if (hit > 0) {
+        score += Math.round(30 * (hit / vendorTokens.size));
+        signal = true;
+        reasons.push("Vendor name on bill");
+      }
+    }
+
+    const gap = voucher.ocr_date && expense.date ? daysBetween(voucher.ocr_date, expense.date) : null;
+    if (gap !== null && gap <= 20) {
+      score += 10;
+      reasons.push(gap === 0 ? "Same date" : `Date within ${gap} day${gap === 1 ? "" : "s"}`);
+    }
+
+    if (signal && score >= 30) ranked.push({ voucher, score, reasons });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.voucher.id - b.voucher.id);
+  return ranked.slice(0, limit);
+}
+
 function* subsets<T>(items: T[], size: number, start = 0, acc: T[] = []): Generator<T[]> {
   if (acc.length === size) { yield acc; return; }
   for (let i = start; i < items.length; i++) yield* subsets(items, size, i + 1, [...acc, items[i]]);
