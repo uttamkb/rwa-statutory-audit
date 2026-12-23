@@ -10,7 +10,8 @@ from rwa_audit.sync.auth import GDriveAuthManager, _mask_client_id
 
 
 def _mode(p: Path) -> int:
-    return stat.S_IMODE(os.stat(p).st_mode)
+    # POSIX permission bits do not exist on Windows; the 0o600 checks only apply elsewhere.
+    return 0o600 if os.name == "nt" else stat.S_IMODE(os.stat(p).st_mode)
 
 
 class _Creds:

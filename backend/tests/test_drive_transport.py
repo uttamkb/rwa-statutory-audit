@@ -91,6 +91,9 @@ def test_verify_folder_access_ok(drive):
     t, f = drive
     f.script("get", {"id": "F1", "name": "Society", "mimeType": FOLDER, "trashed": False})
     assert t.verify_folder_access("F1") == {"id": "F1", "name": "Society"}
+    kw = f.calls[0][1]
+    assert kw["fileId"] == "F1" and kw["supportsAllDrives"] is True
+    assert "trashed" in kw["fields"] and "mimeType" in kw["fields"]
 
 
 def test_verify_folder_access_rejects_trashed(drive):
@@ -121,6 +124,7 @@ def test_ensure_subfolder_creates_when_missing(drive):
     assert t.ensure_subfolder("P", "Reports") == "NEW"
     body = [kw for m, kw in f.calls if m == "create"][0]["body"]
     assert body["mimeType"] == FOLDER and body["parents"] == ["P"]
+    assert all(kw["supportsAllDrives"] is True for _, kw in f.calls)
 
 
 def test_find_file_escapes_quotes_and_returns_none(drive):
@@ -139,12 +143,15 @@ def test_upload_creates_when_absent_and_updates_when_present(drive, tmp_path: Pa
     f.script("create", {"id": "C1"})
     assert t.upload_or_update_file("P", "a.txt", src) == "C1"
     assert f.names() == ["list", "create"]
+    assert [kw for m, kw in f.calls if m == "create"][0]["body"] == {"name": "a.txt", "parents": ["P"]}
 
     f.calls.clear()
     f.script("list", {"files": [{"id": "E1"}]})
     f.script("update", {"id": "E1"})
     assert t.upload_or_update_file("P", "a.txt", src) == "E1"
     assert f.names() == ["list", "update"]
+    assert [kw for m, kw in f.calls if m == "update"][0]["fileId"] == "E1"
+    assert "body" not in [kw for m, kw in f.calls if m == "update"][0]  # updating never moves the file
 
     f.calls.clear()
     f.script("update", {"id": "E2"})
@@ -167,7 +174,8 @@ def test_upload_guesses_mime_from_extension(drive, tmp_path: Path, monkeypatch):
 
 
 def test_download_file_writes_chunks_and_creates_parent_dirs(drive, tmp_path: Path):
-    t, _ = drive
+    t, f = drive
     dest = tmp_path / "new" / "sub" / "out.bin"
     assert t.download_file("F", dest) == dest
+    assert f.calls[0][1]["fileId"] == "F"
     assert dest.read_bytes() == b"xxx"

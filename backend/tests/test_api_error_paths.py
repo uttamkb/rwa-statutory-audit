@@ -55,7 +55,9 @@ def test_reimport_same_tracker_is_idempotent(tmp_path: Path):
     again = client.post(f"/workspaces/{soc}/import", json={"fy_start_year": 2026})
     assert again.status_code == 200, again.text
     after = client.get(f"/workspaces/{soc}/expenses").json()["expenses"]
-    assert len(before) == len(after) == 2
+    assert again.json()["expense_rows_imported"] == 0
+    assert [e["id"] for e in before] == [e["id"] for e in after]
+    assert len(after) == 2
 
 
 def test_override_survives_reimport_and_reconcile(tmp_path: Path):
@@ -137,4 +139,5 @@ def test_gdrive_connect_reports_missing_config_and_failed_signin(tmp_path: Path,
     assert r.status_code == 500 and "Google sign-in failed" in r.json()["detail"]
 
     assert client.post(f"/workspaces/{soc}/gdrive/disconnect").status_code == 200
+    assert client.get(f"/workspaces/{soc}/gdrive/status").json()["connected"] is False
     assert client.post("/workspaces/9999/gdrive/disconnect").status_code == 404
