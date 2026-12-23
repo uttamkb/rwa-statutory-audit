@@ -110,4 +110,18 @@ test("selecting an expense shortlists its likely bill and shows every bill as a 
   await expect(chip).toHaveAttribute("aria-pressed", "true");
   await expect(viewer.getByText(/Every bill in this month was read successfully/)).toHaveCount(0);
   await expect(viewer.getByText(/No receipts match this filter/)).toHaveCount(0);
+
+  // Magnifier lens follows the cursor over the bill
+  await viewer.getByRole("button", { name: "Magnifier" }).click();
+  await viewer.getByRole("img", { name: /^Receipt VCH-/ }).hover();
+  await expect(page.getByTestId("bill-lens")).toBeVisible();
+
+  // Full-screen view opens large, zooms, and closes with Escape
+  await viewer.getByRole("button", { name: "Enlarge receipt" }).click();
+  const big = page.getByRole("dialog", { name: /full screen/ });
+  await expect(big).toBeVisible();
+  await big.getByRole("button", { name: "Zoom in full screen" }).click();
+  await expect(big.getByText("175%")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(big).toHaveCount(0);
 });

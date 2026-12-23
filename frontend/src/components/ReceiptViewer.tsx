@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Search, Maximize2, X, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
 import { HelpTip } from "./HelpTip";
 import { moneyFigures, rankVouchersForExpense, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../lib/receiptMatch";
 
@@ -74,6 +74,10 @@ export const ReceiptViewer: React.FC<Props> = ({
   const [zoomPct, setZoomPct] = useState(100);
   const [rotation, setRotation] = useState(0);
   const [imgError, setImgError] = useState(false);
+  const [lensOn, setLensOn] = useState(false);
+  const [lens, setLens] = useState<{ x: number; y: number; px: number; py: number; w: number; h: number } | null>(null);
+  const [bigOpen, setBigOpen] = useState(false);
+  const [bigZoom, setBigZoom] = useState(100);
   const [linking, setLinking] = useState(false);
   const [textOpen, setTextOpen] = useState<boolean | null>(null); // null = follow the auto rule
   const [linkingSuggestion, setLinkingSuggestion] = useState<number | null>(null);
@@ -314,10 +318,31 @@ export const ReceiptViewer: React.FC<Props> = ({
               <button
                 type="button"
                 aria-label="Zoom in receipt"
-                onClick={() => setZoomPct((z) => Math.min(250, z + 25))}
+                onClick={() => setZoomPct((z) => Math.min(400, z + 25))}
                 className="p-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 <ZoomIn className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Magnifier"
+                aria-pressed={lensOn}
+                title="Magnifier: hover over the bill to see it 3x larger"
+                onClick={() => { setLensOn((o) => !o); setLens(null); }}
+                className={`p-1.5 rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  lensOn ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <Search className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Enlarge receipt"
+                title="Open the bill full screen"
+                onClick={() => { setBigZoom(150); setBigOpen(true); }}
+                className="p-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <Maximize2 className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -433,7 +458,14 @@ export const ReceiptViewer: React.FC<Props> = ({
               src={fileUrl}
               alt={`Receipt ${active.voucher_code}: ${active.file_name}`}
               onError={() => setImgError(true)}
+              onMouseMove={(e) => {
+                if (!lensOn || rotation) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                setLens({ x: e.clientX, y: e.clientY, px: (e.clientX - r.left) / r.width, py: (e.clientY - r.top) / r.height, w: r.width, h: r.height });
+              }}
+              onMouseLeave={() => setLens(null)}
               style={{
+                cursor: lensOn && !rotation ? "crosshair" : undefined,
                 width: `${zoomPct}%`,
                 maxWidth: "none",
                 transform: rotation ? `rotate(${rotation}deg)` : undefined,
@@ -443,6 +475,54 @@ export const ReceiptViewer: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {lensOn && lens && !rotation && !isPdf && (
+        <div
+          aria-hidden="true"
+          data-testid="bill-lens"
+          style={{
+            position: "fixed",
+            left: lens.x - 110,
+            top: lens.y - 110,
+            width: 220,
+            height: 220,
+            pointerEvents: "none",
+            backgroundImage: `url("${fileUrl}")`,
+            backgroundRepeat: "no-repeat",
+            backgroundSize: `${lens.w * 3}px ${lens.h * 3}px`,
+            backgroundPosition: `${110 - lens.px * lens.w * 3}px ${110 - lens.py * lens.h * 3}px`,
+          }}
+          className="rounded-full border-4 border-blue-700 shadow-2xl bg-white z-50"
+        />
+      )}
+
+      {bigOpen && active && !isPdf && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Bill ${active.voucher_code} full screen`}
+          className="fixed inset-0 z-50 flex flex-col bg-slate-900/95"
+          onKeyDown={(e) => { if (e.key === "Escape") setBigOpen(false); }}
+        >
+          <div className="flex items-center gap-2 px-4 py-2 text-white text-sm">
+            <span className="font-mono font-semibold">{active.voucher_code}</span>
+            <span className="ml-auto flex items-center gap-1.5">
+              <button type="button" aria-label="Zoom out full screen" onClick={() => setBigZoom((z) => Math.max(50, z - 25))} className="p-1.5 rounded bg-white/10 hover:bg-white/20"><ZoomOut className="w-4 h-4" aria-hidden="true" /></button>
+              <span className="tabular-nums w-12 text-center">{bigZoom}%</span>
+              <button type="button" aria-label="Zoom in full screen" onClick={() => setBigZoom((z) => Math.min(500, z + 25))} className="p-1.5 rounded bg-white/10 hover:bg-white/20"><ZoomIn className="w-4 h-4" aria-hidden="true" /></button>
+              <button type="button" aria-label="Close full screen" autoFocus onClick={() => setBigOpen(false)} className="p-1.5 rounded bg-white/10 hover:bg-white/20 ml-2"><X className="w-4 h-4" aria-hidden="true" /></button>
+            </span>
+          </div>
+          <div className="flex-1 overflow-auto p-4">
+            <img
+              src={fileUrl}
+              alt={`Full screen receipt ${active.voucher_code}`}
+              style={{ width: `${bigZoom}%`, maxWidth: "none", transform: rotation ? `rotate(${rotation}deg)` : undefined }}
+              className="mx-auto rounded bg-white"
+            />
+          </div>
+        </div>
+      )}
 
       {active && (
         <div className="px-4 py-2 border-t border-slate-200 bg-slate-50 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
