@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
 import { HelpTip } from "./HelpTip";
-import { moneyFigures, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../lib/receiptMatch";
+import { moneyFigures, rankVouchersForExpense, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../lib/receiptMatch";
 
 type VoucherPatch = { amount_inr?: string; vendor?: string; date?: string };
 
@@ -162,6 +162,24 @@ export const ReceiptViewer: React.FC<Props> = ({
     setTextOpen(null);
   }
 
+  // Expense-first: the likeliest bills for the selected expense, best first.
+  const selectedCandidate = useMemo(
+    () => (selectedExpense ? expenseCandidates.find((c) => c.id === selectedExpense.id) ?? null : null),
+    [selectedExpense, expenseCandidates]
+  );
+  const likelyBills = useMemo(
+    () => (selectedCandidate ? rankVouchersForExpense(selectedCandidate, vouchers) : []),
+    [selectedCandidate, vouchers]
+  );
+  const selectedExpenseId = selectedExpense?.id ?? null;
+  useEffect(() => {
+    if (selectedExpenseId === null || focusVoucherId) return;
+    setFilterMode((m) => (m === "all" ? "unlinked" : m));
+    if (likelyBills.length > 0) goTo(likelyBills[0].voucher.id);
+    // only when a different expense is picked, not on every bills refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedExpenseId]);
+
   async function handleLink() {
     if (!active || !selectedExpense) return;
     const next = nextUnlinkedId(active.id);
@@ -308,6 +326,30 @@ export const ReceiptViewer: React.FC<Props> = ({
         <div className="px-4 py-2 bg-blue-50 border-b border-blue-200 text-xs text-blue-900">
           Select <strong>Attach Bill</strong> on any expense row on the left to link the displayed
           receipt.
+        </div>
+      )}
+
+      {selectedExpense && likelyBills.length > 0 && (
+        <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 text-xs text-emerald-900 space-y-1.5">
+          <div className="font-semibold">Likely bills for {selectedExpense.label}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {likelyBills.map((r) => (
+              <button
+                key={r.voucher.id}
+                type="button"
+                aria-pressed={active?.id === r.voucher.id}
+                onClick={() => goTo(r.voucher.id)}
+                title={r.reasons.join(" · ")}
+                className={`px-2 py-1 rounded-lg border ${
+                  active?.id === r.voucher.id
+                    ? "border-emerald-700 bg-emerald-700 text-white font-semibold"
+                    : "border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
+                }`}
+              >
+                {r.voucher.voucher_code} · {r.reasons[0]}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -642,27 +684,37 @@ export const ReceiptViewer: React.FC<Props> = ({
               key={v.id}
               type="button"
               aria-pressed={active?.id === v.id}
-              onClick={() => {
-                setActiveId(v.id);
-                setZoomPct(100);
-                setRotation(0);
-                setImgError(false);
-                setTextOpen(null);
-              }}
-              className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 ${
-                active?.id === v.id
-                  ? "border-blue-600 bg-blue-50 text-blue-900 font-semibold"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+              aria-label={`${v.voucher_code} ${v.file_name}`}
+              title={v.file_name}
+              onClick={() => goTo(v.id)}
+              className={`shrink-0 w-20 rounded-lg border overflow-hidden text-left ${
+                active?.id === v.id ? "border-blue-600 ring-2 ring-blue-300" : "border-slate-200 hover:border-slate-400"
               }`}
             >
-              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate max-w-[140px]">{v.file_name}</span>
-              {v.is_linked && (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-              )}
-              {v.linked_count > 1 && (
-                <span className="text-[10px] font-semibold text-emerald-800 shrink-0">×{v.linked_count}</span>
-              )}
+              <div className="relative h-16 bg-slate-100 flex items-center justify-center">
+                {v.file_type === "pdf" ? (
+                  <FileText className="w-6 h-6 text-slate-500" aria-hidden="true" />
+                ) : (
+                  <img
+                    src={api.voucherFileUrl(societyId, v.id)}
+                    alt=""
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
+                )}
+                {isUnparsed(v) && (
+                  <span className="absolute top-0.5 left-0.5 px-1 rounded bg-amber-200 text-[9px] font-semibold text-amber-900">
+                    Not read
+                  </span>
+                )}
+                {v.is_linked && (
+                  <CheckCircle2 className="absolute top-0.5 right-0.5 w-3.5 h-3.5 text-emerald-700 bg-white rounded-full" aria-hidden="true" />
+                )}
+              </div>
+              <div className="px-1 py-0.5 text-[10px] text-slate-700 truncate">
+                {v.voucher_code}
+                {v.linked_count > 1 ? ` ×${v.linked_count}` : ""}
+              </div>
             </button>
           ))}
         </div>

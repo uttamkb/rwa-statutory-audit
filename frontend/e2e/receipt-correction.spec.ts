@@ -73,3 +73,31 @@ test("unreadable bill: enter what is printed on it, pick the suggested expense, 
   await expect(after.getByText("MANUAL")).toBeVisible();
   await expect(after.getByLabel("Amount (₹)")).toHaveValue("94559.00");
 });
+
+test("selecting an expense shortlists its likely bill and shows every bill as a thumbnail", async ({ page }) => {
+  const wsDir = createWorkspaceWithUnreadableBill();
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Bill Finder RWA");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+
+  const viewer = page.getByRole("region", { name: "Receipt viewer" });
+  // An unreadable bill is still reachable by eye: thumbnail with a "Not read" badge
+  await expect(viewer.getByText("Not read")).toBeVisible();
+  await expect(viewer.getByRole("button", { name: /^VCH-/ })).toHaveCount(1);
+
+  // Once the amount is typed in, picking the expense puts that bill first
+  await viewer.getByRole("button", { name: /^Unparsed \(1\)/ }).click();
+  await viewer.getByLabel("Amount (₹)").fill("94,559");
+  await viewer.getByLabel("Vendor").fill("Meter Reading Co");
+  await viewer.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(/Bill details saved/i)).toBeVisible();
+
+  await page.getByRole("button", { name: "Attach Bill" }).first().click();
+  await expect(viewer.getByText(/^Likely bills for/)).toBeVisible();
+  await expect(viewer.getByRole("button", { name: /Amount matches/ })).toHaveCount(1);
+});
