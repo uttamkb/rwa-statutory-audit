@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   formatDisplayDate,
   formatInrFromPaise,
+  explainMatch,
   formatMatchTier,
   isNonExpenseMatchTier,
 } from "../api/client";
@@ -322,8 +323,14 @@ export const ExceptionTable: React.FC<Props> = ({
                   <td className="px-3 py-2.5 whitespace-nowrap">
                     {kind === "matched" ? (
                       <div className="flex flex-col gap-0.5">
-                        <span className="text-emerald-800 font-semibold">
+                        <span
+                          className="text-emerald-800 font-semibold"
+                          title={explainMatch(r.match_tier, r.notes)}
+                        >
                           {formatMatchTier(r.match_tier)}
+                        </span>
+                        <span className="text-[11px] text-slate-600 whitespace-normal max-w-xs">
+                          {explainMatch(r.match_tier, r.notes)}
                         </span>
                         <span
                           className={
