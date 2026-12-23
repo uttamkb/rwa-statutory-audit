@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AuditApiClient, formatInrFromPaise, formatMonthLabel, type FindingAreaSummary } from "../api/client";
 import { severityStyle, sortFindings } from "../lib/findings";
 import { ExceptionTable } from "../components/ExceptionTable";
@@ -20,6 +20,8 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   const [activeMonth, setActiveMonth] = useState<string>("");
   const [detail, setDetail] = useState<any>(null);
   const [recurring, setRecurring] = useState<FindingAreaSummary[]>([]);
+  const societyRef = useRef(societyId);
+  societyRef.current = societyId;
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [tab, setTab] = useState<AuditTab>("unrecorded");
   const [selectedExp, setSelectedExp] = useState<{
@@ -65,8 +67,12 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
       setDetail(d);
       api
         .getFindingsSummary(societyId)
-        .then((r) => setRecurring(r.areas.filter((a) => a.months >= 2)))
-        .catch(() => setRecurring([]));
+        .then((r) => {
+          if (societyRef.current === societyId) setRecurring(r.areas.filter((a) => a.months >= 2));
+        })
+        .catch(() => {
+          if (societyRef.current === societyId) setRecurring([]);
+        });
     } catch (err: any) {
       setError(err.message || `Failed to load data for ${formatMonthLabel(mk)}.`);
     } finally {
@@ -77,6 +83,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   // Reset all month-scoped state when switching societies (Fixes F1 & stale state)
   useEffect(() => {
     setDetail(null);
+    setRecurring([]);
     setSelectedExp(null);
     setActiveMonth("");
     loadMonths(true);
