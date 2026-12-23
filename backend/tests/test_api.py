@@ -232,3 +232,60 @@ def test_selected_fiscal_year_scopes_workspace_and_exports(tmp_path: Path):
         json={"fy_start_year": 2025, "tracker_paths": [str(tracker)]},
     )
     assert mismatch.status_code == 400
+
+
+def _findings_workspace(tmp_path: Path, rows: list[str]):
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    (ws_dir / "Expense_tracker_2026.csv").write_text(
+        "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By\n"
+        + "\n".join(rows)
+        + "\n",
+        encoding="utf-8",
+    )
+    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    soc_id = client.post(
+        "/workspaces/open",
+        json={
+            "workspace_dir": str(ws_dir),
+            "society_name": "Sanvi",
+            "financial_year": "FY 2026-27",
+            "opening_petty_cash_inr": 5000,
+        },
+    ).json()["society_id"]
+    imported = client.post(
+        f"/workspaces/{soc_id}/import",
+        json={"fy_start_year": 2026, "bank_pdf_paths": [], "tracker_paths": [str(ws_dir / "Expense_tracker_2026.csv")]},
+    )
+    assert imported.status_code == 200
+    return client, soc_id
+
+
+def test_findings_summary_counts_months_per_area(tmp_path: Path):
+    client, soc_id = _findings_workspace(
+        tmp_path,
+        [
+            "2026-04-05,April,Q2,Utilities,Power,Power bill,30000,NEFT,BESCOM,,",
+            "2026-05-05,May,Q2,Utilities,Power,Power bill,40000,NEFT,BESCOM,,",
+        ],
+    )
+    assert client.post(f"/workspaces/{soc_id}/reconcile-all").status_code == 200
+    r = client.get(f"/workspaces/{soc_id}/findings/summary")
+    assert r.status_code == 200
+    areas = {a["area"]: a for a in r.json()["areas"]}
+    appr = areas["Approval Control"]
+    assert appr["months"] == 2
+    assert appr["month_keys"] == ["2026-04", "2026-05"]
+    assert appr["total_impact_paise"] == 7_000_000
+    assert appr["severity"] == "High"
+    ordered = r.json()["areas"]
+    assert [a["months"] for a in ordered] == sorted((a["months"] for a in ordered), reverse=True)
+
+
+def test_findings_summary_empty(tmp_path: Path):
+    client, soc_id = _findings_workspace(
+        tmp_path, ["2026-04-05,April,Q2,Utilities,Power,Power bill,1000,Cash,BESCOM,,"]
+    )
+    r = client.get(f"/workspaces/{soc_id}/findings/summary")
+    assert r.status_code == 200
+    assert r.json() == {"areas": []}

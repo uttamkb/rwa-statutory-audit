@@ -567,6 +567,37 @@ def create_app(
                 run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
             return {"status": "updated", "fund_type": ft, "months_refreshed": months}
 
+    @app.get("/workspaces/{society_id}/findings/summary")
+    def findings_summary(society_id: int):
+        """Control findings grouped by area across all in-scope months (recurring issues)."""
+        rank = {"High": 3, "Medium": 2, "Low": 1}
+        with db_lock:
+            soc = _get_society(society_id)
+            fiscal_year = _fiscal_year_for(soc)
+            areas: dict[str, dict] = {}
+            for r in conn.execute(
+                "SELECT month_key, severity, area, impact_paise FROM audit_findings "
+                "WHERE society_id = ? ORDER BY month_key, id",
+                (society_id,),
+            ):
+                if not fiscal_year.contains_month(r["month_key"]):
+                    continue
+                a = areas.setdefault(
+                    r["area"],
+                    {"area": r["area"], "severity": r["severity"], "month_keys": [], "total_impact_paise": 0},
+                )
+                if rank.get(r["severity"], 0) > rank.get(a["severity"], 0):
+                    a["severity"] = r["severity"]
+                if r["month_key"] not in a["month_keys"]:
+                    a["month_keys"].append(r["month_key"])
+                a["total_impact_paise"] += int(r["impact_paise"])
+            items = []
+            for a in areas.values():
+                a["months"] = len(a["month_keys"])
+                items.append(a)
+            items.sort(key=lambda a: (-a["months"], -a["total_impact_paise"], a["area"]))
+            return {"areas": items}
+
     @app.get("/workspaces/{society_id}/months")
     def list_months(society_id: int):
         with db_lock:
