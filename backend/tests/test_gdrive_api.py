@@ -73,3 +73,27 @@ def test_gdrive_api_config_status_sync_and_restore(tmp_path: Path):
     ws_list = client.get("/workspaces")
     assert ws_list.status_code == 200
     assert len(ws_list.json()["workspaces"]) == 1
+
+
+def test_drive_session_revoked_returns_401(tmp_path: Path, monkeypatch):
+    from rwa_audit.sync.auth import GDriveAuthManager
+
+    def revoked(self):
+        raise RuntimeError("invalid_grant")
+
+    monkeypatch.setattr(GDriveAuthManager, "get_credentials", revoked)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    client = TestClient(create_app(data_dir=tmp_path / "data"))
+    soc_id = client.post(
+        "/workspaces/open",
+        json={"workspace_dir": str(ws), "society_name": "Sanvi", "financial_year": "FY 2026-27"},
+    ).json()["society_id"]
+    cfg = client.post(
+        f"/workspaces/{soc_id}/gdrive/config",
+        json={"folder_url": "https://drive.google.com/drive/folders/1q9SkI3x1D-Qmj_wzASiWdk6Ywl8UhbTl"},
+    )
+    assert cfg.status_code == 200
+    r = client.post(f"/workspaces/{soc_id}/gdrive/sync", json={"include_source_files": False})
+    assert r.status_code == 401
+    assert "expired or revoked" in r.json()["detail"]
