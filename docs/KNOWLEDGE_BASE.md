@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2026-12-21 06:29:37 UTC
-- **Branch / Commit:** `main` @ `0505fdc` — feat: offline RapidOCR receipt reading, year-aware bill folders, vouch every register row
+- **Updated:** 2026-12-23 03:25:39 UTC
+- **Branch / Commit:** `test/backend-coverage` @ `3e9c621` — test: address review — portable coverage floor, Windows guards, stronger assertions
 
 ---
 
@@ -34,8 +34,12 @@
 | `backend/rwa_audit/engine/stitcher.py` | Cross-month timing stitcher and persistent auditor override management. |
 | `backend/rwa_audit/engine/transfers.py` | Corpus<->Operating internal transfer and debit+credit auto-reversal pairing. |
 | `backend/rwa_audit/expenses/logger.py` | Expense logger service: SQLite persistence, receipt filing, and Expense_tracker_2026 Excel export. |
+| `backend/rwa_audit/expenses/tracker_sync.py` | — |
+| `backend/rwa_audit/exporters/agm_budget.py` | Local AGM expense analysis and shareable budget-planning exports. |
 | `backend/rwa_audit/exporters/excel_pack.py` | 8-tab Statutory Audit Pack Excel exporter using openpyxl. |
+| `backend/rwa_audit/exporters/period_balances.py` | — |
 | `backend/rwa_audit/exporters/report_md.py` | Statutory Auditor Management-Letter Markdown Report exporter. |
+| `backend/rwa_audit/fiscal_year.py` | Financial-year boundaries used to scope an RWA audit workspace. |
 | `backend/rwa_audit/money.py` | Exact integer-paise / Decimal currency helpers for Indian Rupees. |
 | `backend/rwa_audit/parsers/balance_check.py` | Shared 0-paise running-balance proof for all Indian bank statement parsers. |
 | `backend/rwa_audit/parsers/base.py` | Abstract base classes and dataclasses for pluggable RWA parsers. |
@@ -56,33 +60,38 @@
 
 | Method | Route | Handler | Line |
 |---|---|---|---|
-| `GET` | `/health` | `health` | L252 |
-| `GET` | `/workspaces` | `list_workspaces` | L256 |
-| `POST` | `/workspaces/open` | `open_workspace` | L262 |
-| `POST` | `/workspaces/{society_id}/import` | `import_workspace` | L302 |
-| `POST` | `/workspaces/{society_id}/bank-csv-profiles` | `create_bank_csv_profile` | L391 |
-| `POST` | `/workspaces/{society_id}/accounts/{account_id}/fund-type` | `update_account_fund_type` | L409 |
-| `GET` | `/workspaces/{society_id}/months` | `list_months` | L435 |
-| `POST` | `/workspaces/{society_id}/reconcile-all` | `run_reconcile_all` | L507 |
-| `POST` | `/workspaces/{society_id}/months/{month_key}/reconcile` | `run_month_reconcile` | L530 |
-| `GET` | `/workspaces/{society_id}/months/{month_key}` | `get_month_detail` | L538 |
-| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L733 |
-| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L753 |
-| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L765 |
-| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L775 |
-| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L792 |
-| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L839 |
-| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L853 |
-| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L899 |
-| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L947 |
-| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L968 |
-| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L988 |
-| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L1002 |
-| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L1007 |
-| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L1029 |
-| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L1042 |
-| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L1049 |
-| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1077 |
+| `GET` | `/health` | `health` | L348 |
+| `GET` | `/workspaces` | `list_workspaces` | L352 |
+| `POST` | `/workspaces/open` | `open_workspace` | L358 |
+| `POST` | `/workspaces/{society_id}/import` | `import_workspace` | L405 |
+| `POST` | `/workspaces/{society_id}/bank-csv-profiles` | `create_bank_csv_profile` | L524 |
+| `POST` | `/workspaces/{society_id}/accounts/{account_id}/fund-type` | `update_account_fund_type` | L542 |
+| `GET` | `/workspaces/{society_id}/findings/summary` | `findings_summary` | L570 |
+| `GET` | `/workspaces/{society_id}/months` | `list_months` | L601 |
+| `POST` | `/workspaces/{society_id}/reconcile-all` | `run_reconcile_all` | L674 |
+| `POST` | `/workspaces/{society_id}/months/{month_key}/reconcile` | `run_month_reconcile` | L698 |
+| `GET` | `/workspaces/{society_id}/months/{month_key}` | `get_month_detail` | L707 |
+| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L924 |
+| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L994 |
+| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L1013 |
+| `PATCH` | `/workspaces/{society_id}/vouchers/{voucher_id}` | `correct_voucher` | L1029 |
+| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L1082 |
+| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L1100 |
+| `POST` | `/workspaces/{society_id}/agm-budget-insights` | `export_agm_budget_insights` | L1151 |
+| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L1172 |
+| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L1186 |
+| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L1244 |
+| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L1297 |
+| `POST` | `/workspaces/{society_id}/expenses/{expense_id}/receipt` | `attach_expense_receipt` | L1330 |
+| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L1364 |
+| `POST` | `/workspaces/{society_id}/expenses/sync-tracker` | `retry_expense_tracker_sync` | L1396 |
+| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L1402 |
+| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L1422 |
+| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L1427 |
+| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L1449 |
+| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L1462 |
+| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L1469 |
+| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L1497 |
 
 ## 5. SQLite Database Schema (`backend/rwa_audit/db.py`)
 
@@ -92,6 +101,7 @@
 | `bank_accounts` | `id`, `society_id`, `account_no`, `account_name`, `fund_type`, `bank_name`, `opening_balance_paise`, `closing_balance_paise`, `statement_start`, `statement_end`, `balance_verified` |
 | `bank_transactions` | `id`, `account_id`, `content_key`, `sno`, `txn_date`, `txn_id`, `cheque_no`, `narration`, `debit_paise`, `credit_paise`, `running_balance_paise`, `source_file`, `source_page`, `month_key`, `classification` |
 | `expense_entries` | `id`, `society_id`, `content_key`, `source`, `source_sheet`, `source_row_no`, `txn_date`, `month_key`, `quarter`, `category`, `subcategory`, `description`, `amount_paise`, `payment_method`, `vendor_name`, `receipt_no`, `approved_by`, `is_non_expense_transfer` |
+| `pdf_passwords` | `society_id`, `file_name`, `password` |
 | `credit_card_items` | `id`, `society_id`, `content_key`, `statement_file`, `statement_month`, `txn_date`, `merchant`, `amount_paise`, `linked_bank_txn_id` |
 | `vouchers` | `id`, `society_id`, `voucher_code`, `month_key`, `file_path`, `file_name`, `file_hash`, `file_type`, `drive_url`, `ocr_vendor`, `ocr_date`, `ocr_invoice_no`, `ocr_amount_paise`, `ocr_confidence`, `ocr_raw_text` |
 | `reconciliation_matches` | `id`, `society_id`, `month_key`, `bank_txn_id`, `expense_entry_id`, `voucher_id`, `paired_bank_txn_id`, `match_tier`, `tds_paise`, `status`, `notes`, `created_at` |
@@ -100,6 +110,7 @@
 | `sync_log` | `id`, `society_id`, `synced_at`, `drive_folder_id`, `files_uploaded`, `status` |
 | `sync_manifest` | `id`, `society_id`, `relative_path`, `sha256`, `drive_file_id`, `drive_folder_id`, `size_bytes`, `synced_at` |
 | `bank_csv_profiles` | `id`, `society_id`, `header_signature`, `bank_name`, `account_no`, `fund_type`, `mapping_json`, `created_at` |
+| `expense_tracker_sync_queue` | `society_id`, `last_error`, `queued_at` |
 
 ## 6. Frontend UI (`frontend/src/`)
 
@@ -133,13 +144,13 @@
 
 ## 8. Recent Commits
 
-- `0505fdc` 2026-12-18 — feat: offline RapidOCR receipt reading, year-aware bill folders, vouch every register row
-- `6eca353` 2026-12-18 — docs: refresh auto-generated project knowledge base
-- `3575ae6` 2026-12-18 — feat(logger): fix P0/P1 manager expense logging UX (Edit, Delete confirm, 25k guardrail, receipt preview, search/totals, auto-reconcile)
-- `be78dba` 2026-12-18 — feat(audit): implement Golden Rule receipt auto-matching, locked CC PDF report flags, and release-build script
-- `d6eb80e` 2026-12-18 — Merge feat/phase3-multibank-support: Multi-Bank Support (HDFC, SBI, Universal CSV/Excel, 1-Click Fund Toggle)
-- `d4171b5` 2026-12-18 — docs: update KNOWLEDGE_BASE.md
-- `ca0db1d` 2026-12-18 — fix: resolve all 3 Critical and 4 Important Phase 3 Multi-Bank review findings
-- `b47c6d0` 2026-12-18 — support all kind of bank statement
-- `354d071` 2026-12-18 — test: add Playwright E2E spec for Multi-Bank CSV, 1-time Column Mapper, and Fund Toggle
-- `c51bda6` 2026-12-18 — feat: add Multi-Bank UI badges, 1-time CSV Column Mapper, and 1-click Operating/Corpus toggle
+- `3e9c621` 2026-12-23 — test: address review — portable coverage floor, Windows guards, stronger assertions
+- `e7c1baa` 2026-12-23 — test: raise coverage floor to measured level
+- `6271f7f` 2026-12-23 — test: cover desktop sidecar entrypoint
+- `bbc8694` 2026-12-23 — test: cover API error paths, import idempotency and override durability
+- `ad40119` 2026-12-23 — test: cover bank format detection and unsupported-file errors
+- `6a080a7` 2026-12-23 — test: cover override deletion, voucher unlink and re-stitching
+- `d85ad87` 2026-12-23 — test: cover Google OAuth manager and revoked-session handling
+- `6b5ca5b` 2026-12-23 — test: cover Google Drive transport with a fake service
+- `dfc97ad` 2026-12-23 — test: add coverage tooling, floor and shared test helpers
+- `00a5258` 2026-12-23 — fix: clear recurring findings when switching society
