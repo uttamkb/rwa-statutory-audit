@@ -2,6 +2,7 @@ from pathlib import Path
 import openpyxl
 from fastapi.testclient import TestClient
 
+from helpers import findings_workspace
 from rwa_audit.api.app import create_app
 
 
@@ -234,35 +235,8 @@ def test_selected_fiscal_year_scopes_workspace_and_exports(tmp_path: Path):
     assert mismatch.status_code == 400
 
 
-def _findings_workspace(tmp_path: Path, rows: list[str]):
-    ws_dir = tmp_path / "ws"
-    ws_dir.mkdir()
-    (ws_dir / "Expense_tracker_2026.csv").write_text(
-        "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By\n"
-        + "\n".join(rows)
-        + "\n",
-        encoding="utf-8",
-    )
-    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
-    soc_id = client.post(
-        "/workspaces/open",
-        json={
-            "workspace_dir": str(ws_dir),
-            "society_name": "Sanvi",
-            "financial_year": "FY 2026-27",
-            "opening_petty_cash_inr": 5000,
-        },
-    ).json()["society_id"]
-    imported = client.post(
-        f"/workspaces/{soc_id}/import",
-        json={"fy_start_year": 2026, "bank_pdf_paths": [], "tracker_paths": [str(ws_dir / "Expense_tracker_2026.csv")]},
-    )
-    assert imported.status_code == 200
-    return client, soc_id
-
-
 def test_findings_summary_counts_months_per_area(tmp_path: Path):
-    client, soc_id = _findings_workspace(
+    client, soc_id = findings_workspace(
         tmp_path,
         [
             "2026-04-05,April,Q2,Utilities,Power,Power bill,30000,NEFT,BESCOM,,",
@@ -283,7 +257,7 @@ def test_findings_summary_counts_months_per_area(tmp_path: Path):
 
 
 def test_findings_summary_empty(tmp_path: Path):
-    client, soc_id = _findings_workspace(
+    client, soc_id = findings_workspace(
         tmp_path, ["2026-04-05,April,Q2,Utilities,Power,Power bill,1000,Cash,BESCOM,,"]
     )
     r = client.get(f"/workspaces/{soc_id}/findings/summary")
