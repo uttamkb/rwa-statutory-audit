@@ -3,6 +3,8 @@ name: Build Cross-Platform Desktop Installers
 on:
   push:
     branches: [main, feat/rwa-audit-phase1]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -44,14 +46,17 @@ jobs:
           npm --prefix frontend run build
 
       - name: Build bundled Python sidecar
+        if: github.event_name != 'pull_request'
         run: python desktop/scripts/build_sidecar.py
 
       - name: Package Electron desktop installer
+        if: github.event_name != 'pull_request'
         run: |
           npm --prefix desktop ci || npm --prefix desktop install
           npm --prefix desktop run ${{ matrix.dist_cmd }}
 
       - name: Upload installer artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: rwa-audit-installer-${{ matrix.os }}
