@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { AuditApiClient, formatInrFromPaise, formatMonthLabel } from "../api/client";
+import React, { useEffect, useRef, useState } from "react";
+import { AuditApiClient, formatInrFromPaise, formatMonthLabel, type FindingAreaSummary } from "../api/client";
+import { severityStyle, sortFindings } from "../lib/findings";
 import { ExceptionTable } from "../components/ExceptionTable";
 import { ReceiptViewer } from "../components/ReceiptViewer";
 import { buildExpenseCandidates, type ExpenseCandidate } from "../lib/receiptMatch";
@@ -18,6 +19,9 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   const [months, setMonths] = useState<any[]>([]);
   const [activeMonth, setActiveMonth] = useState<string>("");
   const [detail, setDetail] = useState<any>(null);
+  const [recurring, setRecurring] = useState<FindingAreaSummary[]>([]);
+  const societyRef = useRef(societyId);
+  societyRef.current = societyId;
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [tab, setTab] = useState<AuditTab>("unrecorded");
   const [selectedExp, setSelectedExp] = useState<{
@@ -61,6 +65,14 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     try {
       const d = await api.getMonthDetail(societyId, mk);
       setDetail(d);
+      api
+        .getFindingsSummary(societyId)
+        .then((r) => {
+          if (societyRef.current === societyId) setRecurring(r.areas.filter((a) => a.months >= 2));
+        })
+        .catch(() => {
+          if (societyRef.current === societyId) setRecurring([]);
+        });
     } catch (err: any) {
       setError(err.message || `Failed to load data for ${formatMonthLabel(mk)}.`);
     } finally {
@@ -71,6 +83,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   // Reset all month-scoped state when switching societies (Fixes F1 & stale state)
   useEffect(() => {
     setDetail(null);
+    setRecurring([]);
     setSelectedExp(null);
     setActiveMonth("");
     loadMonths(true);
@@ -653,16 +666,49 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 </div>
               ) : tab === "controls" ? (
                 <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
-                  {detail.findings.map((f: any) => (
+                  {recurring.length > 0 && (
+                    <div className="p-4 bg-slate-50 text-xs space-y-1">
+                      <div className="font-semibold text-slate-900">Recurring across months</div>
+                      {recurring.map((a) => (
+                        <div key={a.area} className="flex flex-wrap items-center gap-2 text-slate-700">
+                          <span className={`px-1.5 py-0.5 rounded border font-semibold ${severityStyle(a.severity)}`}>
+                            {a.severity}
+                          </span>
+                          <span>{a.area}</span>
+                          <span className="font-semibold">{a.months} months</span>
+                          <span className="tabular-nums">{formatInrFromPaise(a.total_impact_paise)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {sortFindings(detail.findings).map((f: any) => (
                     <div key={f.id} className="p-4 flex items-start gap-3">
                       <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                       <div className="text-xs space-y-1">
-                        <div className="font-semibold text-slate-900">
-                          [{f.severity}] {f.area} —{" "}
+                        <div className="font-semibold text-slate-900 flex flex-wrap items-center gap-2">
+                          <span className={`px-1.5 py-0.5 rounded border ${severityStyle(f.severity)}`}>
+                            {f.severity}
+                          </span>
+                          <span>{f.area} —</span>
                           <span className="tabular-nums">{formatInrFromPaise(f.impact_paise)}</span>
                         </div>
                         <div className="text-slate-800">{f.finding}</div>
                         <div className="text-slate-600 font-mono">{f.evidence}</div>
+                        {f.remediation && (
+                          <div className="text-slate-800">
+                            <span className="font-semibold">How to fix: </span>
+                            {f.remediation}
+                          </div>
+                        )}
+                        {f.target_tab && (
+                          <button
+                            type="button"
+                            onClick={() => setTab(f.target_tab)}
+                            className="mt-1 px-2 py-1 rounded border border-slate-300 bg-white text-slate-800 font-semibold hover:bg-slate-100"
+                          >
+                            Go to {f.target_tab} tab
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

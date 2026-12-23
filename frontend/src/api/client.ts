@@ -132,6 +132,22 @@ export function formatMatchTier(tier: string): string {
   return TIER_LABELS[tier] || tier;
 }
 
+const TIER_EXPLANATIONS: Record<string, string> = {
+  TIER1_EXACT: "Exact amount, paid within 3 days of the expense date, and the vendor name matched.",
+  TIER2_WINDOW: "Exact amount, paid within 7 days of the expense date.",
+  TIER3_TDS_NET: "Bank amount equals the expense amount after TDS was deducted.",
+  TIER3_SPLIT_CC: "Settled through a credit card bill or split across several entries.",
+  MANUAL_OVERRIDE: "Linked by an auditor, not by the automatic matcher.",
+};
+
+export function explainMatch(tier: string, notes?: string | null): string {
+  const base = TIER_EXPLANATIONS[tier] ?? "Matched by the reconciliation engine.";
+  const note = (notes ?? "").trim();
+  // "Exact amount, ..." is the matcher's own boilerplate for tiers 1-2; the sentence above already says it.
+  if (!note || note.startsWith("Exact amount") || base.includes(note)) return base;
+  return `${base} ${note}`;
+}
+
 export function isNonExpenseMatchTier(tier: string, status: string): boolean {
   return (
     ["INTERNAL_TRANSFER", "REVERSAL", "NON_EXPENSE_FD", "PETTY_CASH", "TDS_CHALLAN"].includes(tier) ||
@@ -149,6 +165,14 @@ function parseErrorMessage(raw: string, status: number): string {
   if (status === 422) return `Statement balance verification failed: ${raw}`;
   if (status === 404) return `Requested record was not found (${raw || "404"}).`;
   return raw || `Request failed (HTTP ${status}). Verify the local audit engine is running.`;
+}
+
+export interface FindingAreaSummary {
+  area: string;
+  severity: string;
+  months: number;
+  total_impact_paise: number;
+  month_keys: string[];
 }
 
 export class AuditApiClient {
@@ -292,6 +316,10 @@ export class AuditApiClient {
       `/workspaces/${societyId}/months/${monthKey}/reconcile`,
       { method: "POST" }
     );
+  }
+
+  getFindingsSummary(societyId: number) {
+    return this.request<{ areas: FindingAreaSummary[] }>(`/workspaces/${societyId}/findings/summary`);
   }
 
   getMonthDetail(societyId: number, monthKey: string) {

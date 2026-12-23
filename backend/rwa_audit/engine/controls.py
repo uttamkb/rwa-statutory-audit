@@ -28,6 +28,42 @@ def _is_corpus_eligible(category: str, subcategory: str, description: str, narra
     return any(k in blob for k in _CORPUS_ALLOWED_KEYWORDS)
 
 
+_REMEDIATION: dict[str, tuple[str, str | None]] = {
+    "Fund Separation": (
+        "Review the matched expense: move it to the Operating account, or document why Corpus funds may pay it.",
+        "matched",
+    ),
+    "Approval Control": (
+        "Fill in 'Approved By' for these rows in the Expense Tracker, then refresh.",
+        "unmatched",
+    ),
+    "Completeness (Unrecorded Bank Outflows)": (
+        "Enter each bank debit in the Expense Tracker, or click Resolve to mark it as a transfer or verified exception.",
+        "unrecorded",
+    ),
+    "Double Counting (Credit Card)": (
+        "Remove the card-settlement row from the register, or mark it as a non-expense transfer.",
+        "unmatched",
+    ),
+    "Locked Corporate CC / Encrypted PDFs": (
+        "Enter the PDF password when refreshing, or verify the card statement manually.",
+        None,
+    ),
+    "Receipt Verification (Manual Approval)": (
+        "Link a bill to each listed expense in the receipt pane, or approve the expense manually.",
+        "matched",
+    ),
+}
+
+_GENERIC_REMEDIATION = "Review the evidence and resolve or document the exception."
+
+
+def remediation_for(area: str) -> dict:
+    """Fix guidance and the audit tab where the fix is made, for a finding area."""
+    text, tab = _REMEDIATION.get(area, (_GENERIC_REMEDIATION, None))
+    return {"remediation": text, "target_tab": tab}
+
+
 def run_rwa_controls(
     conn: sqlite3.Connection,
     society_id: int,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatInrFromPaise, resolveApiBaseUrl } from "../src/api/client";
+import { explainMatch, formatInrFromPaise, resolveApiBaseUrl } from "../src/api/client";
 
 describe("api client helpers", () => {
   it("formats paise to Indian rupee display", () => {
@@ -13,5 +13,24 @@ describe("api client helpers", () => {
     expect(resolveApiBaseUrl({ getApiBaseUrl: () => "http://127.0.0.1:54321" })).toBe(
       "http://127.0.0.1:54321"
     );
+  });
+});
+
+describe("explainMatch", () => {
+  it("explains the tier in plain English", () => {
+    expect(explainMatch("TIER1_EXACT")).toContain("3 days");
+  });
+  it("appends a note that adds information", () => {
+    const text = explainMatch("MANUAL_OVERRIDE", "Verified with bank");
+    expect(text).toContain("auditor");
+    expect(text).toContain("Verified with bank");
+  });
+  it("falls back for unknown tiers and null notes", () => {
+    expect(explainMatch("SOMETHING_NEW", null)).toBe("Matched by the reconciliation engine.");
+  });
+  it("does not repeat a note already contained in the explanation", () => {
+    const text = explainMatch("TIER2_WINDOW", "Exact amount, date <=7d");
+    expect(text.match(/7 days/g)).toHaveLength(1);
+    expect(text).not.toContain("<=7d");
   });
 });
