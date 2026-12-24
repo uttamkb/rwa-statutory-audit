@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AuditApiClient, formatInrFromPaise } from "../api/client";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, RotateCw, Save, ScanText, Search, Maximize2, X, Sparkles, ZoomIn, ZoomOut } from "lucide-react";
 import { HelpTip } from "./HelpTip";
-import { moneyFigures, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../lib/receiptMatch";
+import { moneyFigures, rankVouchersForExpense, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../lib/receiptMatch";
 
 type VoucherPatch = { amount_inr?: string; vendor?: string; date?: string };
 
@@ -20,6 +20,41 @@ interface Props {
   /** Save what a person read off the bill (amount / vendor / date). */
   onCorrectVoucher?: (voucherId: number, patch: VoucherPatch) => Promise<void>;
 }
+
+/** Loads a bill's picture only once its tile scrolls into the strip; a broken file falls back to an icon. */
+const BillThumb: React.FC<{ src: string; rootRef: React.RefObject<HTMLElement | null> }> = ({ src, rootRef }) => {
+  const box = useRef<HTMLDivElement>(null);
+  const [show, setShow] = useState(false);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || show) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setShow(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setShow(true);
+          io.disconnect();
+        }
+      },
+      { root: rootRef.current, rootMargin: "120px" }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [show, rootRef]);
+  return (
+    <div ref={box} className="h-full w-full flex items-center justify-center">
+      {broken ? (
+        <FileText className="w-6 h-6 text-slate-400" aria-hidden="true" />
+      ) : show ? (
+        <img src={src} alt="" decoding="async" onError={() => setBroken(true)} className="h-full w-full object-cover" />
+      ) : null}
+    </div>
+  );
+};
 
 export const ReceiptViewer: React.FC<Props> = ({
   api,
@@ -39,10 +74,15 @@ export const ReceiptViewer: React.FC<Props> = ({
   const [zoomPct, setZoomPct] = useState(100);
   const [rotation, setRotation] = useState(0);
   const [imgError, setImgError] = useState(false);
+  const [lensOn, setLensOn] = useState(false);
+  const [lens, setLens] = useState<{ x: number; y: number; px: number; py: number; w: number; h: number } | null>(null);
+  const [bigOpen, setBigOpen] = useState(false);
+  const [bigZoom, setBigZoom] = useState(100);
   const [linking, setLinking] = useState(false);
   const [textOpen, setTextOpen] = useState<boolean | null>(null); // null = follow the auto rule
   const [linkingSuggestion, setLinkingSuggestion] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const stripRef = useRef<HTMLDivElement>(null);
   const [editAmount, setEditAmount] = useState("");
   const [editVendor, setEditVendor] = useState("");
   const [editDate, setEditDate] = useState("");
@@ -162,6 +202,41 @@ export const ReceiptViewer: React.FC<Props> = ({
     setTextOpen(null);
   }
 
+  // Expense-first: the likeliest bills for the selected expense, best first.
+  const selectedCandidate = useMemo(
+    () => (selectedExpense ? expenseCandidates.find((c) => c.id === selectedExpense.id) ?? null : null),
+    [selectedExpense, expenseCandidates]
+  );
+  const likelyBills = useMemo(
+    () => (selectedCandidate ? rankVouchersForExpense(selectedCandidate, vouchers) : []),
+    [selectedCandidate, vouchers]
+  );
+  // Runs on every click of "Attach Bill" (selectedExpense is a new object per click), not on bill refreshes.
+  useEffect(() => {
+    if (!selectedExpense) return;
+    if (focusVoucherId) {
+      // The expense already has a bill: make sure no leftover filter or search hides it.
+      setFilterMode("all");
+      setSearch("");
+      return;
+    }
+    if (likelyBills.length > 0) {
+      // Shortlisted bills are unlinked, so this filter always shows the one we jump to.
+      setFilterMode("unlinked");
+      setSearch("");
+      goTo(likelyBills[0].voucher.id);
+      return;
+    }
+    // Nothing ranked: never leave the previous expense's bill on screen under this expense's Link button.
+    const firstUnlinked = vouchers.find((v) => !v.is_linked);
+    if (firstUnlinked) {
+      setFilterMode("unlinked");
+      setSearch("");
+      goTo(firstUnlinked.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedExpense]);
+
   async function handleLink() {
     if (!active || !selectedExpense) return;
     const next = nextUnlinkedId(active.id);
@@ -251,10 +326,31 @@ export const ReceiptViewer: React.FC<Props> = ({
               <button
                 type="button"
                 aria-label="Zoom in receipt"
-                onClick={() => setZoomPct((z) => Math.min(250, z + 25))}
+                onClick={() => setZoomPct((z) => Math.min(400, z + 25))}
                 className="p-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 <ZoomIn className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Magnifier"
+                aria-pressed={lensOn}
+                title="Magnifier: hover over the bill to see it 3x larger"
+                onClick={() => { setLensOn((o) => !o); setLens(null); }}
+                className={`p-1.5 rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  lensOn ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <Search className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Enlarge receipt"
+                title="Open the bill full screen"
+                onClick={() => { setBigZoom(150); setBigOpen(true); }}
+                className="p-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <Maximize2 className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -311,6 +407,42 @@ export const ReceiptViewer: React.FC<Props> = ({
         </div>
       )}
 
+      {selectedExpense && likelyBills.length === 0 && !focusVoucherId && (
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-950">
+          No likely bill found for <strong>{selectedExpense.label}</strong> (no readable amount or vendor
+          matches). Showing the first bill that still needs a link — use the thumbnails below to find the right
+          one, or type the amount printed on a bill.
+        </div>
+      )}
+
+      {selectedExpense && likelyBills.length > 0 && (
+        <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 text-xs text-emerald-900 space-y-1.5">
+          <div className="font-semibold">Likely bills for {selectedExpense.label}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {likelyBills.map((r) => (
+              <button
+                key={r.voucher.id}
+                type="button"
+                aria-pressed={active?.id === r.voucher.id}
+                onClick={() => {
+                  setSearch("");
+                  setFilterMode((m) => (m === "all" ? m : "unlinked"));
+                  goTo(r.voucher.id);
+                }}
+                title={r.reasons.join(" · ")}
+                className={`px-2 py-1 rounded-lg border ${
+                  active?.id === r.voucher.id
+                    ? "border-emerald-700 bg-emerald-700 text-white font-semibold"
+                    : "border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
+                }`}
+              >
+                {r.voucher.voucher_code} · {r.reasons[0]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Scrollable Receipt Canvas (Layout-based zoom prevents clipping — F19) */}
       <div className="flex-1 overflow-auto bg-slate-100 p-4 min-h-[340px]">
         {!active ? (
@@ -342,7 +474,14 @@ export const ReceiptViewer: React.FC<Props> = ({
               src={fileUrl}
               alt={`Receipt ${active.voucher_code}: ${active.file_name}`}
               onError={() => setImgError(true)}
+              onMouseMove={(e) => {
+                if (!lensOn || rotation) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                setLens({ x: e.clientX, y: e.clientY, px: (e.clientX - r.left) / r.width, py: (e.clientY - r.top) / r.height, w: r.width, h: r.height });
+              }}
+              onMouseLeave={() => setLens(null)}
               style={{
+                cursor: lensOn && !rotation ? "crosshair" : undefined,
                 width: `${zoomPct}%`,
                 maxWidth: "none",
                 transform: rotation ? `rotate(${rotation}deg)` : undefined,
@@ -352,6 +491,54 @@ export const ReceiptViewer: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {lensOn && lens && !rotation && !isPdf && (
+        <div
+          aria-hidden="true"
+          data-testid="bill-lens"
+          style={{
+            position: "fixed",
+            left: lens.x - 110,
+            top: lens.y - 110,
+            width: 220,
+            height: 220,
+            pointerEvents: "none",
+            backgroundImage: `url("${fileUrl}")`,
+            backgroundRepeat: "no-repeat",
+            backgroundSize: `${lens.w * 3}px ${lens.h * 3}px`,
+            backgroundPosition: `${110 - lens.px * lens.w * 3}px ${110 - lens.py * lens.h * 3}px`,
+          }}
+          className="rounded-full border-4 border-blue-700 shadow-2xl bg-white z-50"
+        />
+      )}
+
+      {bigOpen && active && !isPdf && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Bill ${active.voucher_code} full screen`}
+          className="fixed inset-0 z-50 flex flex-col bg-slate-900/95"
+          onKeyDown={(e) => { if (e.key === "Escape") setBigOpen(false); }}
+        >
+          <div className="flex items-center gap-2 px-4 py-2 text-white text-sm">
+            <span className="font-mono font-semibold">{active.voucher_code}</span>
+            <span className="ml-auto flex items-center gap-1.5">
+              <button type="button" aria-label="Zoom out full screen" onClick={() => setBigZoom((z) => Math.max(50, z - 25))} className="p-1.5 rounded bg-white/10 hover:bg-white/20"><ZoomOut className="w-4 h-4" aria-hidden="true" /></button>
+              <span className="tabular-nums w-12 text-center">{bigZoom}%</span>
+              <button type="button" aria-label="Zoom in full screen" onClick={() => setBigZoom((z) => Math.min(500, z + 25))} className="p-1.5 rounded bg-white/10 hover:bg-white/20"><ZoomIn className="w-4 h-4" aria-hidden="true" /></button>
+              <button type="button" aria-label="Close full screen" autoFocus onClick={() => setBigOpen(false)} className="p-1.5 rounded bg-white/10 hover:bg-white/20 ml-2"><X className="w-4 h-4" aria-hidden="true" /></button>
+            </span>
+          </div>
+          <div className="flex-1 overflow-auto p-4">
+            <img
+              src={fileUrl}
+              alt={`Full screen receipt ${active.voucher_code}`}
+              style={{ width: `${bigZoom}%`, maxWidth: "none", transform: rotation ? `rotate(${rotation}deg)` : undefined }}
+              className="mx-auto rounded bg-white"
+            />
+          </div>
+        </div>
+      )}
 
       {active && (
         <div className="px-4 py-2 border-t border-slate-200 bg-slate-50 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
@@ -636,33 +823,38 @@ export const ReceiptViewer: React.FC<Props> = ({
           />
         </div>
 
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <div ref={stripRef} role="group" aria-label="All bills" className="flex gap-2 overflow-x-auto pb-1">
           {visibleVouchers.map((v) => (
             <button
               key={v.id}
               type="button"
               aria-pressed={active?.id === v.id}
-              onClick={() => {
-                setActiveId(v.id);
-                setZoomPct(100);
-                setRotation(0);
-                setImgError(false);
-                setTextOpen(null);
-              }}
-              className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-xs flex items-center gap-1.5 ${
-                active?.id === v.id
-                  ? "border-blue-600 bg-blue-50 text-blue-900 font-semibold"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+              aria-label={`${v.voucher_code} ${v.file_name}${isUnparsed(v) ? ", not read" : ""}${v.is_linked ? ", linked" : ""}`}
+              title={v.file_name}
+              onClick={() => goTo(v.id)}
+              className={`shrink-0 w-20 rounded-lg border overflow-hidden text-left ${
+                active?.id === v.id ? "border-blue-600 ring-2 ring-blue-300" : "border-slate-200 hover:border-slate-400"
               }`}
             >
-              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate max-w-[140px]">{v.file_name}</span>
-              {v.is_linked && (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-              )}
-              {v.linked_count > 1 && (
-                <span className="text-[10px] font-semibold text-emerald-800 shrink-0">×{v.linked_count}</span>
-              )}
+              <div className="relative h-16 bg-slate-100 flex items-center justify-center">
+                {v.file_type === "pdf" ? (
+                  <FileText className="w-6 h-6 text-slate-500" aria-hidden="true" />
+                ) : (
+                  <BillThumb src={api.voucherFileUrl(societyId, v.id)} rootRef={stripRef} />
+                )}
+                {isUnparsed(v) && (
+                  <span className="absolute top-0.5 left-0.5 px-1 rounded bg-amber-200 text-[9px] font-semibold text-amber-900">
+                    Not read
+                  </span>
+                )}
+                {v.is_linked && (
+                  <CheckCircle2 className="absolute top-0.5 right-0.5 w-3.5 h-3.5 text-emerald-700 bg-white rounded-full" aria-hidden="true" />
+                )}
+              </div>
+              <div className="px-1 py-0.5 text-[10px] text-slate-700 truncate">
+                {v.voucher_code}
+                {v.linked_count > 1 ? ` ×${v.linked_count}` : ""}
+              </div>
             </button>
           ))}
         </div>
