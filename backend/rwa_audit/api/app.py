@@ -41,6 +41,7 @@ from rwa_audit.exporters.agm_budget import (
 )
 from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
+from rwa_audit.exporters.statements import build_statements
 from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_installed
@@ -376,14 +377,34 @@ def create_app(
             if fiscal_year.contains_month(r[0])
         ]
 
+    def _ensure_reconciled(society_id: int, keys: list[str]) -> None:
+        """Transfers and reversals are only tagged by reconciliation, so run it for fresh months."""
+        for mk in keys:
+            has_rec = conn.execute(
+                "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
+                (society_id, mk),
+            ).fetchone()
+            if has_rec is None:
+                reconcile_month(conn, society_id, mk)
+
     @app.get("/workspaces/{society_id}/income")
     def get_income(society_id: int, months: str | None = Query(default=None)):
         with db_lock:
             soc = _get_society(society_id)
+            keys = _months_param(soc, months)
+            _ensure_reconciled(society_id, keys)
             return {
-                "rows": income_rows(conn, society_id, _months_param(soc, months)),
+                "rows": income_rows(conn, society_id, keys),
                 "categories": list(INCOME_CATEGORIES),
             }
+
+    @app.get("/workspaces/{society_id}/statements")
+    def get_statements(society_id: int, months: str | None = Query(default=None)):
+        with db_lock:
+            soc = _get_society(society_id)
+            keys = _months_param(soc, months)
+            _ensure_reconciled(society_id, keys)
+            return build_statements(conn, society_id, keys)
 
     @app.put("/workspaces/{society_id}/income/{txn_id}")
     def put_income_category(society_id: int, txn_id: int, req: IncomeCategoryRequest):
