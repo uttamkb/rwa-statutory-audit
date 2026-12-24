@@ -9,6 +9,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from rwa_audit.branding import COPYRIGHT_LINE
+from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import from_paise
@@ -44,6 +45,7 @@ def export_excel_audit_pack(
     society_id: int,
     months: list[str],
     out_path: Path,
+    draft: bool = False,
 ) -> Path:
     """Export the 8-tab Statutory Audit Pack Excel workbook."""
     out_path = Path(out_path)
@@ -342,7 +344,7 @@ def export_excel_audit_pack(
         ws8.cell(row=ws8.max_row, column=5).number_format = _INR_FMT
     _auto_widths(ws8)
 
-    _add_statement_sheets(wb, conn, society_id, months)
+    _add_statement_sheets(wb, conn, society_id, months, draft)
 
     wb.save(out_path)
     return out_path
@@ -356,7 +358,7 @@ def _money_row(ws, label, paise, bold=False):
         ws.cell(row=ws.max_row, column=2).font = Font(bold=True)
 
 
-def _add_statement_sheets(wb, conn, society_id: int, months: list[str]) -> None:
+def _add_statement_sheets(wb, conn, society_id: int, months: list[str], draft: bool = False) -> None:
     st = build_statements(conn, society_id, months)
     facts = signoff_facts(conn, society_id, months)
 
@@ -405,8 +407,15 @@ def _add_statement_sheets(wb, conn, society_id: int, months: list[str]) -> None:
     _auto_widths(ie)
 
     so = wb.create_sheet("Sign-off")
-    so["A1"] = f"Sign-off — {facts['society']} ({facts['financial_year']})"
-    so["A1"].font = _TITLE_FONT
+    if draft:
+        so.append([DRAFT_BANNER])
+        so["A1"].font = Font(bold=True, color="C00000", size=12)
+        for sheet in wb.worksheets:
+            sheet.sheet_properties.tabColor = "C00000"
+            sheet.oddHeader.center.text = "DRAFT — UNLICENSED COPY"
+    title = so.cell(row=so.max_row + 1 if draft else 1, column=1)
+    title.value = f"Sign-off — {facts['society']} ({facts['financial_year']})"
+    title.font = _TITLE_FONT
     so.append(["Months covered", ", ".join(facts["months"])])
     so.append(["Generated on", facts["generated_on"]])
     so.append(["Bills linked", f"{facts['bills_linked']} of {facts['bills_total']}"])

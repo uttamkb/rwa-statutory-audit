@@ -43,6 +43,7 @@ from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
 from rwa_audit.exporters.statements import build_statements
 from rwa_audit.fiscal_year import FiscalYear
+from rwa_audit.licensing import verify_licence
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_installed
 from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
@@ -239,6 +240,10 @@ def _ensure_workspace_folders(ws_dir: Path, fiscal_year: FiscalYear) -> list[str
     return created
 
 
+class LicenceRequest(BaseModel):
+    key: str
+
+
 class IncomeCategoryRequest(BaseModel):
     category: str
 
@@ -422,6 +427,38 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc))
             return {"txn_id": txn_id, "category": req.category}
+
+    def _licence_status(soc: sqlite3.Row) -> tuple[bool, str]:
+        row = conn.execute(
+            "SELECT key FROM licences WHERE society_id = ? AND fy = ?",
+            (soc["id"], soc["financial_year"]),
+        ).fetchone()
+        if row is None:
+            return False, "No licence key entered"
+        return verify_licence(row["key"], soc["name"], soc["financial_year"])
+
+    @app.get("/workspaces/{society_id}/licence")
+    def get_licence(society_id: int):
+        with db_lock:
+            licensed, reason = _licence_status(_get_society(society_id))
+            return {"licensed": licensed, "reason": reason}
+
+    @app.post("/workspaces/{society_id}/licence")
+    def post_licence(society_id: int, req: LicenceRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            ok, reason = verify_licence(req.key, soc["name"], soc["financial_year"])
+            if not ok:
+                raise HTTPException(status_code=400, detail=reason)
+            conn.execute(
+                """
+                INSERT INTO licences (society_id, fy, key) VALUES (?, ?, ?)
+                ON CONFLICT(society_id, fy) DO UPDATE SET key = excluded.key
+                """,
+                (society_id, soc["financial_year"], "".join(req.key.split())),
+            )
+            conn.commit()
+            return {"licensed": True, "reason": reason}
 
     @app.get("/about")
     def about():
@@ -1220,9 +1257,11 @@ def create_app(
             safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
             xlsx_name = f"Statutory_Audit_Pack_{safe_fy}.xlsx"
             md_name = f"Statutory_Audit_Report_{safe_fy}.md"
-            xlsx_path = export_excel_audit_pack(conn, society_id, months, out_dir / xlsx_name)
-            md_path = export_markdown_report(conn, society_id, months, out_dir / md_name)
+            licensed, _ = _licence_status(soc)
+            xlsx_path = export_excel_audit_pack(conn, society_id, months, out_dir / xlsx_name, draft=not licensed)
+            md_path = export_markdown_report(conn, society_id, months, out_dir / md_name, draft=not licensed)
             return {
+                "licensed": licensed,
                 "stitched": stitched,
                 "excel_path": str(xlsx_path),
                 "report_path": str(md_path),

@@ -7,6 +7,7 @@ import sqlite3
 
 from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.branding import COPYRIGHT_LINE
+from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import format_inr
 
@@ -16,6 +17,7 @@ def export_markdown_report(
     society_id: int,
     months: list[str],
     out_path: Path,
+    draft: bool = False,
 ) -> Path:
     """Generate Statutory_Audit_Report_<FY>.md management letter."""
     out_path = Path(out_path)
@@ -102,7 +104,7 @@ def export_markdown_report(
     matched_cnt = int(tot["cnt"]) - int(unrec["cnt"])
     match_pct = (matched_cnt / tot["cnt"] * 100.0) if tot["cnt"] else 100.0
 
-    lines = [
+    lines = ([f"> {DRAFT_BANNER}", ""] if draft else []) + [
         f"# Statutory Expense Audit Report — {soc_name} ({fy})",
         "",
         f"**Period Covered:** {', '.join(months)}",

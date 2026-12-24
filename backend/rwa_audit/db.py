@@ -153,6 +153,13 @@ CREATE TABLE IF NOT EXISTS income_overrides (
     UNIQUE(society_id, bank_content_key)
 );
 
+CREATE TABLE IF NOT EXISTS licences (
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    fy TEXT NOT NULL,
+    key TEXT NOT NULL,
+    PRIMARY KEY (society_id, fy)
+);
+
 CREATE TABLE IF NOT EXISTS audit_findings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
