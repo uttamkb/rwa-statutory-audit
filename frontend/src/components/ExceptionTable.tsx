@@ -7,6 +7,7 @@ import {
   isNonExpenseMatchTier,
 } from "../api/client";
 import { ArrowUpDown, RotateCcw, Unlink } from "lucide-react";
+import { groupSplitMatches, matchedRowAmountPaise } from "../lib/findings";
 
 interface Props {
   title: string;
@@ -76,12 +77,14 @@ export const ExceptionTable: React.FC<Props> = ({
     const q = query.trim().toLowerCase();
     const qDigits = q.replace(/[₹,\s]/g, "");
 
-    const list = rows.filter((r) => {
+    const base = kind === "matched" ? groupSplitMatches(rows) : rows;
+    const list = base.filter((r) => {
       if (kind === "matched" && missingReceiptOnly) {
         if (r.voucher_code || isNonExpenseMatchTier(r.match_tier, r.status)) return false;
       }
       if (!q) return true;
-      const amt = kind === "unmatched" ? r.amount_paise : r.debit_paise || r.amount_paise || 0;
+      const amt = kind === "unmatched" ? r.amount_paise : matchedRowAmountPaise(r);
+      const itemText = (r.split_items || []).map((i: any) => `${i.vendor_name} ${i.category} ${i.description} ${i.voucher_code || ""} ${formatInrFromPaise(i.amount_paise)}`).join(" ");
       const inrText = formatInrFromPaise(amt).toLowerCase();
       const plainRupees = (amt / 100).toFixed(2);
       const wholeRupees = String(Math.round(amt / 100));
@@ -97,6 +100,7 @@ export const ExceptionTable: React.FC<Props> = ({
         r.payment_method,
         r.approved_by,
         r.voucher_code,
+        itemText,
         formatMatchTier(r.match_tier || ""),
         inrText,
         plainRupees,
@@ -244,7 +248,7 @@ export const ExceptionTable: React.FC<Props> = ({
                 kind === "matched" ? r.expense_entry_id : kind === "unmatched" ? r.id : null;
               const isSelected = expId !== null && expId === selectedExpenseId;
               const isResolving = resolvingRow?.id === r.id && kind === "unrecorded";
-              const amt = kind === "unmatched" ? r.amount_paise : r.debit_paise || r.amount_paise || 0;
+              const amt = kind === "unmatched" ? r.amount_paise : matchedRowAmountPaise(r);
               const nonExp = kind === "matched" && isNonExpenseMatchTier(r.match_tier, r.status);
               const pmLower = (r.payment_method || "").toLowerCase();
               const isBridgedMethod = pmLower.includes("credit") || pmLower.includes("cash");
@@ -291,8 +295,63 @@ export const ExceptionTable: React.FC<Props> = ({
                   </td>
 
                   {kind === "matched" && (
-                    <td className="px-3 py-2.5 max-w-[240px]">
-                      {r.expense_entry_id ? (
+                    <td className="px-3 py-2.5 max-w-[260px]">
+                      {r.split_items ? (
+                        <div className="space-y-1.5">
+                          <div className="font-semibold text-slate-900">
+                            {Array.from(new Set(r.split_items.map((i: any) => i.vendor_name || "(No vendor)"))).join(", ")}
+                          </div>
+                          <div className="text-[11px] font-semibold text-slate-700">
+                            One bank payment covering {r.split_items.length} register entries
+                          </div>
+                          {r.split_items.map((it: any) => {
+                            const sel = it.expense_entry_id === selectedExpenseId;
+                            return (
+                              <div
+                                key={it.match_id}
+                                aria-selected={sel}
+                                className={`rounded border px-2 py-1 ${sel ? "border-blue-600 bg-blue-50" : "border-slate-200"}`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-baseline justify-between gap-2">
+                                    <span className="font-semibold text-slate-900 truncate">
+                                      Row #{it.source_row_no} · {it.category}
+                                    </span>
+                                    <span className="font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                                      {formatInrFromPaise(it.amount_paise)}
+                                    </span>
+                                  </div>
+                                  <div className="text-slate-600 truncate">{it.description}</div>
+                                  <div className="mt-1 flex items-center gap-1.5">
+                                    <span className={it.voucher_code ? "text-emerald-700 text-[11px] font-semibold" : "text-amber-800 text-[11px] font-medium"}>
+                                      {it.voucher_code ? `Bill ${it.voucher_code}` : "No bill yet"}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-pressed={sel}
+                                      onClick={() => onSelectExpense(it.expense_entry_id, it.vendor_name || `Row #${it.source_row_no}`, it.voucher_id)}
+                                      className={`ml-auto px-2 py-0.5 rounded-md border font-medium whitespace-nowrap ${sel ? "border-blue-700 bg-blue-600 text-white" : "border-blue-600 text-blue-800 hover:bg-blue-50"}`}
+                                    >
+                                      {sel ? "Selected" : it.voucher_code ? "View / Change Bill" : "Attach Bill"}
+                                    </button>
+                                {it.voucher_code && onUnlinkVoucher && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Unlink receipt ${it.voucher_code}`}
+                                    onClick={() => onUnlinkVoucher(it.expense_entry_id)}
+                                    className="p-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                                    title="Unlink receipt"
+                                  >
+                                    <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : r.expense_entry_id ? (
                         <div>
                           <div className="font-semibold text-slate-900">
                             {r.vendor_name || "(No vendor)"}{" "}
@@ -343,6 +402,8 @@ export const ExceptionTable: React.FC<Props> = ({
                         >
                           {nonExp
                             ? "N/A (Transfer / Settlement)"
+                            : r.split_items
+                            ? `${r.split_items.filter((i: any) => i.voucher_code).length} of ${r.split_items.length} bills attached`
                             : r.voucher_code
                             ? `100% Green · ${r.voucher_code}`
                             : "Verify Receipt Manually"}
