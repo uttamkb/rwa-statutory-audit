@@ -11,6 +11,56 @@ from rwa_audit.engine.income import income_rows
 from rwa_audit.exporters.period_balances import included_period_balances
 
 BASIS = "Receipts & payments (cash) basis"
+NON_INCOME = ("CORPUS_FUND", "REFUND")
+
+
+def _next_month(mk: str) -> str:
+    y, m = int(mk[:4]), int(mk[5:7])
+    return f"{y + (m == 12)}-{1 if m == 12 else m + 1:02d}"
+
+
+def _gap_months(conn: sqlite3.Connection, society_id: int, months: list[str]) -> list[str]:
+    """Unselected months between the first and last selected month that still hold bank rows."""
+    if len(months) < 2:
+        return []
+    have = {
+        r[0]
+        for r in conn.execute(
+            """SELECT DISTINCT bt.month_key FROM bank_transactions bt
+               JOIN bank_accounts ba ON ba.id = bt.account_id WHERE ba.society_id = ?""",
+            (society_id,),
+        )
+    }
+    gaps, mk = [], _next_month(months[0])
+    while mk < months[-1]:
+        if mk not in months and mk in have:
+            gaps.append(mk)
+        mk = _next_month(mk)
+    return gaps
+
+
+def _account_balances(conn: sqlite3.Connection, acct_id: int, months: list[str]) -> tuple[int | None, int | None]:
+    """Period opening/closing; an account idle in the period keeps its last known balance."""
+    opening, closing = included_period_balances(conn, acct_id, months)
+    if opening is not None or not months:
+        return opening, closing
+    prior = conn.execute(
+        """SELECT running_balance_paise FROM bank_transactions
+           WHERE account_id = ? AND month_key < ? ORDER BY txn_date DESC, id DESC LIMIT 1""",
+        (acct_id, months[0]),
+    ).fetchone()
+    if prior is not None:
+        bal = int(prior[0])
+        return bal, bal
+    nxt = conn.execute(
+        """SELECT running_balance_paise, credit_paise, debit_paise FROM bank_transactions
+           WHERE account_id = ? AND month_key > ? ORDER BY txn_date, id LIMIT 1""",
+        (acct_id, months[-1]),
+    ).fetchone()
+    if nxt is not None:
+        bal = int(nxt["running_balance_paise"]) - int(nxt["credit_paise"]) + int(nxt["debit_paise"])
+        return bal, bal
+    return None, None
 
 
 def build_statements(conn: sqlite3.Connection, society_id: int, months: list[str]) -> dict[str, Any]:
@@ -55,11 +105,14 @@ def build_statements(conn: sqlite3.Connection, society_id: int, months: list[str
         ]
 
     accounts: list[dict[str, Any]] = []
+    incomplete: list[str] = []
     for acct in conn.execute(
         "SELECT id, fund_type, account_no FROM bank_accounts WHERE society_id = ? ORDER BY fund_type, account_no",
         (society_id,),
     ):
-        opening, closing = included_period_balances(conn, acct["id"], months)
+        opening, closing = _account_balances(conn, acct["id"], months)
+        if months and opening is None:
+            incomplete.append(acct["account_no"])
         accounts.append(
             {
                 "fund_type": acct["fund_type"],
@@ -69,6 +122,9 @@ def build_statements(conn: sqlite3.Connection, society_id: int, months: list[str
             }
         )
 
+    income = [r for r in receipts if r["category"] not in NON_INCOME]
+    non_income_receipts = [r for r in receipts if r["category"] in NON_INCOME]
+    total_income = sum(r["amount_paise"] for r in income)
     total_receipts = sum(r["amount_paise"] for r in receipts)
     total_payments = sum(p["amount_paise"] for p in payments)
     opening_total = sum(a["opening_paise"] or 0 for a in accounts)
@@ -80,7 +136,12 @@ def build_statements(conn: sqlite3.Connection, society_id: int, months: list[str
         "total_receipts_paise": total_receipts,
         "payments": payments,
         "total_payments_paise": total_payments,
-        "surplus_paise": total_receipts - total_payments if (receipts or payments) else 0,
+        "income": income,
+        "non_income_receipts": non_income_receipts,
+        "total_income_paise": total_income,
+        "surplus_paise": total_income - total_payments,
+        "gap_months": _gap_months(conn, society_id, months),
+        "incomplete_accounts": incomplete,
         "accounts": accounts,
         "opening_total_paise": opening_total,
         "closing_total_paise": closing_total,

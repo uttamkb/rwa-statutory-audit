@@ -192,16 +192,27 @@ def _statement_sections(conn: sqlite3.Connection, society_id: int, months: list[
     for p in st["payments"]:
         lines.append(f"| Payment: {p['category']} | {format_inr(p['amount_paise'])} |")
     lines.append(f"| **Total payments** | {format_inr(st['total_payments_paise'])} |")
-    lines.append(f"| Reconciling difference (bank vs register) | {format_inr(st['reconciling_difference_paise'])} |")
+    lines.append(f"| Reconciling difference = closing − (opening + receipts − payments) | {format_inr(st['reconciling_difference_paise'])} |")
     lines.append(f"| **Closing bank balance** | {format_inr(st['closing_total_paise'])} |")
+    lines += ["", "*Positive: the bank holds more than the register explains; negative: the bank paid out more. "
+              "Causes: bank debits missing from the register, fixed-deposit movements, card/petty-cash timing, months left out of the selection.*"]
+    if st["gap_months"]:
+        lines.append(f"\n**WARNING:** months not selected but between the selected months: {', '.join(st['gap_months'])}.")
+    if st["incomplete_accounts"]:
+        lines.append(f"\n**WARNING:** no balance history for account(s) {', '.join(st['incomplete_accounts'])}; counted as ₹0.")
     lines += ["", "## Income & Expenditure", "", "| Particulars | Amount |", "|---|---:|"]
-    for r in st["receipts"]:
+    for r in st["income"]:
         lines.append(f"| Income: {names(r['category'])} | {format_inr(r['amount_paise'])} |")
-    lines.append(f"| **Total income** | {format_inr(st['total_receipts_paise'])} |")
+    lines.append(f"| **Total income** | {format_inr(st['total_income_paise'])} |")
     for p in st["payments"]:
         lines.append(f"| Expenditure: {p['category']} | {format_inr(p['amount_paise'])} |")
     lines.append(f"| **Total expenditure** | {format_inr(st['total_payments_paise'])} |")
     lines.append(f"| **Surplus / (deficit)** | {format_inr(st['surplus_paise'])} |")
+    if st["non_income_receipts"]:
+        lines.append("")
+        lines.append("Received but **not income** (corpus contributions, refunds): " + "; ".join(
+            f"{names(r['category'])} {format_inr(r['amount_paise'])}" for r in st["non_income_receipts"]
+        ))
     f = facts["open_findings"]
     lines += [
         "",
@@ -210,7 +221,7 @@ def _statement_sections(conn: sqlite3.Connection, society_id: int, months: list[
         f"- Bills linked: {facts['bills_linked']} of {facts['bills_total']}",
         f"- Open findings: High {f.get('High', 0)} · Medium {f.get('Medium', 0)} · Low {f.get('Low', 0)}",
         f"- Generated on: {facts['generated_on']}",
-        f"- Pack fingerprint (SHA-256): `{st['fingerprint']}`",
+        f"- Statement figures fingerprint (SHA-256): `{st['fingerprint']}`",
         "",
         "| Role | Name | Signature | Date |",
         "|---|---|---|---|",

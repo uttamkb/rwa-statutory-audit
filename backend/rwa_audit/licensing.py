@@ -16,12 +16,23 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from rwa_audit.fiscal_year import FiscalYear
+
 PUBLIC_KEY_B64 = "P4AKRMe1GIusIWC56h/DfGsruutP8K0AGwAig3ZiN40="
 DRAFT_BANNER = "DRAFT — UNLICENSED COPY. Enter a licence key to produce the signable pack."
 
 
 def normalize_society(name: str) -> str:
     return re.sub(r"\s+", " ", (name or "").strip()).casefold()
+
+
+def canonical_fy(label: str) -> str:
+    """'2026-27', 'FY 2026-2027', 'fy 2026/27' all become 'FY 2026-27'."""
+    try:
+        start = FiscalYear.from_label(label).start_year
+    except ValueError:
+        return (label or "").strip()
+    return f"FY {start}-{str(start + 1)[2:]}"
 
 
 def _b64e(raw: bytes) -> str:
@@ -34,7 +45,7 @@ def _b64d(text: str) -> bytes:
 
 def _payload(society_name: str, fy: str) -> bytes:
     return json.dumps(
-        {"fy": fy.strip(), "society": normalize_society(society_name), "v": 1},
+        {"fy": canonical_fy(fy), "society": normalize_society(society_name), "v": 1},
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,

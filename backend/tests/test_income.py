@@ -14,7 +14,7 @@ from rwa_audit.engine.income import CATEGORIES, classify_credit, income_rows, se
         ("INT.PD:01-04-2026 TO 30-06-2026", "OPERATING", "UNMATCHED", "INTEREST"),
         ("Interest credit for the quarter", "CORPUS", "UNMATCHED", "INTEREST"),
         ("REFUND OF FAILED NEFT", "OPERATING", "UNMATCHED", "REFUND"),
-        ("anything", "OPERATING", "REVERSAL", "REFUND"),
+        ("anything", "OPERATING", "REVERSAL", "TRANSFER"),
         ("anything", "CORPUS", "INTERNAL_TRANSFER", "TRANSFER"),
         ("FD MATURITY PROCEEDS", "CORPUS", "UNMATCHED", "TRANSFER"),
         ("UPI/123/A-101 Maintenance", "OPERATING", "UNMATCHED", "MAINTENANCE"),

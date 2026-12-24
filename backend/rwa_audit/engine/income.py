@@ -6,24 +6,27 @@ import re
 import sqlite3
 from typing import Any
 
+from rwa_audit.engine.transfers import looks_like_internal_transfer
+
 CATEGORIES = ("MAINTENANCE", "INTEREST", "CORPUS_FUND", "REFUND", "TRANSFER", "OTHER")
 
-_INTEREST_RE = re.compile(r"\b(int\.?\s*pd|interest|int\s*credit)\b", re.I)
+_INTEREST_RE = re.compile(r"\b(int\.?\s*pd|interest|int)\b", re.I)
 _REFUND_RE = re.compile(r"\b(refund|reversal|reversed|rev)\b", re.I)
 _FD_RE = re.compile(r"\b(fd|fixed\s*deposit|term\s*deposit|tdr)\b", re.I)
 
 
 def classify_credit(narration: str, fund_type: str, bank_classification: str = "UNMATCHED") -> str:
     """Best-guess category for one credit. The reconciler's pairing wins over narration text."""
-    if bank_classification == "INTERNAL_TRANSFER":
+    if bank_classification in ("INTERNAL_TRANSFER", "REVERSAL"):
+        # A bounced payment nets against its own debit, so neither leg is income.
         return "TRANSFER"
-    if bank_classification == "REVERSAL":
-        return "REFUND"
     text = narration or ""
-    if _FD_RE.search(text):
+    if looks_like_internal_transfer(text):
         return "TRANSFER"
     if _INTEREST_RE.search(text):
         return "INTEREST"
+    if _FD_RE.search(text):
+        return "TRANSFER"
     if _REFUND_RE.search(text):
         return "REFUND"
     return "CORPUS_FUND" if fund_type == "CORPUS" else "MAINTENANCE"

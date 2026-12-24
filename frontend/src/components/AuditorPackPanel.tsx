@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AuditApiClient, IncomeRow, Statements, formatInrFromPaise } from "../api/client";
 import { incomeCategoryLabel } from "../lib/statements";
 
@@ -16,23 +16,32 @@ export const AuditorPackPanel: React.FC<Props> = ({ api, societyId, months }) =>
   const [statements, setStatements] = useState<Statements | null>(null);
   const [error, setError] = useState("");
 
+  const latest = useRef(0);
+
+  useEffect(() => {
+    api.getLicence(societyId).then(setLicence).catch(() => undefined);
+  }, [api, societyId]);
+
   const load = useCallback(async () => {
+    const ticket = ++latest.current;
     if (months.length === 0) {
       setIncome({ rows: [], categories: [] });
       setStatements(null);
+      setError("");
       return;
     }
     try {
-      const [inc, st, lic] = await Promise.all([
+      const [inc, st] = await Promise.all([
         api.getIncome(societyId, months),
         api.getStatements(societyId, months),
-        api.getLicence(societyId),
       ]);
+      if (ticket !== latest.current) return; // a newer selection superseded this response
       setIncome(inc);
       setStatements(st);
-      setLicence(lic);
       setError("");
     } catch (err) {
+      if (ticket !== latest.current) return;
+      setStatements(null);
       setError(err instanceof Error ? err.message : "Could not load the statements");
     }
   }, [api, societyId, months]);
@@ -160,18 +169,34 @@ export const AuditorPackPanel: React.FC<Props> = ({ api, societyId, months }) =>
               ["Total receipts", statements.total_receipts_paise, true],
               ...statements.payments.map((p) => [`Payment: ${p.category}`, p.amount_paise, false] as [string, number, boolean]),
               ["Total payments", statements.total_payments_paise, true],
-              ["Reconciling difference (bank vs register)", statements.reconciling_difference_paise, false],
+              ["Reconciling difference = closing − (opening + receipts − payments)", statements.reconciling_difference_paise, false],
               ["Closing bank balance", statements.closing_total_paise, true],
             ]}
           />
           <StatementTable
             title="Income & Expenditure"
             rows={[
-              ["Total income", statements.total_receipts_paise, true],
+              ...statements.income.map((r) => [`Income: ${incomeCategoryLabel(r.category)}`, r.amount_paise, false] as [string, number, boolean]),
+              ["Total income", statements.total_income_paise, true],
               ["Total expenditure", statements.total_payments_paise, true],
               ["Surplus / (deficit)", statements.surplus_paise, true],
             ]}
           />
+          {statements.gap_months.length > 0 && (
+            <p role="alert" className="sm:col-span-2 p-2 rounded bg-amber-50 border border-amber-300 text-amber-950 font-medium">
+              Months between your selection are left out: {statements.gap_months.join(", ")}. Their cash movement shows up in the reconciling difference.
+            </p>
+          )}
+          {statements.incomplete_accounts.length > 0 && (
+            <p role="alert" className="sm:col-span-2 p-2 rounded bg-amber-50 border border-amber-300 text-amber-950 font-medium">
+              No balance history for account {statements.incomplete_accounts.join(", ")}; it is counted as ₹0.
+            </p>
+          )}
+          {statements.non_income_receipts.length > 0 && (
+            <p className="sm:col-span-2 text-slate-600">
+              Received but not income: {statements.non_income_receipts.map((r) => `${incomeCategoryLabel(r.category)} ${formatInrFromPaise(r.amount_paise)}`).join("; ")}.
+            </p>
+          )}
           <p className="sm:col-span-2 text-slate-600">
             {statements.basis}. Fingerprint <span className="font-mono break-all">{statements.fingerprint.slice(0, 16)}…</span>{" "}
             is printed on the sign-off page so your auditor can match paper to file.

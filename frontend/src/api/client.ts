@@ -184,6 +184,11 @@ export interface Statements {
   total_receipts_paise: number;
   payments: Array<{ category: string; amount_paise: number }>;
   total_payments_paise: number;
+  income: Array<{ category: string; amount_paise: number }>;
+  non_income_receipts: Array<{ category: string; amount_paise: number }>;
+  total_income_paise: number;
+  gap_months: string[];
+  incomplete_accounts: string[];
   surplus_paise: number;
   opening_total_paise: number;
   closing_total_paise: number;

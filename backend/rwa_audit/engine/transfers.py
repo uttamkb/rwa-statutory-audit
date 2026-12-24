@@ -13,6 +13,13 @@ _INTERNAL_TRF_HINT_RE = re.compile(
     re.I,
 )
 _EXTERNAL_UPI_RE = re.compile(r"^upi/", re.I)
+_OWN_TRF_NARRATION_RE = re.compile(r"(inf/inft|internal\s*trf|self\s*trf|own\s*account)", re.I)
+
+
+def looks_like_internal_transfer(narration: str) -> bool:
+    """Narration-only test for an own-account transfer the reconciler could not pair (non-UPI)."""
+    text = narration or ""
+    return not _EXTERNAL_UPI_RE.search(text) and bool(_OWN_TRF_NARRATION_RE.search(text))
 
 
 def _days_between(d1: str, d2: str) -> int:

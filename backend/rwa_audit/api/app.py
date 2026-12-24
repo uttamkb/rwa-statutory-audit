@@ -43,7 +43,7 @@ from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
 from rwa_audit.exporters.statements import build_statements
 from rwa_audit.fiscal_year import FiscalYear
-from rwa_audit.licensing import verify_licence
+from rwa_audit.licensing import canonical_fy, verify_licence
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_installed
 from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
@@ -431,7 +431,7 @@ def create_app(
     def _licence_status(soc: sqlite3.Row) -> tuple[bool, str]:
         row = conn.execute(
             "SELECT key FROM licences WHERE society_id = ? AND fy = ?",
-            (soc["id"], soc["financial_year"]),
+            (soc["id"], canonical_fy(soc["financial_year"])),
         ).fetchone()
         if row is None:
             return False, "No licence key entered"
@@ -455,7 +455,7 @@ def create_app(
                 INSERT INTO licences (society_id, fy, key) VALUES (?, ?, ?)
                 ON CONFLICT(society_id, fy) DO UPDATE SET key = excluded.key
                 """,
-                (society_id, soc["financial_year"], "".join(req.key.split())),
+                (society_id, canonical_fy(soc["financial_year"]), "".join(req.key.split())),
             )
             conn.commit()
             return {"licensed": True, "reason": reason}
