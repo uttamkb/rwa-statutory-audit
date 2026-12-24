@@ -295,9 +295,12 @@ export const ExceptionTable: React.FC<Props> = ({
                   </td>
 
                   {kind === "matched" && (
-                    <td className="px-3 py-2.5 max-w-[240px] min-w-[300px]">
+                    <td className="px-3 py-2.5 max-w-[260px]">
                       {r.split_items ? (
                         <div className="space-y-1.5">
+                          <div className="font-semibold text-slate-900">
+                            {Array.from(new Set(r.split_items.map((i: any) => i.vendor_name || "(No vendor)"))).join(", ")}
+                          </div>
                           <div className="text-[11px] font-semibold text-slate-700">
                             One bank payment covering {r.split_items.length} register entries
                           </div>
@@ -307,29 +310,30 @@ export const ExceptionTable: React.FC<Props> = ({
                               <div
                                 key={it.match_id}
                                 aria-selected={sel}
-                                className={`flex items-center gap-2 rounded border px-2 py-1 ${sel ? "border-blue-600 bg-blue-50" : "border-slate-200"}`}
+                                className={`rounded border px-2 py-1 ${sel ? "border-blue-600 bg-blue-50" : "border-slate-200"}`}
                               >
                                 <div className="min-w-0 flex-1">
-                                  <div className="font-semibold text-slate-900 truncate">
-                                    {it.vendor_name || "(No vendor)"}{" "}
-                                    <span className="font-normal text-slate-600">(Row #{it.source_row_no})</span>
+                                  <div className="flex items-baseline justify-between gap-2">
+                                    <span className="font-semibold text-slate-900 truncate">
+                                      Row #{it.source_row_no} · {it.category}
+                                    </span>
+                                    <span className="font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                                      {formatInrFromPaise(it.amount_paise)}
+                                    </span>
                                   </div>
-                                  <div className="text-slate-600 truncate">{it.category} · {it.description}</div>
-                                </div>
-                                <div className="text-right tabular-nums">
-                                  <div className="font-semibold text-slate-900">{formatInrFromPaise(it.amount_paise)}</div>
-                                  <div className={it.voucher_code ? "text-emerald-700 text-[11px]" : "text-amber-800 text-[11px]"}>
-                                    {it.voucher_code ? `Bill ${it.voucher_code}` : "No bill yet"}
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  aria-pressed={sel}
-                                  onClick={() => onSelectExpense(it.expense_entry_id, it.vendor_name || `Row #${it.source_row_no}`, it.voucher_id)}
-                                  className={`px-2 py-1 rounded-md border font-medium whitespace-nowrap ${sel ? "border-blue-700 bg-blue-600 text-white" : "border-blue-600 text-blue-800 hover:bg-blue-50"}`}
-                                >
-                                  {sel ? "Selected" : it.voucher_code ? "View / Change Bill" : "Attach Bill"}
-                                </button>
+                                  <div className="text-slate-600 truncate">{it.description}</div>
+                                  <div className="mt-1 flex items-center gap-1.5">
+                                    <span className={it.voucher_code ? "text-emerald-700 text-[11px] font-semibold" : "text-amber-800 text-[11px] font-medium"}>
+                                      {it.voucher_code ? `Bill ${it.voucher_code}` : "No bill yet"}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-pressed={sel}
+                                      onClick={() => onSelectExpense(it.expense_entry_id, it.vendor_name || `Row #${it.source_row_no}`, it.voucher_id)}
+                                      className={`ml-auto px-2 py-0.5 rounded-md border font-medium whitespace-nowrap ${sel ? "border-blue-700 bg-blue-600 text-white" : "border-blue-600 text-blue-800 hover:bg-blue-50"}`}
+                                    >
+                                      {sel ? "Selected" : it.voucher_code ? "View / Change Bill" : "Attach Bill"}
+                                    </button>
                                 {it.voucher_code && onUnlinkVoucher && (
                                   <button
                                     type="button"
@@ -341,6 +345,8 @@ export const ExceptionTable: React.FC<Props> = ({
                                     <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
                                   </button>
                                 )}
+                                  </div>
+                                </div>
                               </div>
                             );
                           })}

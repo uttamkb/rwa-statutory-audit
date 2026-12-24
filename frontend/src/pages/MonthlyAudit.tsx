@@ -1,3 +1,4 @@
+import { groupSplitMatches } from "../lib/findings";
 import React, { useEffect, useRef, useState } from "react";
 import { AuditApiClient, formatInrFromPaise, formatMonthLabel, type FindingAreaSummary } from "../api/client";
 import { severityStyle, sortFindings } from "../lib/findings";
@@ -543,7 +544,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               ],
               [
                 "matched",
-                `Matched & Vouching (${detail?.matched.length ?? 0})`,
+                `Matched & Vouching (${groupSplitMatches(detail?.matched ?? []).length})`,
                 "Bank outflows cleanly matched to Expense Tracker rows. Click Attach Bill to link receipt photos or PDFs side-by-side.",
               ],
               [
