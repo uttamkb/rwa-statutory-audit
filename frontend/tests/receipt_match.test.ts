@@ -109,3 +109,19 @@ describe("rankVouchersForExpense", () => {
     expect(rankVouchersForExpense(bescom, [])).toEqual([]);
   });
 });
+
+describe("one bill behind a 5-row split payment", () => {
+  const rows = [1, 2, 3, 4, 5].map((i) => exp(i, "SK Security Services", 6_000_000 + i));
+  const total = rows.reduce((a, r) => a + r.amountPaise, 0);
+  const bill = { id: 9, ocr_amount_paise: total, ocr_vendor: "SK Security Services", ocr_raw_text: "SK Security Services invoice", file_name: "sk.pdf" };
+
+  it("offers the bill's 5 rows as one group", () => {
+    const g = suggestSplitGroups(bill, rows);
+    expect(g[0].expenses.map((e) => e.id)).toEqual([1, 2, 3, 4, 5]);
+  });
+  it("shortlists the bill for a row whose bank payment equals the bill total", () => {
+    const row = { ...rows[0], groupTotalPaise: total };
+    expect(rankVouchersForExpense(row, [bill]).map((r) => r.voucher.id)).toEqual([9]);
+    expect(rankVouchersForExpense(rows[0], [bill])[0].reasons.join()).not.toMatch(/bank payment/);
+  });
+});

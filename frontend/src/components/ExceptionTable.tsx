@@ -304,6 +304,11 @@ export const ExceptionTable: React.FC<Props> = ({
                           <div className="text-slate-600 truncate">
                             {r.category} · {r.description}
                           </div>
+                          {r.match_tier === "TIER3_SPLIT_CC" && r.debit_paise > 0 && (
+                            <div className="text-amber-800 text-[11px] font-medium">
+                              Share of one bank payment of {formatInrFromPaise(r.debit_paise)}. One bill can cover all these rows.
+                            </div>
+                          )}
                           {r.tds_paise > 0 && (
                             <div className="text-indigo-700 font-medium tabular-nums">
                               Gross {formatInrFromPaise(r.amount_paise)} · TDS{" "}

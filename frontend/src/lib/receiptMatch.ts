@@ -7,6 +7,8 @@ export interface ExpenseCandidate {
   date: string; // ISO yyyy-mm-dd, "" when unknown
   description: string;
   label: string;
+  /** Whole bank payment this row is one share of (split match); a single bill may cover it. */
+  groupTotalPaise?: number;
 }
 
 export interface Suggestion {
@@ -142,6 +144,8 @@ export function rankVouchersForExpense(expense: ExpenseCandidate, vouchers: any[
 
     if (billPaise > 0 && billPaise === expense.amountPaise) {
       score += 60; signal = true; reasons.push("Amount matches");
+    } else if (billPaise > 0 && expense.groupTotalPaise && billPaise === expense.groupTotalPaise) {
+      score += 50; signal = true; reasons.push("Bill total equals the bank payment this row is part of");
     } else if (billPaise > 0 && expense.amountPaise > 0 && Math.abs(billPaise - expense.amountPaise) / expense.amountPaise <= 0.01) {
       score += 30; signal = true; reasons.push("Amount within 1%");
     } else if (expense.amountPaise > 0 && moneyFigures(rawText, 60).some((f) => f.paise === expense.amountPaise)) {
@@ -177,7 +181,7 @@ function* subsets<T>(items: T[], size: number, start = 0, acc: T[] = []): Genera
 }
 
 /**
- * One invoice paid in several instalments: 2-4 same-vendor expenses whose amounts add up to a figure
+ * One invoice paid in several instalments: 2-6 same-vendor expenses whose amounts add up to a figure
  * on the bill (its amount, or any total in its text). Only offered when the vendor is on the bill.
  */
 export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[], limit = 2): SplitSuggestion[] {
@@ -199,7 +203,7 @@ export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[],
   const out: SplitSuggestion[] = [];
   for (const pool of groups.values()) {
     const capped = pool.slice(0, 12);
-    for (let size = 2; size <= Math.min(4, capped.length); size++) {
+    for (let size = 2; size <= Math.min(6, capped.length); size++) {
       for (const combo of subsets(capped, size)) {
         const total = combo.reduce((a, c) => a + c.amountPaise, 0);
         if (!targets.has(total)) continue;
@@ -229,13 +233,15 @@ export function buildExpenseCandidates(
     description: description || "",
     label: `${vendor || description || "expense"} · ${formatInr(paise || 0)}`,
   });
+  const splitTotal = (r: any): number | undefined =>
+    r.match_tier === "TIER3_SPLIT_CC" && r.debit_paise > 0 ? r.debit_paise : undefined;
   const out: ExpenseCandidate[] = [];
   for (const e of detail.unmatched_expenses || []) {
     if (!e.voucher_id) out.push(make(e.id, e.vendor_name, e.description, e.amount_paise, e.txn_date));
   }
   for (const r of detail.matched || []) {
     if (r.expense_entry_id && !r.voucher_id) {
-      out.push(make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.bank_date));
+      out.push({ ...make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.bank_date), groupTotalPaise: splitTotal(r) });
     }
   }
   return out;
