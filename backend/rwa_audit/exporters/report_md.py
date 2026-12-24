@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 
 from rwa_audit.exporters.period_balances import included_period_balances
+from rwa_audit.branding import COPYRIGHT_LINE
 from rwa_audit.money import format_inr
 
 
@@ -165,6 +166,8 @@ def export_markdown_report(
         "4. Obtain missing MC/Treasurer sign-off for high-value payments (≥ ₹25,000) flagged under **Approval Control**.",
         "5. Hand over the organized **Voucher Index** and monthly receipt folders to the statutory auditor for physical/visual vouching.",
         "",
+        "---",
+        COPYRIGHT_LINE,
     ])
 
     out_path.write_text("\n".join(lines), encoding="utf-8")

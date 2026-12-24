@@ -8,6 +8,7 @@ import sqlite3
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from rwa_audit.branding import COPYRIGHT_LINE
 from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.money import from_paise
 
@@ -93,6 +94,8 @@ def export_excel_audit_pack(
         ])
         for col_i in (4, 5, 6, 7):
             ws1.cell(row=ws1.max_row, column=col_i).number_format = _INR_FMT
+    ws1.append([])
+    ws1.append([COPYRIGHT_LINE])
     _auto_widths(ws1)
 
     # Tab 2: Bank-to-Book Ledger

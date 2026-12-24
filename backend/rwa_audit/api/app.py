@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from rwa_audit import __version__
+from rwa_audit.branding import COPYRIGHT_LINE, OWNER_NAME, PRODUCT_NAME, SUPPORT_EMAIL
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import remediation_for, run_rwa_controls
 from rwa_audit.engine.reconciler import reconcile_month
@@ -348,6 +349,16 @@ def create_app(
     @app.get("/health")
     def health():
         return {"status": "ok", "version": __version__, "ocr": "installed" if ocr_installed() else "missing"}
+
+    @app.get("/about")
+    def about():
+        return {
+            "product": PRODUCT_NAME,
+            "version": __version__,
+            "owner": OWNER_NAME,
+            "support_email": SUPPORT_EMAIL,
+            "copyright": COPYRIGHT_LINE,
+        }
 
     @app.get("/workspaces")
     def list_workspaces():

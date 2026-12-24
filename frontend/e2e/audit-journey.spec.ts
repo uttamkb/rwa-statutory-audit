@@ -38,6 +38,8 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   // 1. Workspace Home — clean form, accessible labels, contextual HelpTip tooltips, 1-click setup
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Society Audit Workspace" })).toBeVisible();
+  await expect(page.getByText(/© 2026 Uttam Kumar Barik/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "uttamkb@gmail.com" })).toHaveAttribute("href", "mailto:uttamkb@gmail.com");
   await page.getByRole("button", { name: "About Optional Audit Settings" }).click();
   await expect(page.getByRole("tooltip")).toContainText(/physical petty cash box balance/i);
   await page.keyboard.press("Escape");

@@ -34,13 +34,17 @@
     ],
     "mac": {
       "category": "public.app-category.finance",
-      "target": ["dmg"]
+      "target": [
+        "dmg"
+      ]
     },
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
@@ -48,6 +52,11 @@
       "oneClick": true,
       "perMachine": false,
       "allowToChangeInstallationDirectory": false
-    }
+    },
+    "copyright": "© 2026 Uttam Kumar Barik"
+  },
+  "author": {
+    "name": "Uttam Kumar Barik",
+    "email": "uttamkb@gmail.com"
   }
 }
