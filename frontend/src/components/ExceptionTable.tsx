@@ -7,6 +7,7 @@ import {
   isNonExpenseMatchTier,
 } from "../api/client";
 import { ArrowUpDown, RotateCcw, Unlink } from "lucide-react";
+import { matchedRowAmountPaise } from "../lib/findings";
 
 interface Props {
   title: string;
@@ -81,7 +82,7 @@ export const ExceptionTable: React.FC<Props> = ({
         if (r.voucher_code || isNonExpenseMatchTier(r.match_tier, r.status)) return false;
       }
       if (!q) return true;
-      const amt = kind === "unmatched" ? r.amount_paise : r.debit_paise || r.amount_paise || 0;
+      const amt = kind === "unmatched" ? r.amount_paise : matchedRowAmountPaise(r);
       const inrText = formatInrFromPaise(amt).toLowerCase();
       const plainRupees = (amt / 100).toFixed(2);
       const wholeRupees = String(Math.round(amt / 100));
@@ -244,7 +245,7 @@ export const ExceptionTable: React.FC<Props> = ({
                 kind === "matched" ? r.expense_entry_id : kind === "unmatched" ? r.id : null;
               const isSelected = expId !== null && expId === selectedExpenseId;
               const isResolving = resolvingRow?.id === r.id && kind === "unrecorded";
-              const amt = kind === "unmatched" ? r.amount_paise : r.debit_paise || r.amount_paise || 0;
+              const amt = kind === "unmatched" ? r.amount_paise : matchedRowAmountPaise(r);
               const nonExp = kind === "matched" && isNonExpenseMatchTier(r.match_tier, r.status);
               const pmLower = (r.payment_method || "").toLowerCase();
               const isBridgedMethod = pmLower.includes("credit") || pmLower.includes("cash");

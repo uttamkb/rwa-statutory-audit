@@ -18,3 +18,14 @@ export function severityStyle(severity: string): string {
       return "bg-slate-100 text-slate-700 border-slate-200";
   }
 }
+
+/** Amount to show on a Matched-table row. A split match links one bank debit to
+ * several register rows, so each row must show its own share, not the whole debit. */
+export function matchedRowAmountPaise(r: {
+  match_tier?: string | null;
+  debit_paise?: number | null;
+  amount_paise?: number | null;
+}): number {
+  if (r.match_tier === "TIER3_SPLIT_CC" && r.amount_paise) return r.amount_paise;
+  return r.debit_paise || r.amount_paise || 0;
+}
