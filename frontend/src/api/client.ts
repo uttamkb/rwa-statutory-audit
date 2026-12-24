@@ -15,12 +15,15 @@ export interface TrackerSyncStatus {
   last_error: string;
 }
 
+export type ReceiptReviewStatus = "unlinked" | "suggested" | "verified";
+
 export interface VoucherAllocation {
   expense_entry_id: number;
   vendor_name: string;
   amount_paise: number;
   txn_date: string;
   month_key: string;
+  receipt_review_status: ReceiptReviewStatus;
 }
 
 export interface Voucher {
@@ -251,6 +254,14 @@ export class AuditApiClient {
     return res.json() as Promise<T>;
   }
 
+  getLegacyPdfPasswords(societyId: number) {
+    return this.request<{ legacy_count: number }>(`/workspaces/${societyId}/pdf-passwords`);
+  }
+
+  removeLegacyPdfPasswords(societyId: number) {
+    return this.request<{ removed: number }>(`/workspaces/${societyId}/pdf-passwords`, { method: "DELETE" });
+  }
+
   health() {
     return this.request<{ status: string; version: string; ocr?: "installed" | "missing" }>("/health");
   }
@@ -298,6 +309,7 @@ export class AuditApiClient {
       vouchers_existing: number;
       skipped_unsupported_files?: number;
       password_required_files: string[];
+      unreadable_pdf_files?: string[];
       warnings?: string[];
       audit_scope: {
         financial_year: string;
@@ -413,6 +425,7 @@ export class AuditApiClient {
       resolution_type: string;
       linked_id?: number;
       note: string;
+      verify_receipt?: boolean;
     }
   ) {
     return this.request<{ override_id: number; status: string }>(
@@ -433,6 +446,20 @@ export class AuditApiClient {
       method: "POST",
       body: JSON.stringify({ expense_entry_id: expenseEntryId }),
     });
+  }
+
+  async confirmReceiptReview(societyId: number, expenseEntryId: number, voucherId: number): Promise<void> {
+    await this.request<{ status: "verified" }>(`/workspaces/${societyId}/receipt-reviews`, {
+      method: "POST",
+      body: JSON.stringify({ expense_entry_id: expenseEntryId, voucher_id: voucherId }),
+    });
+  }
+
+  rereadVoucher(societyId: number, voucherId: number) {
+    return this.request<{
+      outcome: "updated" | "ambiguous" | "manual_preserved" | "ocr_unavailable";
+      voucher: Voucher;
+    }>(`/workspaces/${societyId}/vouchers/${voucherId}/reread`, { method: "POST" });
   }
 
   correctVoucher(

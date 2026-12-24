@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from rwa_audit.fiscal_year import FiscalYear
+from rwa_audit.engine.receipt_reviews import reconciled_receipt_reviews
 
 _CORPUS_ALLOWED_KEYWORDS = (
     "capex",
@@ -50,7 +51,7 @@ _REMEDIATION: dict[str, tuple[str, str | None]] = {
         None,
     ),
     "Receipt Verification (Manual Approval)": (
-        "Link a bill to each listed expense in the receipt pane, or approve the expense manually.",
+        "Inspect each suggested receipt and confirm it, or select the correct receipt for an unlinked expense.",
         "matched",
     ),
 }
@@ -219,19 +220,11 @@ def run_rwa_controls(
             names,
         )
 
-    # 6. Golden Rule Receipt Verification: reconciled expenses without a linked bill in All Bills/
-    unvouched = conn.execute(
-        """
-        SELECT ee.source_row_no, ee.vendor_name, ee.amount_paise
-        FROM reconciliation_matches rm
-        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
-        WHERE rm.society_id = ? AND rm.month_key = ?
-          AND rm.bank_txn_id IS NOT NULL AND rm.expense_entry_id IS NOT NULL
-          AND rm.voucher_id IS NULL AND ee.is_non_expense_transfer = 0
-        ORDER BY ee.source_row_no
-        """,
-        (society_id, month_key),
-    ).fetchall()
+    # 6. Receipt review is separate from matching a bank transaction.
+    unvouched = [
+        row for row in reconciled_receipt_reviews(conn, society_id, [month_key])
+        if row["receipt_review_status"] != "verified"
+    ]
     if unvouched:
         total_imp = sum(r["amount_paise"] for r in unvouched)
         sample_rows = ", ".join(f"Row {r['source_row_no']}" for r in unvouched[:5])
@@ -240,7 +233,7 @@ def run_rwa_controls(
         _add(
             "Low",
             "Receipt Verification (Manual Approval)",
-            f"{len(unvouched)} reconciled expense(s) in {month_key} have no auto-linked bill — receipt to be verified manually & approved",
+            f"{len(unvouched)} reconciled expense(s) in {month_key} have a suggested or unlinked receipt needing review",
             total_imp,
             sample_rows,
         )

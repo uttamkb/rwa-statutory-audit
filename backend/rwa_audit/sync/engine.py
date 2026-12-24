@@ -33,7 +33,7 @@ def _file_sha256(path: Path) -> str:
 
 
 def create_atomic_db_snapshot(conn: sqlite3.Connection, dest_path: Path) -> Path:
-    """Create a consistent, standalone SQLite snapshot using conn.backup()."""
+    """Create a standalone snapshot without legacy plaintext PDF passwords."""
     dest_path = Path(dest_path)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     if dest_path.exists():
@@ -42,6 +42,13 @@ def create_atomic_db_snapshot(conn: sqlite3.Connection, dest_path: Path) -> Path
     try:
         conn.backup(dest_conn)
         dest_conn.commit()
+        dest_conn.execute("PRAGMA journal_mode=DELETE")
+        dest_conn.execute("PRAGMA secure_delete=ON")
+        dest_conn.execute("DELETE FROM pdf_passwords")
+        dest_conn.commit()
+        dest_conn.execute("VACUUM")
+        if dest_conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("Database backup failed integrity check")
     finally:
         dest_conn.close()
     return dest_path

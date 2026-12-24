@@ -37,12 +37,17 @@ const RESOLUTION_HELP: Record<string, string> = {
 };
 
 function voucherStatus(row: any): string {
-  return allocationLabel(
-    {
-      ocr_amount_paise: row.voucher_ocr_amount_paise || 0,
-      linked_paise: row.voucher_linked_paise || 0,
-    },
-    formatInrFromPaise
+  return row.receipt_review_status === "verified" ? "Verified" : "Suggested · Needs review";
+}
+
+function AllocationDetails({ row }: { row: any }) {
+  return (
+    <span className="block text-xs text-slate-700" title={voucherTooltip(row)}>
+      {allocationLabel(
+        { ocr_amount_paise: row.voucher_ocr_amount_paise || 0, linked_paise: row.voucher_linked_paise || 0 },
+        formatInrFromPaise
+      )}
+    </span>
   );
 }
 
@@ -50,12 +55,12 @@ function voucherTooltip(row: any): string | undefined {
   const linked = Array.isArray(row.voucher_linked_expenses) ? row.voucher_linked_expenses : [];
   if (linked.length === 0) return undefined;
   return `Linked payments (${linked.length}): ${linked
-    .map((e: any) => `${e.month_key || e.txn_date || ""} ${e.vendor_name || "Expense"} ${formatInrFromPaise(e.amount_paise || 0)}`.trim())
+    .map((e: any) => `${e.month_key || e.txn_date || ""} ${e.vendor_name || "Expense"} ${formatInrFromPaise(e.amount_paise || 0)} · ${e.receipt_review_status === "verified" ? "Verified" : "Needs review"}`.trim())
     .join("; ")}`;
 }
 
 function voucherToneClass(statusText: string): string {
-  return statusText === "Vouched"
+  return statusText === "Verified"
     ? "text-emerald-700 font-semibold"
     : "text-amber-800 font-semibold";
 }
@@ -383,6 +388,7 @@ export const ExceptionTable: React.FC<Props> = ({
                                   {it.voucher_code && (
                                     <div className="text-amber-800 text-[11px] font-medium">
                                       {voucherStatus(it)} · {it.voucher_code}
+                                      <AllocationDetails row={it} />
                                     </div>
                                   )}
                                   <div className="mt-1 flex items-center gap-1.5">
@@ -472,6 +478,7 @@ export const ExceptionTable: React.FC<Props> = ({
                             ? `${voucherStatus(r)} · ${r.voucher_code}`
                             : "Verify Receipt Manually"}
                         </span>
+                        {r.voucher_code && <AllocationDetails row={r} />}
                       </div>
                     ) : kind === "unrecorded" ? (
                       <span className="text-rose-800 font-semibold">Unrecorded Outflow</span>
@@ -500,12 +507,15 @@ export const ExceptionTable: React.FC<Props> = ({
                           </span>
                         )}
                         {r.voucher_code && (
-                          <span
-                            title={voucherTooltip(r)}
-                            className={voucherToneClass(voucherStatus(r))}
-                          >
-                            {voucherStatus(r)} · {r.voucher_code}
-                          </span>
+                          <>
+                            <span
+                              title={voucherTooltip(r)}
+                              className={voucherToneClass(voucherStatus(r))}
+                            >
+                              {voucherStatus(r)} · {r.voucher_code}
+                            </span>
+                            <AllocationDetails row={r} />
+                          </>
                         )}
                       </div>
                     )}

@@ -2,8 +2,193 @@ from pathlib import Path
 import openpyxl
 from fastapi.testclient import TestClient
 
-from helpers import findings_workspace
+from helpers import add_bank_txn, add_expense, findings_workspace, seed_society
 from rwa_audit.api.app import create_app
+from rwa_audit.db import init_db
+from rwa_audit.engine.controls import run_rwa_controls
+from rwa_audit.parsers.ocr import OcrResult
+
+
+def test_legacy_pdf_password_removal_is_explicit_and_scoped(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    first, *_ = seed_society(db, tmp_path / "first")
+    second, *_ = seed_society(db, tmp_path / "second")
+    for society in (first, second):
+        db.execute(
+            "INSERT INTO pdf_passwords (society_id, file_name, password) VALUES (?, 'test.pdf', 'old-fixture')",
+            (society,),
+        )
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    url = f"/workspaces/{first}/pdf-passwords"
+    assert client.get(url).json() == {"legacy_count": 1}
+    assert client.delete(url).json() == {"removed": 1}
+    assert client.get(url).json() == {"legacy_count": 0}
+    assert client.get(f"/workspaces/{second}/pdf-passwords").json() == {"legacy_count": 1}
+    assert client.get("/workspaces/999999/pdf-passwords").status_code == 404
+
+
+def test_receipt_confirmation_requires_current_link_and_preserves_review_on_conflict(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, *_ = seed_society(db, tmp_path / "one")
+    other, *_ = seed_society(db, tmp_path / "other")
+    expense = add_expense(db, society, "2026-04-05", 50000, "Shop", "Repair")
+    other_expense = add_expense(db, other, "2026-04-05", 50000, "Shop", "Repair")
+    first = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'first', '2026-04', '/first', 'first.jpg', 'first')",
+        (society,),
+    ).lastrowid
+    second = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'second', '2026-04', '/second', 'second.jpg', 'second')",
+        (society,),
+    ).lastrowid
+    db.execute(
+        "INSERT INTO reconciliation_matches (society_id, month_key, expense_entry_id, voucher_id, match_tier) "
+        "VALUES (?, '2026-04', ?, ?, 'AUTO_VOUCHER')",
+        (society, expense, first),
+    )
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    url = f"/workspaces/{society}/receipt-reviews"
+    payload = {"expense_entry_id": expense, "voucher_id": first}
+
+    before = client.get(f"/workspaces/{society}/months/2026-04").json()
+    assert before["unmatched_expenses"][0]["receipt_review_status"] == "suggested"
+    assert before["vouchers"][0]["linked_expenses"][0]["receipt_review_status"] == "suggested"
+    for _ in range(2):
+        response = client.post(url, json=payload)
+        assert response.status_code == 200
+        assert response.json() == {"status": "verified"}
+    assert client.post(url, json={"expense_entry_id": expense, "voucher_id": second}).status_code == 409
+    assert client.post(url, json={"expense_entry_id": other_expense, "voucher_id": first}).status_code == 404
+    after = client.get(f"/workspaces/{society}/months/2026-04").json()
+    assert after["unmatched_expenses"][0]["receipt_review_status"] == "verified"
+    assert after["vouchers"][0]["linked_expenses"][0]["receipt_review_status"] == "verified"
+
+
+def test_restoring_suggested_receipt_does_not_confirm_it(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, *_ = seed_society(db, tmp_path / "one")
+    expense = add_expense(db, society, "2026-04-05", 50000, "Shop", "Repair")
+    voucher = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'first', '2026-04', '/first', 'first.jpg', 'first')",
+        (society,),
+    ).lastrowid
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    result = client.post(
+        f"/workspaces/{society}/overrides",
+        json={
+            "month_key": "2026-04",
+            "target_type": "EXPENSE_VOUCHER",
+            "target_id": expense,
+            "resolution_type": "VOUCHED",
+            "linked_id": voucher,
+            "verify_receipt": False,
+        },
+    )
+    assert result.status_code == 200
+    expense_row = client.get(f"/workspaces/{society}/months/2026-04").json()["unmatched_expenses"][0]
+    assert expense_row["voucher_id"] == voucher
+    assert expense_row["receipt_review_status"] == "suggested"
+
+
+def test_confirming_receipt_refreshes_pending_control(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path / "one")
+    expense = add_expense(db, society, "2026-04-05", 50000, "Shop", "Repair")
+    bank = add_bank_txn(db, account, "2026-04-05", "B1", "Shop", debit_p=50000)
+    voucher = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'first', '2026-04', '/first', 'first.jpg', 'first')",
+        (society,),
+    ).lastrowid
+    db.execute(
+        "INSERT INTO reconciliation_matches (society_id, month_key, bank_txn_id, expense_entry_id, voucher_id, match_tier) "
+        "VALUES (?, '2026-04', ?, ?, ?, 'TIER1_EXACT')",
+        (society, bank, expense, voucher),
+    )
+    run_rwa_controls(db, society, "2026-04")
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    detail_url = f"/workspaces/{society}/months/2026-04"
+    assert any("Receipt Verification" in row["area"] for row in client.get(detail_url).json()["findings"])
+    response = client.post(
+        f"/workspaces/{society}/receipt-reviews",
+        json={"expense_entry_id": expense, "voucher_id": voucher},
+    )
+    assert response.status_code == 200
+    assert not any("Receipt Verification" in row["area"] for row in client.get(detail_url).json()["findings"])
+
+
+def test_reread_is_explicit_preserves_manual_edits_and_reports_unavailable(tmp_path: Path, monkeypatch):
+    data = tmp_path / "appdata"
+    image = tmp_path / "bill.jpg"
+    image.write_bytes(b"synthetic-image")
+    db = init_db(data / "rwa_audit.db")
+    society, *_ = seed_society(db, tmp_path / "one")
+    expense = add_expense(db, society, "2026-04-05", 11100, "Cached", "Repair")
+    voucher = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash, "
+        "file_type, ocr_amount_paise, ocr_vendor, ocr_confidence) "
+        "VALUES (?, 'first', '2026-04', ?, 'bill.jpg', 'first', 'jpg', 11100, 'Cached', 'IMAGE_OCR')",
+        (society, str(image)),
+    ).lastrowid
+    db.execute(
+        "INSERT INTO reconciliation_matches (society_id, month_key, expense_entry_id, voucher_id, match_tier) "
+        "VALUES (?, '2026-04', ?, ?, 'AUTO_VOUCHER')",
+        (society, expense, voucher),
+    )
+    db.commit()
+    db.close()
+    calls = []
+    monkeypatch.setattr("rwa_audit.api.app.ocr_available", lambda: True, raising=False)
+    monkeypatch.setattr(
+        "rwa_audit.api.app.ocr_image",
+        lambda path: calls.append(path) or OcrResult(raw_text="Total 222", amount_paise=22200, vendor="Fresh"),
+        raising=False,
+    )
+    client = TestClient(create_app(data_dir=data))
+    url = f"/workspaces/{society}/vouchers/{voucher}/reread"
+    assert not calls
+    updated = client.post(url)
+    assert updated.status_code == 200 and updated.json()["outcome"] == "updated"
+    assert updated.json()["voucher"]["ocr_amount_paise"] == 22200
+    assert len(calls) == 1
+    assert client.get(f"/workspaces/{society}/months/2026-04").json()["unmatched_expenses"][0]["receipt_review_status"] == "suggested"
+    monkeypatch.setattr("rwa_audit.api.app.ocr_image", lambda path: OcrResult(raw_text="Total unclear"))
+    ambiguous = client.post(url).json()
+    assert ambiguous["outcome"] == "ambiguous"
+    assert ambiguous["voucher"]["ocr_amount_paise"] == 0
+    assert ambiguous["voucher"]["ocr_raw_text"] == "Total unclear"
+    corrected = client.patch(f"/workspaces/{society}/vouchers/{voucher}", json={"amount_inr": "333", "vendor": "Human"})
+    assert corrected.status_code == 200
+    manual = client.post(url).json()
+    assert manual["outcome"] == "manual_preserved"
+    assert manual["voucher"]["ocr_amount_paise"] == 33300
+    assert manual["voucher"]["ocr_vendor"] == "Human"
+    assert len(calls) == 1
+
+    db = init_db(data / "rwa_audit.db")
+    assert db.execute("SELECT COUNT(*) FROM receipt_reviews").fetchone()[0] == 0
+    db.execute("UPDATE vouchers SET ocr_confidence = 'IMAGE_OCR' WHERE id = ?", (voucher,))
+    db.commit()
+    db.close()
+    monkeypatch.setattr("rwa_audit.api.app.ocr_available", lambda: False)
+    unavailable = client.post(url).json()
+    assert unavailable["outcome"] == "ocr_unavailable"
+    assert unavailable["voucher"]["ocr_amount_paise"] == 33300
+    assert len(calls) == 1
 
 
 def test_api_end_to_end_workspace_flow(tmp_path: Path):
@@ -15,7 +200,7 @@ def test_api_end_to_end_workspace_flow(tmp_path: Path):
     csv_file = ws_dir / "Expense_tracker_2026.csv"
     csv_file.write_text(
         "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By\n"
-        "2026-04-05,April,Q2,Utilities,Diesel,Generator Diesel,36396,NEFT,Surya Power,,\n",
+        "2026-04-05,April,Q2,Utilities,Diesel,Generator Diesel,35476,NEFT,Example Power,,\n",
         encoding="utf-8",
     )
 
@@ -29,7 +214,7 @@ def test_api_end_to_end_workspace_flow(tmp_path: Path):
         "/workspaces/open",
         json={
             "workspace_dir": str(ws_dir),
-            "society_name": "Sowparnika Sanvi Ph-1",
+            "society_name": "Example Residents Association",
             "financial_year": "FY 2026-27",
             "opening_petty_cash_inr": 5000,
         },
@@ -108,7 +293,7 @@ def test_voucher_only_override_stays_in_unmatched_expenses(tmp_path: Path):
         "/workspaces/open",
         json={
             "workspace_dir": str(ws_dir),
-            "society_name": "Sanvi",
+            "society_name": "Example",
             "financial_year": "FY 2026-27",
         },
     )
@@ -158,7 +343,7 @@ def test_vouchers_include_cross_month_expense_allocations_and_fy_scope(tmp_path:
         "/workspaces/open",
         json={
             "workspace_dir": str(ws_dir),
-            "society_name": "Sanvi",
+            "society_name": "Example",
             "financial_year": "FY 2026-27",
         },
     )

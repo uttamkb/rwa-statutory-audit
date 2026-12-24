@@ -701,6 +701,38 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
     month_cash_exp_paise = sum(e["amount_paise"] for e in cash_expenses)
     month_pc_closing = month_pc_opening + cash_withdrawals_paise - month_cash_exp_paise
 
+    # Restore confirmed links before automatic matching, including shared bills.
+    confirmed = conn.execute(
+        """
+        SELECT e.id AS expense_id, v.id AS voucher_id
+        FROM receipt_reviews rr
+        JOIN expense_entries e ON e.society_id = rr.society_id AND e.content_key = rr.expense_content_key
+        JOIN vouchers v ON v.society_id = rr.society_id AND v.file_hash = rr.voucher_file_hash
+        WHERE rr.society_id = ? AND e.month_key = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM reconciliation_matches m
+              WHERE m.society_id = e.society_id AND m.expense_entry_id = e.id
+                AND m.voucher_id IS NOT NULL
+          )
+        """,
+        (society_id, month_key),
+    ).fetchall()
+    for row in confirmed:
+        updated = conn.execute(
+            "UPDATE reconciliation_matches SET voucher_id = ? "
+            "WHERE society_id = ? AND month_key = ? AND expense_entry_id = ?",
+            (row["voucher_id"], society_id, month_key, row["expense_id"]),
+        ).rowcount
+        if not updated:
+            conn.execute(
+                """
+                INSERT INTO reconciliation_matches
+                    (society_id, month_key, expense_entry_id, voucher_id, match_tier, status, notes)
+                VALUES (?, ?, ?, ?, 'AUTO_VOUCHER', 'VOUCHED', 'Previously confirmed receipt')
+                """,
+                (society_id, month_key, row["expense_id"], row["voucher_id"]),
+            )
+
     # Step 5: Auto-match unlocked digital PDFs / named bills to reconciled expenses
     # (runs before manual EXPENSE_VOUCHER overrides so human links always win)
     _auto_match_vouchers(conn, society_id, month_key)

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ReceiptInspector } from "../src/components/ReceiptInspector";
 
 const pdfjs = vi.hoisted(() => ({ getDocument: vi.fn() }));
@@ -31,6 +31,29 @@ function renderInspector(fileType: string, filePath?: string) {
 }
 
 describe("ReceiptInspector", () => {
+  it("allows retrying a protected PDF password and cancelling the prompt", async () => {
+    const task: {
+      promise: Promise<never>;
+      destroy: () => Promise<void>;
+      onPassword?: (update: (password: string) => void, reason: number) => void;
+    } = { promise: new Promise(() => {}), destroy: vi.fn().mockResolvedValue(undefined) };
+    pdfjs.getDocument.mockReturnValue(task);
+    renderInspector("pdf");
+    await waitFor(() => expect(task.onPassword).toBeTypeOf("function"));
+    const update = (password: string) => {
+      if (password === "wrong") task.onPassword?.(update, 2);
+    };
+    act(() => task.onPassword?.(update, 1));
+    const password = await screen.findByLabelText("PDF password");
+    fireEvent.change(password, { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock PDF" }));
+    expect(await screen.findByText(/password was rejected/i)).toBeTruthy();
+    expect((screen.getByLabelText("PDF password") as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("PDF password")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/cancelled/i);
+  });
+
   it("shows the common inspection controls for an image", () => {
     renderInspector("jpg");
     expect(screen.getByRole("button", { name: "Zoom out receipt" })).toBeTruthy();

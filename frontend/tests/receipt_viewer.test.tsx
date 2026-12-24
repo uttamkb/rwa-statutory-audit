@@ -79,6 +79,58 @@ function renderViewer(
 }
 
 describe("ReceiptViewer multi-payment behavior", () => {
+  it("labels OCR amounts as estimates and offers an explicit re-read", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    vi.spyOn(api, "voucherFileUrl").mockReturnValue("/receipts/1");
+    const reread = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ReceiptViewer
+        api={api}
+        societyId={17}
+        vouchers={[bill(1, { ocr_amount_paise: 90090, ocr_confidence: "IMAGE_OCR" })]}
+        selectedExpense={null}
+        onLinkVoucher={async () => {}}
+        onRereadVoucher={reread}
+      />
+    );
+    expect(screen.getByText(/OCR estimate/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Re-read OCR/i }));
+    await waitFor(() => expect(reread).toHaveBeenCalledWith(1));
+  });
+
+  it("confirms only the selected payment on a shared suggested receipt", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    vi.spyOn(api, "voucherFileUrl").mockReturnValue("/receipts/1");
+    function ReviewFixture() {
+      const [confirmed, setConfirmed] = React.useState(false);
+      const shared = bill(1, {
+        is_linked: true,
+        linked_count: 2,
+        linked_paise: 10_000_000,
+        linked_expenses: [
+          { expense_entry_id: 8, month_key: "2026-04", receipt_review_status: confirmed ? "verified" : "suggested" },
+          { expense_entry_id: 9, month_key: "2026-05", receipt_review_status: "suggested" },
+        ],
+      });
+      return (
+        <ReceiptViewer
+          api={api}
+          societyId={17}
+          vouchers={[shared]}
+          selectedExpense={{ id: 8, month_key: "2026-04", label: "April payment", voucherId: 1 }}
+          onLinkVoucher={async () => {}}
+          onConfirmReceipt={async () => setConfirmed(true)}
+        />
+      );
+    }
+
+    render(<ReviewFixture />);
+    expect(screen.getAllByText("Suggested · Needs review").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(screen.getAllByText("Verified").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("Suggested · Needs review").length).toBeGreaterThan(0);
+  });
+
   it("shows a partly allocated bill for a matching second payment and defaults to keeping it open", async () => {
     const shared = bill(1, {
       is_linked: true,

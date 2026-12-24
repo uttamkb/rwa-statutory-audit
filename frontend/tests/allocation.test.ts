@@ -34,6 +34,15 @@ describe("bill allocation", () => {
     expect(allocationOf({ ocr_amount_paise: 0, linked_paise: 0 }).status).toBe("unlinked");
   });
 
+  it("does not imply human review from allocation alone", () => {
+    expect(allocationLabel({ ocr_amount_paise: 0, linked_paise: 4_000_000 }, format)).not.toMatch(
+      /vouched|verified/i
+    );
+    expect(allocationLabel({ ocr_amount_paise: 4_000_000, linked_paise: 4_000_000 }, format)).not.toMatch(
+      /vouched|verified/i
+    );
+  });
+
   it("identifies a gross-to-bank TDS bridge", () => {
     expect(tdsBridge(6_000_000, 5_880_000)).toEqual({ tdsPaise: 120_000 });
     expect(tdsBridge(5_880_000, 6_000_000)).toBeNull();

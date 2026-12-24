@@ -64,6 +64,11 @@ export const ReceiptInspector: React.FC<Props> = ({
   const [pageNo, setPageNo] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [passwordPrompt, setPasswordPrompt] = useState<"needed" | "incorrect" | null>(null);
+  const [password, setPassword] = useState("");
+  const passwordCallbackRef = useRef<((password: string) => void) | null>(null);
+  const loadingTaskRef = useRef<PDFDocumentLoadingTask | null>(null);
+  const passwordCancelledRef = useRef(false);
   const imageRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -77,6 +82,10 @@ export const ReceiptInspector: React.FC<Props> = ({
     setLens(null);
     setPageNo(1);
     setPdf(null);
+    setPassword("");
+    setPasswordPrompt(null);
+    passwordCallbackRef.current = null;
+    passwordCancelledRef.current = false;
     setError(fileErrorHint || "");
     if (!isPdf || fileErrorHint) return;
 
@@ -88,13 +97,12 @@ export const ReceiptInspector: React.FC<Props> = ({
         if (cancelled) return;
         pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
         loadingTask = pdfjs.getDocument(fileUrl);
-        loadingTask.onPassword = (_updatePassword: (password: string) => void, reason: number) => {
+        loadingTaskRef.current = loadingTask;
+        loadingTask.onPassword = (updatePassword: (password: string) => void, reason: number) => {
           if (!cancelled) {
-            setError(
-              reason === pdfjs.PasswordResponses.NEED_PASSWORD
-                ? "This PDF is password-protected. Open it in the system viewer to inspect it."
-                : "The PDF password was rejected. Open it in the system viewer to inspect it."
-            );
+            passwordCallbackRef.current = updatePassword;
+            setPassword("");
+            setPasswordPrompt(reason === pdfjs.PasswordResponses.NEED_PASSWORD ? "needed" : "incorrect");
             setLoading(false);
           }
         };
@@ -107,13 +115,15 @@ export const ReceiptInspector: React.FC<Props> = ({
         }
       })
       .catch((loadError: unknown) => {
-        if (cancelled) return;
+        if (cancelled || passwordCancelledRef.current) return;
         setError(`Unable to render PDF: ${displayError(loadError)}`);
         setLoading(false);
       });
 
     return () => {
       cancelled = true;
+      passwordCallbackRef.current = null;
+      loadingTaskRef.current = null;
       void loadingTask?.destroy().catch((destroyError: unknown) => {
         console.error("Could not stop the PDF loading task.", destroyError);
       });
@@ -222,7 +232,44 @@ export const ReceiptInspector: React.FC<Props> = ({
       onMouseMove={handlePointerMove}
       onMouseLeave={() => setLens(null)}
     >
-      {error ? (
+      {passwordPrompt ? (
+        <form
+          className="m-auto w-full max-w-sm space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-5 text-sm text-amber-950"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const callback = passwordCallbackRef.current;
+            if (!callback || !password) return;
+            const value = password;
+            passwordCallbackRef.current = null;
+            setPassword("");
+            setPasswordPrompt(null);
+            setLoading(true);
+            callback(value);
+          }}
+        >
+          <p role="status">{passwordPrompt === "incorrect" ? "The PDF password was rejected. Try again." : "This PDF is password-protected."}</p>
+          <label className="block font-semibold">
+            PDF password
+            <input type="password" autoComplete="off" value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className="mt-1 block w-full rounded border border-slate-400 bg-white px-3 py-2 text-slate-900" />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={!password} className="inspector-button text-xs font-semibold">Unlock PDF</button>
+            <button type="button" className="inspector-button text-xs" onClick={() => {
+              passwordCancelledRef.current = true;
+              passwordCallbackRef.current = null;
+              setPassword("");
+              setPasswordPrompt(null);
+              setLoading(false);
+              setError("Password entry cancelled. Open the PDF in the system viewer or select it again to retry.");
+              void loadingTaskRef.current?.destroy().catch((destroyError: unknown) => {
+                console.error("Could not stop the PDF loading task.", destroyError);
+              });
+            }}>Cancel</button>
+          </div>
+        </form>
+      ) : error ? (
         <div role="alert" className="m-auto max-w-xl rounded-lg border border-rose-300 bg-rose-50 p-5 text-center text-sm text-rose-900">
           <p>{error}</p>
         </div>

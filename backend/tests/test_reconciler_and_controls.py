@@ -34,13 +34,44 @@ def test_internal_transfers_and_reversals_are_paired(tmp_path: Path):
     db.close()
 
 
+def test_receipt_control_counts_suggestions_and_unlinked_once_per_expense(tmp_path: Path):
+    db = init_db(tmp_path / "reviews.db")
+    soc, _, account = seed_society(db, tmp_path)
+    suggested = add_expense(db, soc, "2026-04-04", 50000, "Shop", "Suggestion")
+    unlinked = add_expense(db, soc, "2026-04-05", 70000, "Other", "No receipt")
+    bill = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'bill', '2026-04', '/bill', 'bill.jpg', 'hash')",
+        (soc,),
+    ).lastrowid
+    for expense, amount, voucher in ((suggested, 50000, bill), (unlinked, 70000, None)):
+        bank = add_bank_txn(db, account, "2026-04-04", f"B-{expense}", "Shop", debit_p=amount)
+        db.execute(
+            "INSERT INTO reconciliation_matches (society_id, month_key, bank_txn_id, expense_entry_id, voucher_id, match_tier) "
+            "VALUES (?, '2026-04', ?, ?, ?, 'TIER1_EXACT')",
+            (soc, bank, expense, voucher),
+        )
+        if expense == suggested:
+            db.execute(
+                "INSERT INTO reconciliation_matches (society_id, month_key, bank_txn_id, expense_entry_id, voucher_id, match_tier) "
+                "VALUES (?, '2026-04', ?, ?, ?, 'TIER1_EXACT')",
+                (soc, bank, expense, voucher),
+            )
+    db.commit()
+    findings = run_rwa_controls(db, soc, "2026-04")
+    receipt = next(f for f in findings if f["area"] == "Receipt Verification (Manual Approval)")
+    assert receipt["impact_paise"] == 120000
+    assert "2 reconciled expense(s)" in receipt["finding"]
+    db.close()
+
+
 def test_reconciler_tiered_tds_cc_petty_cash_and_controls(tmp_path: Path):
     db = init_db(tmp_path / "t2.db")
     soc_id, corp_id, oper_id = seed_society(db, tmp_path)
 
     # 1. Exact Tier 1 match (Operating)
-    add_bank_txn(db, oper_id, "2026-04-04", "B1", "NEFT/BESCOM ELECTRICITY", debit_p=9455900)
-    add_expense(db, soc_id, "2026-04-04", 9455900, "BESCOM", "Electricity", cat="Utilities", approved="")
+    add_bank_txn(db, oper_id, "2026-04-04", "B1", "NEFT/BESCOM ELECTRICITY", debit_p=9255700)
+    add_expense(db, soc_id, "2026-04-04", 9255700, "BESCOM", "Electricity", cat="Utilities", approved="")
 
     # 2. TDS-Net 2% match: ₹1,00,000 gross register vs ₹98,000 bank debit
     add_bank_txn(db, oper_id, "2026-04-10", "B2", "NEFT/AS SECURITY SOLUTIONS", debit_p=9800000)
@@ -75,7 +106,7 @@ def test_reconciler_tiered_tds_cc_petty_cash_and_controls(tmp_path: Path):
     findings = run_rwa_controls(db, soc_id, "2026-04", approval_threshold_paise=2500000)
     areas = {f["area"] for f in findings}
     assert "Fund Separation" in areas  # Housekeeping paid from Corpus
-    assert "Approval Control" in areas  # BESCOM ₹94,559 missing Approved By
+    assert "Approval Control" in areas  # BESCOM ₹92,557 missing Approved By
     db.close()
 
 

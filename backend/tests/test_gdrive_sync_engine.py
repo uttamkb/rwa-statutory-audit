@@ -152,3 +152,31 @@ def test_atomic_snapshot_incremental_sync_and_restore(tmp_path: Path):
     assert row[0] == "Sanvi RWA"
     rconn.close()
     conn.close()
+
+
+def test_drive_snapshot_excludes_legacy_passwords_without_changing_live_database(tmp_path: Path):
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    conn = init_db(tmp_path / "live.db")
+    society = conn.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Test RWA", "FY 2026-27", str(ws)),
+    ).lastrowid
+    password = "legacy-fixture-secret"
+    conn.execute(
+        "INSERT INTO pdf_passwords (society_id, file_name, password) VALUES (?, ?, ?)",
+        (society, "protected.pdf", password),
+    )
+    conn.commit()
+    transport = FakeDriveTransport()
+    sync_workspace_to_drive(conn, society, transport.root_folder_id, transport, include_source_files=False)
+    snapshot = next(item["content"] for item in transport.files.values() if item["name"] == "rwa_audit_latest.db")
+    assert password.encode() not in snapshot
+    assert conn.execute("SELECT password FROM pdf_passwords").fetchone()[0] == password
+    restored = tmp_path / "restore.db"
+    restored.write_bytes(snapshot)
+    check = sqlite3.connect(restored)
+    assert check.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert check.execute("SELECT COUNT(*) FROM pdf_passwords").fetchone()[0] == 0
+    check.close()
+    conn.close()

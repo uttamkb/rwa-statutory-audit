@@ -39,8 +39,13 @@ _TOTAL_LABEL_RE = re.compile(r"\b(" + "|".join(re.escape(lbl) for lbl in _TOTAL_
 # Lines that look like a total but never carry the payable figure.
 _AMOUNT_SKIP_RE = re.compile(
     r"(\bsub\s*-?\s*total\b|\bin\s*words?\b|\btotal\s*(?:qty|quantity|items?|nos?|pcs?|units?|days?|hours?|hrs?)\b"
+    r"|\btotal\s+\d+\s*(?:loads?|items?|units?|pcs?|days?|hours?|hrs?)\b"
     r"|\b(?:previous|opening|closing)\s+balance\b|\bbalance\s+b/?f\b)",
     re.I,
+)
+_AMOUNT_METADATA_RE = re.compile(r"\b(?:phone|mobile|mob|tel|gst|sac|invoice\s*(?:no|number))\b", re.I)
+_CURRENCY_RE = re.compile(
+    r"(?:₹|\brs\.?|\binr)\s*([0-9][0-9,]*(?:\.\d{1,2})?)(?![\d,])", re.I
 )
 _NUM_RE = re.compile(r"(?<![\d,])(?<!\d\.)(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{2,8}(?:\.\d{1,2})?)(?![\d,])")
 _DATE_NUM_RE = re.compile(r"(?<!\d)(\d{1,2})[/\-.](\d{1,2})[/\-.](20\d{2}|\d{2})(?!\d)")
@@ -142,7 +147,13 @@ def ocr_image(path: Path) -> OcrResult | None:
     return parse_receipt_lines([it["t"] for it in items], items) if items else None
 
 
-def ocr_pdf_first_page(path: Path, password: str | None = None) -> OcrResult | None:
+class OcrPdfReadError(RuntimeError):
+    """The PDF could not be opened or rendered for OCR."""
+
+
+def ocr_pdf_first_page(
+    path: Path, password: str | None = None, *, raise_on_error: bool = False
+) -> OcrResult | None:
     """OCR the first page of a scanned (image-only) PDF."""
     if _get_engine() is None:
         return None
@@ -157,6 +168,8 @@ def ocr_pdf_first_page(path: Path, password: str | None = None) -> OcrResult | N
             items = _run_engine_items(np.array(img))
     except Exception as exc:
         log.warning("Scanned PDF OCR failed for %s: %s", path.name, exc)
+        if raise_on_error:
+            raise OcrPdfReadError("PDF could not be rendered for OCR") from exc
         return None
     return parse_receipt_lines([it["t"] for it in items], items) if items else None
 
@@ -183,18 +196,9 @@ def _numbers_outside_dates(chunk: str) -> list[int]:
     return out
 
 
-def _chunk_amount(chunk: str) -> int:
-    """First plausible money figure in reading order; sub-₹100 values only as a fallback."""
-    vals = _numbers_outside_dates(chunk)
-    if not vals:
-        return 0
-    big = [v for v in vals if v >= 100_00]  # serials and quantities are usually small
-    return (big or vals)[0]
-
-
-def _extract_amount(lines: list[str]) -> int:
-    """Pick the payable total: numbers on/after a total label beat any free-floating number."""
-    labelled: list[tuple[int, int]] = []  # (label_rank, paise)
+def _extract_amount(lines: list[str]) -> tuple[int, bool]:
+    """Return a labelled or uniquely currency-marked amount and whether evidence conflicts."""
+    labelled: list[tuple[int, list[int]]] = []
     for i, line in enumerate(lines):
         if _AMOUNT_SKIP_RE.search(line):
             continue
@@ -202,16 +206,29 @@ def _extract_amount(lines: list[str]) -> int:
         if not m:
             continue
         rank = _TOTAL_LABELS.index(m.group(1).lower())
-        window = [line[m.end():]] + lines[i + 1 : i + 3]
-        for chunk in window:
-            value = _chunk_amount(chunk)
-            if value:
-                labelled.append((rank, value))
-                break
+        own = _numbers_outside_dates(line[m.end():])
+        own = [value for value in own if value <= MAX_PLAUSIBLE_PAISE]
+        if own:
+            labelled.append((rank, own))
+            continue
+        nearby = []
+        for chunk in lines[i + 1 : i + 3]:
+            if _AMOUNT_SKIP_RE.search(chunk) or _AMOUNT_METADATA_RE.search(chunk) or _TOTAL_LABEL_RE.search(chunk):
+                continue
+            nearby.extend(value for value in _numbers_outside_dates(chunk) if value <= MAX_PLAUSIBLE_PAISE)
+        if nearby:
+            labelled.append((rank, nearby))
     if labelled:
-        best_rank = min(r for r, _ in labelled)
-        return max(v for r, v in labelled if r == best_rank)
-    return 0
+        best_rank = min(rank for rank, _ in labelled)
+        values = {value for rank, amounts in labelled if rank == best_rank for value in amounts}
+        return (values.pop(), False) if len(values) == 1 else (0, True)
+    currency_values = {
+        value
+        for line in lines if not _AMOUNT_SKIP_RE.search(line) and not _AMOUNT_METADATA_RE.search(line)
+        for match in _CURRENCY_RE.finditer(line)
+        if 0 < (value := _parse_amount(match.group(1))) <= MAX_PLAUSIBLE_PAISE
+    }
+    return (currency_values.pop(), False) if len(currency_values) == 1 else (0, len(currency_values) > 1)
 
 
 def _extract_date(text: str) -> str:
@@ -290,8 +307,8 @@ def parse_receipt_lines(lines: list[str], items: list[dict] | None = None) -> Oc
     """Parse OCR text. `items` (positioned boxes) enables the geometry fallback for amounts."""
     text = "\n".join(lines)
     inv = _INV_RE.search(text)
-    amount = _extract_amount(lines)
-    if not amount and items:
+    amount, ambiguous = _extract_amount(lines)
+    if not amount and not ambiguous and items:
         amount = _spatial_amount(items)
     if amount > MAX_PLAUSIBLE_PAISE:
         amount = 0

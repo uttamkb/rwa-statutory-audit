@@ -23,7 +23,7 @@ def test_scan_bills_folder_indexes_images_ignores_junk_and_flags_encrypted_pdf(t
     db = init_db(tmp_path / "test.db")
     soc_id = db.execute(
         "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
-        ("Sanvi", "FY 2026-27", str(tmp_path)),
+        ("Example", "FY 2026-27", str(tmp_path)),
     ).lastrowid
 
     bills = tmp_path / "All Bills"
@@ -32,9 +32,9 @@ def test_scan_bills_folder_indexes_images_ignores_junk_and_flags_encrypted_pdf(t
     apr.mkdir(parents=True)
     nov.mkdir(parents=True)
 
-    (apr / "photo_6136358598188142294_y.jpg").write_bytes(b"\xff\xd8\xff\xe0fakejpg1")
+    (apr / "photo_001.jpg").write_bytes(b"\xff\xd8\xff\xe0fakejpg1")
     (apr / "desktop.ini").write_text("junk", encoding="utf-8")
-    (apr / "4102XXXXXXXX6000_Corporate_statement.pdf").write_bytes(b"%PDF-1.4 encrypted")
+    (apr / "protected_statement.pdf").write_bytes(b"%PDF-1.4 encrypted")
     (nov / "photo_999.jpg").write_bytes(b"\xff\xd8\xff\xe0fakejpg2")
 
     with patch("rwa_audit.parsers.bills_scanner.pdfplumber.open", side_effect=PDFPasswordIncorrect()):
@@ -42,7 +42,7 @@ def test_scan_bills_folder_indexes_images_ignores_junk_and_flags_encrypted_pdf(t
 
     assert res.vouchers_added == 3  # 2 jpgs + 1 pdf (desktop.ini ignored)
     assert len(res.password_required_files) == 1
-    assert "4102XXXXXXXX6000_Corporate_statement.pdf" in res.password_required_files[0]
+    assert "protected_statement.pdf" in res.password_required_files[0]
 
     # Re-scanning is idempotent (0 new vouchers added)
     with patch("rwa_audit.parsers.bills_scanner.pdfplumber.open", side_effect=PDFPasswordIncorrect()):
@@ -72,3 +72,23 @@ def test_parse_card_lines_handles_common_statement_layouts():
         ("2026-04-06", 1420300), ("2026-04-11", 280500), ("2026-04-12", 2091000)
     ]
     assert got[0]["merchant"] == "AMAZON PAY INDIA BANGALORE IN"
+
+
+def test_corrupt_pdf_is_reported_without_blocking_other_receipts(tmp_path: Path):
+    db = init_db(tmp_path / "test.db")
+    society = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Test", "FY 2026-27", str(tmp_path)),
+    ).lastrowid
+    bills = tmp_path / "All Bills"
+    month = bills / "April"
+    month.mkdir(parents=True)
+    bad = month / "broken.pdf"
+    bad.write_bytes(b"%PDF-1.4 invalid")
+    (month / "receipt.jpg").write_bytes(b"synthetic-image")
+    result = scan_bills_folder(db, society, bills, run_ocr=False)
+    assert result.vouchers_added == 2
+    assert result.password_required_files == []
+    assert result.unreadable_files == [str(bad)]
+    assert db.execute("SELECT ocr_confidence FROM vouchers WHERE file_name = 'broken.pdf'").fetchone()[0] == "PDF_ERROR"
+    db.close()

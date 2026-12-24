@@ -22,12 +22,16 @@ def apply_override(
     note: str,
     linked_id: int | None = None,
     resolved_by: str = "Auditor",
+    verify_receipt: bool = True,
 ) -> int:
     """Persist a content-keyed monthly override and apply it immediately to matches."""
     if target_type == "BANK_TXN":
         row = conn.execute("SELECT content_key FROM bank_transactions WHERE id = ?", (target_id,)).fetchone()
     elif target_type in {"EXPENSE_VOUCHER", "EXPENSE_ENTRY"}:
-        row = conn.execute("SELECT content_key FROM expense_entries WHERE id = ?", (target_id,)).fetchone()
+        row = conn.execute(
+            "SELECT content_key FROM expense_entries WHERE id = ? AND society_id = ?",
+            (target_id, society_id),
+        ).fetchone()
     else:
         raise ValueError(f"Unsupported target_type: {target_type}")
     if not row:
@@ -37,9 +41,12 @@ def apply_override(
     linked_ckey = ""
     if linked_id is not None:
         if target_type == "EXPENSE_VOUCHER":
-            v = conn.execute("SELECT file_hash FROM vouchers WHERE id = ?", (linked_id,)).fetchone()
-            if v:
-                linked_ckey = v["file_hash"]
+            v = conn.execute(
+                "SELECT file_hash FROM vouchers WHERE id = ? AND society_id = ?", (linked_id, society_id)
+            ).fetchone()
+            if not v:
+                raise ValueError(f"Voucher id={linked_id} not found")
+            linked_ckey = v["file_hash"]
         elif target_type == "BANK_TXN":
             e = conn.execute("SELECT content_key FROM expense_entries WHERE id = ?", (linked_id,)).fetchone()
             if e:
@@ -99,6 +106,22 @@ def apply_override(
                 """,
                 (society_id, month_key, target_id, linked_id, note),
             )
+        if verify_receipt:
+            conn.execute(
+                """
+                INSERT INTO receipt_reviews (society_id, expense_content_key, voucher_file_hash)
+                VALUES (?, ?, ?)
+                ON CONFLICT(society_id, expense_content_key) DO UPDATE SET
+                    voucher_file_hash = excluded.voucher_file_hash,
+                    confirmed_at = datetime('now')
+                """,
+                (society_id, target_ckey, linked_ckey),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM receipt_reviews WHERE society_id = ? AND expense_content_key = ?",
+                (society_id, target_ckey),
+            )
 
     ov_id = conn.execute(
         """
@@ -139,6 +162,10 @@ def delete_override(conn: sqlite3.Connection, society_id: int, override_id: int)
                 (b["id"],),
             )
     elif ov["target_type"] == "EXPENSE_VOUCHER":
+        conn.execute(
+            "DELETE FROM receipt_reviews WHERE society_id = ? AND expense_content_key = ?",
+            (society_id, ov["target_content_key"]),
+        )
         e = conn.execute(
             "SELECT id FROM expense_entries WHERE society_id = ? AND content_key = ?",
             (society_id, ov["target_content_key"]),
@@ -165,6 +192,10 @@ def unlink_voucher(conn: sqlite3.Connection, society_id: int, expense_entry_id: 
     ).fetchone()
     if not e:
         raise ValueError(f"Expense entry id={expense_entry_id} not found")
+    conn.execute(
+        "DELETE FROM receipt_reviews WHERE society_id = ? AND expense_content_key = ?",
+        (society_id, e["content_key"]),
+    )
     conn.execute(
         "DELETE FROM monthly_overrides WHERE society_id = ? AND target_type = 'EXPENSE_VOUCHER' AND target_content_key = ?",
         (society_id, e["content_key"]),

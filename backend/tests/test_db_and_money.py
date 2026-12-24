@@ -37,3 +37,34 @@ def test_init_db_creates_all_tables_idempotently(tmp_path: Path):
     assert expected.issubset(tables)
     assert content_hash("2026-04-02", 1000000, "CCTV") == content_hash("2026-04-02", "1000000", "cctv ")
     conn.close()
+def test_receipt_review_migration_preserves_existing_links(tmp_path: Path):
+    db_file = tmp_path / "legacy.db"
+    conn = init_db(db_file)
+    conn.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Test', 'FY 2026-27', '/legacy')"
+    )
+    conn.execute(
+        "INSERT INTO expense_entries (society_id, content_key, txn_date, month_key) VALUES (1, 'expense', '2026-04-01', '2026-04')"
+    )
+    conn.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (1, 'bill', '2026-04', '/bill', 'bill.pdf', 'bill-hash')"
+    )
+    conn.execute(
+        "INSERT INTO reconciliation_matches (society_id, month_key, expense_entry_id, voucher_id, match_tier) "
+        "VALUES (1, '2026-04', 1, 1, 'AUTO_VOUCHER')"
+    )
+    conn.execute(
+        "INSERT INTO monthly_overrides (society_id, month_key, target_type, target_content_key, resolution_type) "
+        "VALUES (1, '2026-04', 'EXPENSE_ENTRY', 'expense', 'CHECKED')"
+    )
+    conn.execute("DROP TABLE IF EXISTS receipt_reviews")
+    conn.commit()
+    conn.close()
+
+    for _ in range(2):
+        conn = init_db(db_file)
+        assert conn.execute("SELECT COUNT(*) FROM reconciliation_matches").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM monthly_overrides").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM receipt_reviews").fetchone()[0] == 0
+        conn.close()

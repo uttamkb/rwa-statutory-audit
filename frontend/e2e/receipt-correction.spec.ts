@@ -2,6 +2,40 @@ import { test, expect } from "@playwright/test";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { execFileSync } from "child_process";
+
+test("protected PDF: retry a wrong password and preview with the correct password", async ({ page }) => {
+  const wsDir = createWorkspaceWithUnreadableBill();
+  const pdfPath = path.join(wsDir, "All Bills", "April", "protected.pdf");
+  const backend = path.resolve(process.cwd(), "..", "backend");
+  execFileSync(path.join(backend, ".venv", "bin", "python"), [
+    path.join(backend, "tests", "pdf_fixture.py"), pdfPath,
+  ]);
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Protected PDF Test");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await expect(page.getByText(/1 password-protected PDF/i)).toBeVisible();
+  await page.getByRole("button", { name: /Unlock with password/i }).click();
+  await page.getByPlaceholder("Enter PDF password (optional)").fill("wrong-fixture-password");
+  await page.getByRole("button", { name: /Unlock & Re-Scan PDFs/i }).click();
+  await expect(page.getByRole("alert").getByText(/still locked/i)).toBeVisible();
+  await page.getByPlaceholder("Enter PDF password (optional)").fill("fixture-only-password");
+  await page.getByRole("button", { name: /Unlock & Re-Scan PDFs/i }).click();
+  await expect(page.getByText(/1 password-protected PDF/i)).toHaveCount(0);
+  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+  const viewer = page.getByRole("region", { name: "Receipt viewer" });
+  await viewer.getByRole("group", { name: "All bills" }).getByRole("button", { name: /protected\.pdf/i }).click();
+  await viewer.getByLabel("PDF password").fill("wrong-fixture-password");
+  await viewer.getByRole("button", { name: "Unlock PDF" }).click();
+  await expect(viewer.getByText(/password was rejected/i)).toBeVisible();
+  await viewer.getByLabel("PDF password").fill("fixture-only-password");
+  await viewer.getByRole("button", { name: "Unlock PDF" }).click();
+  await expect(viewer.getByText("Page 1 of 1")).toBeVisible();
+  await expect(viewer.locator('canvas[aria-label="PDF page 1"]')).toBeVisible();
+});
 
 /** A bill OCR cannot read (no text, no descriptive filename) plus two expenses with the same amount. */
 function createWorkspaceWithUnreadableBill(secondPhoto = false): string {
@@ -20,13 +54,30 @@ function createWorkspaceWithUnreadableBill(secondPhoto = false): string {
     path.join(dir, "Expense_tracker_2026.csv"),
     [
       "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By",
-      "2026-04-05,April,Q2,Utilities,Electricity,Power bill,94559,NEFT,BESCOM,,Treasurer",
-      "2026-04-06,April,Q2,Utilities,Water,Tanker,94559,NEFT,Cauvery Tankers,,Treasurer",
+      "2026-04-05,April,Q2,Utilities,Electricity,Power bill,92557,NEFT,BESCOM,,Treasurer",
+      "2026-04-06,April,Q2,Utilities,Water,Tanker,92557,NEFT,Cauvery Tankers,,Treasurer",
     ].join("\n"),
     "utf-8"
   );
   return dir;
 }
+
+test("re-reading a receipt reports unavailable OCR", async ({ page }) => {
+  const wsDir = createWorkspaceWithUnreadableBill();
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("OCR Unavailable Test");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+  await page.route("**/vouchers/*/reread", (route) =>
+    route.fulfill({ json: { outcome: "ocr_unavailable", voucher: {} } }));
+  const viewer = page.getByRole("region", { name: "Receipt viewer" });
+  await viewer.getByRole("button", { name: "Re-read OCR" }).click();
+  await expect(page.getByText("OCR is unavailable. The saved receipt details have not changed.")).toBeVisible();
+});
 
 test("unreadable bill: enter what is printed on it, pick the suggested expense, link and move on", async ({ page }) => {
   const wsDir = createWorkspaceWithUnreadableBill();
@@ -50,7 +101,7 @@ test("unreadable bill: enter what is printed on it, pick the suggested expense, 
   await expect(viewer.getByText("Likely expense for this bill")).toHaveCount(0);
 
   // Type what is printed on the bill and save (vendor deliberately unhelpful so it cannot auto-link)
-  await viewer.getByLabel("Amount (₹)").fill("94,559");
+  await viewer.getByLabel("Amount (₹)").fill("92,557");
   await viewer.getByLabel("Vendor").fill("Meter Reading Co");
   await viewer.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(/Bill details saved/i)).toBeVisible();
@@ -65,7 +116,8 @@ test("unreadable bill: enter what is printed on it, pick the suggested expense, 
   // One click links it to the right expense
   await viewer.getByRole("button", { name: /Link this bill to BESCOM/i }).click();
   await expect(page.getByText(/Linked receipt to BESCOM/i)).toBeVisible();
-  await expect(viewer.getByText("Vouched", { exact: true })).toBeVisible();
+  await expect(viewer.getByText("Fully allocated", { exact: true })).toBeVisible();
+  await expect(viewer.getByRole("list", { name: "Receipt payment reviews" })).toContainText("BESCOM · Verified");
   await expect(viewer.getByText("Likely expense for this bill")).toHaveCount(0);
 
   // The correction is permanent: re-scanning the bills folder must not overwrite it
@@ -73,7 +125,7 @@ test("unreadable bill: enter what is printed on it, pick the suggested expense, 
   await expect(page.getByText(/Refreshed workspace files/i)).toBeVisible();
   const after = page.getByRole("region", { name: "Receipt viewer" });
   await expect(after.getByText("MANUAL")).toBeVisible();
-  await expect(after.getByLabel("Amount (₹)")).toHaveValue("94559.00");
+  await expect(after.getByLabel("Amount (₹)")).toHaveValue("92557.00");
 });
 
 test("selecting an expense shortlists its likely bill and shows every bill as a thumbnail", async ({ page }) => {
@@ -96,7 +148,7 @@ test("selecting an expense shortlists its likely bill and shows every bill as a 
 
   // Once the amount is typed in, picking the expense puts that bill first
   await viewer.getByRole("button", { name: /^Unparsed \(1\)/ }).click();
-  await viewer.getByLabel("Amount (₹)").fill("94,559");
+  await viewer.getByLabel("Amount (₹)").fill("92,557");
   await viewer.getByLabel("Vendor").fill("Meter Reading Co");
   await viewer.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(/Bill details saved/i)).toBeVisible();
@@ -150,7 +202,7 @@ test("switching to an expense with no likely bill leaves the previous bill and s
 
   // Bill 1: type its amount and link it to BESCOM
   await viewer.getByRole("button", { name: /^Unparsed \(2\)/ }).click();
-  await viewer.getByLabel("Amount (₹)").fill("94,559");
+  await viewer.getByLabel("Amount (₹)").fill("92,557");
   await viewer.getByLabel("Vendor").fill("Meter Reading Co");
   await viewer.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(/Bill details saved/i)).toBeVisible();
@@ -254,14 +306,17 @@ test("cross-month PDF bill: inspect PDF with magnifier & full window, link Apr �
   await viewer.getByRole("button", { name: /Link to Apex Painting/i }).click();
   await expect(page.getByText(/Partly linked · ₹40,000\.00 of ₹1,00,000\.00/i).first()).toBeVisible();
 
-  // Switch to May 2026, toggle All FY bills, attach the April PDF to May ₹60,000 final balance -> Vouched
+  // Switch to May and attach the April PDF to the final payment.
   await monthRail.getByRole("button", { name: /^May 2026/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
   await viewer.getByRole("button", { name: "All FY" }).click();
   await page.getByRole("button", { name: "Attach Bill" }).first().click();
   await expect(viewer.getByRole("button", { name: /Remaining ₹60,000\.00 matches this payment/i })).toBeVisible();
   await viewer.getByRole("button", { name: /Link to Apex Painting/i }).click();
-  await expect(page.getByText(/Vouched · VCH-2026-04-001/i).first()).toBeVisible();
+  await expect(page.getByText(/Verified · VCH-2026-04-001/i).first()).toBeVisible();
+  const reviews = viewer.getByRole("list", { name: "Receipt payment reviews" });
+  await expect(reviews).toContainText("2026-04 · Apex Painting · Verified");
+  await expect(reviews).toContainText("2026-05 · Apex Painting · Verified");
 
   // Clicking View / Change Bill on May's row loads the cross-month April PDF directly (even in default This Month view)
   await monthRail.getByRole("button", { name: /^Apr 2026/i }).click();
@@ -270,4 +325,24 @@ test("cross-month PDF bill: inspect PDF with magnifier & full window, link Apr �
   await page.getByRole("button", { name: "View / Change Bill" }).first().click();
   await expect(viewer.locator('canvas[aria-label="PDF page 1"]')).toBeVisible();
   await expect(viewer.getByText("VCH-2026-04-001").first()).toBeVisible();
+
+  const mayBills = path.join(wsDir, "All Bills", "May 2026");
+  fs.mkdirSync(mayBills, { recursive: true });
+  fs.writeFileSync(path.join(mayBills, "Replacement_60000.pdf"),
+    makeMinimalPdf(["Replacement invoice", "Grand Total: 60000.00"]));
+  await page.getByRole("button", { name: /Refresh & Reconcile May 2026/i }).click();
+  await expect(page.getByText(/Refreshed workspace files/i)).toBeVisible();
+  await viewer.getByRole("button", { name: /VCH-2026-05-001 · Amount matches/i }).click();
+  await viewer.getByRole("button", { name: /Link to Apex Painting/i }).click();
+  await expect(page.getByText(/Verified · VCH-2026-05-001/i).first()).toBeVisible();
+
+  await page.reload();
+  await monthRail.getByRole("button", { name: /^Apr 2026/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+  await page.getByRole("button", { name: "View / Change Bill" }).first().click();
+  await expect(reviews).toContainText("2026-04 · Apex Painting · Verified");
+  await expect(reviews).not.toContainText("2026-05 · Apex Painting");
+  await monthRail.getByRole("button", { name: /^May 2026/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+  await expect(page.getByText(/Verified · VCH-2026-05-001/i).first()).toBeVisible();
 });

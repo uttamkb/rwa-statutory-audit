@@ -46,7 +46,7 @@ describe("Matched table with a split payment", () => {
     expect(html).not.toContain("Green");
   });
 
-  it("labels a fully allocated bill as vouched", () => {
+  it("keeps a fully allocated bill suggested until verified", () => {
     const complete = {
       ...row(1),
       match_tier: "TIER1_EXACT",
@@ -64,6 +64,7 @@ describe("Matched table with a split payment", () => {
         onSelectExpense={() => {}}
       />
     );
-    expect(html).toContain("Vouched · VCH-1");
+    expect(html).toContain("Suggested · Needs review · VCH-1");
+    expect(html).toContain("Fully allocated");
   });
 });

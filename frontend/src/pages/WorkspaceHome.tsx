@@ -190,6 +190,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     } catch (err: any) {
       setError(err.message || "Setup failed. Check that your folder or file paths are valid.");
     } finally {
+      setPdfPasswords({});
       setBusy(false);
       setBusyLabel("");
     }
@@ -225,6 +226,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
     } catch (err: any) {
       setPasswordRetryError(err.message || "Failed to unlock PDFs.");
     } finally {
+      setPdfPasswords({});
       setBusy(false);
       setBusyLabel("");
     }
@@ -420,7 +422,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
               id="society-name"
               value={societyName}
               onChange={(e) => setSocietyName(e.target.value)}
-              placeholder="e.g. Sowparnika Sanvi Ph-1 Owners Association"
+              placeholder="e.g. Example Residents Association"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
@@ -885,6 +887,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                   in <code>All Bills/</code> (e.g. Corporate Credit Card statements) were{" "}
                   <strong>flagged in the Final Audit Report</strong> for manual verification. Your
                   main bank statements and expense entries are already reconciled.
+                  New passwords are kept only for this app session and must be re-entered after restart.
                 </div>
                 <button
                   type="button"
@@ -939,6 +942,15 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {(importRes.unreadable_pdf_files?.length ?? 0) > 0 && (
+            <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+              <p>These PDFs could not be read and may be damaged or unsupported:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {importRes.unreadable_pdf_files.map((file: string) => <li key={file} className="break-all">{formatLockedPdfLabel(file)}</li>)}
+              </ul>
             </div>
           )}
 

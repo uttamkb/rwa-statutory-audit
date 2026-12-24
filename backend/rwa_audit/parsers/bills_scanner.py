@@ -10,6 +10,8 @@ import sqlite3
 
 import pdfplumber
 from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfminer.pdfparser import PDFException
+from pdfplumber.utils.exceptions import PdfminerException
 
 from rwa_audit.db import content_hash
 from rwa_audit.money import to_paise
@@ -93,7 +95,8 @@ class BillsScanResult:
     skipped_unsupported_files: int = 0
     cc_statements_found: list[str] = field(default_factory=list)
     password_required_files: list[str] = field(default_factory=list)
-    unlocked_passwords: dict[str, str] = field(default_factory=dict)  # file name -> password that worked
+    unreadable_files: list[str] = field(default_factory=list)
+    unlocked_passwords: dict[str, str] = field(default_factory=dict)  # file hash -> password that worked
     images_ocred: int = 0
 
 
@@ -138,10 +141,12 @@ def extract_pdf_hints(pdf_path: Path, password: str | None = None) -> dict:
             full_text = "\n".join(texts).strip()
     except PDFPasswordIncorrect:
         return {"password_required": True, "is_cc_statement": False, "raw_text": ""}
-    except Exception as exc:
-        if "password" in str(exc).lower() or "encrypted" in str(exc).lower():
+    except PdfminerException as exc:
+        if exc.args and isinstance(exc.args[0], PDFPasswordIncorrect):
             return {"password_required": True, "is_cc_statement": False, "raw_text": ""}
-        return {"password_required": False, "is_cc_statement": False, "raw_text": ""}
+        return {"password_required": False, "error": "PDF is damaged or unsupported", "is_cc_statement": False, "raw_text": ""}
+    except (PDFException, OSError, ValueError, TypeError, EOFError):
+        return {"password_required": False, "error": "PDF is damaged or unsupported", "is_cc_statement": False, "raw_text": ""}
 
     is_cc = (
         "credit card" in full_text.lower()
@@ -250,20 +255,23 @@ def scan_bills_folder(
             already_ocred = manual or (bool(existing) and existing[2] in ("IMAGE_OCR", "SCANNED_PDF_OCR"))
 
             if ext == ".pdf":
-                pw = passwords.get(file_path.name) or passwords.get(str(file_path))
+                pw = passwords.get(str(file_path)) or passwords.get(fhash) or passwords.get(file_path.name)
                 hints = extract_pdf_hints(file_path, password=pw)
                 if hints.get("password_required"):
                     # other statements usually share a password: try the ones we already know
                     for alt in dict.fromkeys(p for p in passwords.values() if p and p != pw):
                         trial = extract_pdf_hints(file_path, password=alt)
-                        if not trial.get("password_required"):
+                        if not trial.get("password_required") and not trial.get("error"):
                             hints, pw = trial, alt
                             break
-                if pw and not hints.get("password_required"):
-                    result.unlocked_passwords[file_path.name] = pw
+                if pw and not hints.get("password_required") and not hints.get("error"):
+                    result.unlocked_passwords[fhash] = pw
                 if hints.get("password_required"):
                     result.password_required_files.append(str(file_path))
                     ocr_conf = "PASSWORD_REQUIRED"
+                elif hints.get("error"):
+                    result.unreadable_files.append(str(file_path))
+                    ocr_conf = "PDF_ERROR"
                 else:
                     ocr_raw = hints.get("raw_text", "")
                     ocr_inv = hints.get("invoice_no", "")
@@ -312,7 +320,7 @@ def scan_bills_folder(
                     result.images_ocred += 1
             elif ext == ".pdf" and run_ocr and ocr_conf == "VISUAL_ONLY" and not already_ocred:
                 # Scanned PDF with no selectable text layer -> OCR the first page
-                o = ocr_pdf_first_page(file_path, password=passwords.get(file_path.name))
+                o = ocr_pdf_first_page(file_path, password=pw)
                 if o:
                     ocr_raw, ocr_inv, ocr_amt = o.raw_text, o.invoice_no, o.amount_paise
                     ocr_vendor, ocr_date = o.vendor, o.txn_date

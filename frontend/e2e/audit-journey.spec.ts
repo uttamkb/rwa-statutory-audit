@@ -22,8 +22,8 @@ function createTempWorkspace(): string {
     path.join(dir, "Expense_tracker_2026.csv"),
     [
       "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By",
-      "2026-04-05,April,Q2,Utilities,Electricity,Bescom Bill,94559,NEFT,BESCOM,,Treasurer",
-      "2026-05-06,May,Q2,Utilities,Diesel,Generator Diesel,36396,NEFT,Surya Power,,",
+      "2026-04-05,April,Q2,Utilities,Electricity,Bescom Bill,92557,NEFT,BESCOM,,Treasurer",
+      "2026-05-06,May,Q2,Utilities,Diesel,Generator Diesel,35476,NEFT,Example Power,,",
     ].join("\n"),
     "utf-8"
   );
@@ -59,23 +59,29 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   await expect(page.getByRole("heading", { name: "Apr 2026", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
 
-  // Rupee-aware search works on "94559" (Fixes F5!)
+  // Rupee-aware search works on "92557" (Fixes F5!)
   const searchBox = page.getByLabel(/Filter Unmatched Expense Tracker/i);
-  await searchBox.fill("94559");
+  await searchBox.fill("92557");
   await expect(page.getByRole("table").getByText("BESCOM").first()).toBeVisible();
 
-  // The descriptively named bescom_april.jpg is vouched automatically; unlink it to exercise manual attach
-  await expect(page.getByText(/Vouched · VCH-2026-04-001/)).toBeVisible();
+  // An automatic mapping is a suggestion, including after undoing an unlink.
+  await expect(page.getByText(/Suggested · Needs review · VCH-2026-04-001/)).toBeVisible();
   await page.getByRole("button", { name: /Unlink receipt VCH-2026-04-001/i }).click();
   await expect(page.getByText(/Receipt unlinked/i)).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText(/Receipt link restored/i)).toBeVisible();
-  await expect(page.getByText(/Vouched · VCH-2026-04-001/)).toBeVisible();
+  await expect(page.getByText(/Suggested · Needs review · VCH-2026-04-001/)).toBeVisible();
+  await page.getByRole("button", { name: "View / Change Bill" }).first().click();
+  await page.getByRole("button", { name: "Confirm receipt" }).click();
+  await expect(page.getByText(/Verified · VCH-2026-04-001/)).toBeVisible();
+  await page.getByRole("button", { name: /Refresh & Reconcile Apr 2026/i }).click();
+  await expect(page.getByText(/Refreshed workspace files/i)).toBeVisible();
+  await expect(page.getByText(/Verified · VCH-2026-04-001/)).toBeVisible();
   await page.getByRole("button", { name: /Unlink receipt VCH-2026-04-001/i }).click();
   await expect(page.getByText(/Receipt unlinked/i)).toBeVisible();
 
-  // Select BESCOM in April, then switch to May — verify selectedExp resets (Fixes F1!)
-  await page.getByRole("button", { name: "Attach Bill" }).first().click();
+  // BESCOM remains selected after unlinking; switching months must reset the selection.
+  await expect(page.getByRole("button", { name: "Selected" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Link to BESCOM/i })).toBeVisible();
   await page.getByRole("tab", { name: /Matched & Vouching/i }).click();
   await expect(page.getByText("Linking from: Unmatched")).toBeVisible();
@@ -87,12 +93,12 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   await expect(page.getByRole("heading", { name: "May 2026", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Link to BESCOM/i })).toHaveCount(0);
 
-  // Vouch Surya Power receipt in May (zoom, rotate, link)
+  // Vouch Example Power receipt in May (zoom, rotate, link)
   await page.getByRole("button", { name: "Attach Bill" }).first().click();
   await page.getByRole("button", { name: "Zoom in receipt" }).click();
   await page.getByRole("button", { name: "Rotate receipt 90 degrees" }).click();
-  await page.getByRole("button", { name: /Link to Surya Power/i }).click();
-  await expect(page.getByText(/Linked receipt to Surya Power/i)).toBeVisible();
+  await page.getByRole("button", { name: /Link to Example Power/i }).click();
+  await expect(page.getByText(/Linked receipt to Example Power/i)).toBeVisible();
 
   // Check Credit Card, Cash & TDS tab (Fixes F16!)
   await page.getByRole("tab", { name: /Credit Card, Cash & TDS/i }).click();

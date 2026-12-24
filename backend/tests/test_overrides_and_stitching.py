@@ -107,3 +107,89 @@ def test_stitch_period_is_idempotent(tmp_path: Path):
     second = stitch_period(db, soc, ["2026-04", "2026-05"])
     assert first["cross_month_matches"] == second["cross_month_matches"] == 1
     assert len(_match_rows(db, match_tier="CROSS_MONTH_TIMING")) == rows_first == 1
+
+
+def test_receipt_review_survives_reconciliation_and_reopening(tmp_path: Path):
+    db, soc, *_ = _db(tmp_path)
+    april = add_expense(db, soc, "2026-04-05", 50000, "Shop", "Supplies")
+    bill = _voucher(db, soc, "Shop")
+    db.commit()
+    reconcile_month(db, soc, "2026-04")
+    assert _match_rows(db, expense_entry_id=april, voucher_id=bill)
+    db.execute(
+        "INSERT INTO receipt_reviews (society_id, expense_content_key, voucher_file_hash) "
+        "SELECT e.society_id, e.content_key, v.file_hash FROM expense_entries e, vouchers v "
+        "WHERE e.id = ? AND v.id = ?",
+        (april, bill),
+    )
+    db.commit()
+    reconcile_month(db, soc, "2026-04")
+    db.close()
+    db = init_db(tmp_path / "t.db")
+    assert db.execute(
+        "SELECT COUNT(*) FROM receipt_reviews rr "
+        "JOIN expense_entries e ON e.content_key = rr.expense_content_key "
+        "JOIN vouchers v ON v.file_hash = rr.voucher_file_hash "
+        "JOIN reconciliation_matches m ON m.expense_entry_id = e.id AND m.voucher_id = v.id "
+        "WHERE rr.society_id = ? AND e.id = ?",
+        (soc, april),
+    ).fetchone()[0] == 1
+    db.close()
+
+
+def test_receipt_review_change_and_unlink_leave_shared_sibling_untouched(tmp_path: Path):
+    db, soc, *_ = _db(tmp_path)
+    april = add_expense(db, soc, "2026-04-05", 50000, "Shop", "April")
+    may = add_expense(db, soc, "2026-05-05", 50000, "Shop", "May")
+    shared = _voucher(db, soc, "Shared")
+    replacement = _voucher(db, soc, "Replacement")
+    db.commit()
+    apply_override(db, soc, "2026-04", "EXPENSE_VOUCHER", april, "VOUCHED", "", linked_id=shared)
+    apply_override(db, soc, "2026-05", "EXPENSE_VOUCHER", may, "VOUCHED", "", linked_id=shared)
+    apply_override(db, soc, "2026-04", "EXPENSE_VOUCHER", april, "VOUCHED", "", linked_id=replacement)
+
+    reviews = dict(db.execute(
+        "SELECT e.id, rr.voucher_file_hash FROM receipt_reviews rr "
+        "JOIN expense_entries e ON e.content_key = rr.expense_content_key "
+        "WHERE rr.society_id = ?",
+        (soc,),
+    ).fetchall())
+    assert reviews == {april: content_hash("Replacement"), may: content_hash("Shared")}
+
+    unlink_voucher(db, soc, april)
+    reviews = dict(db.execute(
+        "SELECT e.id, rr.voucher_file_hash FROM receipt_reviews rr "
+        "JOIN expense_entries e ON e.content_key = rr.expense_content_key "
+        "WHERE rr.society_id = ?",
+        (soc,),
+    ).fetchall())
+    assert reviews == {may: content_hash("Shared")}
+    assert _match_rows(db, expense_entry_id=may, voucher_id=shared)
+
+
+def test_confirmed_auto_link_survives_reconciliation_when_bill_is_shared(tmp_path: Path):
+    db, soc, *_ = _db(tmp_path)
+    april = add_expense(db, soc, "2026-04-05", 50000, "Shop", "April")
+    may = add_expense(db, soc, "2026-05-05", 50000, "Shop", "May")
+    shared = _voucher(db, soc, "Shop")
+    db.commit()
+    reconcile_month(db, soc, "2026-04")
+    assert _match_rows(db, expense_entry_id=april, voucher_id=shared)
+    db.execute(
+        "INSERT INTO reconciliation_matches (society_id, month_key, expense_entry_id, voucher_id, match_tier) "
+        "VALUES (?, '2026-05', ?, ?, 'MANUAL_OVERRIDE')",
+        (soc, may, shared),
+    )
+    db.execute(
+        "INSERT INTO receipt_reviews (society_id, expense_content_key, voucher_file_hash) "
+        "SELECT e.society_id, e.content_key, v.file_hash FROM expense_entries e, vouchers v "
+        "WHERE e.id = ? AND v.id = ?",
+        (april, shared),
+    )
+    db.commit()
+
+    reconcile_month(db, soc, "2026-04")
+    reconcile_month(db, soc, "2026-05")
+    assert _match_rows(db, expense_entry_id=april, voucher_id=shared)
+    assert _match_rows(db, expense_entry_id=may, voucher_id=shared)
+    assert db.execute("SELECT COUNT(*) FROM receipt_reviews").fetchone()[0] == 1

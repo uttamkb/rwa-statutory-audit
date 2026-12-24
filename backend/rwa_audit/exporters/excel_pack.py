@@ -9,6 +9,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from rwa_audit.branding import COPYRIGHT_LINE
+from rwa_audit.engine.receipt_reviews import reconciled_receipt_reviews
 from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
@@ -115,7 +116,7 @@ def export_excel_audit_pack(
                bt.debit_paise, bt.classification,
                COALESCE(rm.match_tier, 'UNMATCHED') as match_tier,
                COALESCE(rm.tds_paise, 0) as tds_paise,
-               ee.source_row_no, ee.vendor_name, ee.category, ee.amount_paise as exp_amount_paise,
+               ee.id AS expense_entry_id, ee.source_row_no, ee.vendor_name, ee.category, ee.amount_paise as exp_amount_paise,
                v.voucher_code, rm.notes
         FROM bank_transactions bt
         JOIN bank_accounts ba ON ba.id = bt.account_id
@@ -127,6 +128,7 @@ def export_excel_audit_pack(
         """,
         (society_id, *month_args),
     ).fetchall()
+    reviews = {row["id"]: row for row in reconciled_receipt_reviews(conn, society_id, months)}
     seen_bank_ids: set[int] = set()
     for r in ledger_rows:
         is_first_leg = r["bank_id"] not in seen_bank_ids
@@ -135,10 +137,13 @@ def export_excel_audit_pack(
         alloc_val = float(from_paise(r["exp_amount_paise"])) if r["exp_amount_paise"] is not None else bank_debit_val
         if r["classification"] == "UNMATCHED":
             audit_status = "UNRECORDED BANK OUTFLOW"
-        elif r["voucher_code"]:
-            audit_status = "100% GREEN (Reconciled + Receipt Linked)"
-        elif r["source_row_no"]:
-            audit_status = "GREEN (Reconciled — Verify Receipt Manually & Approve)"
+        elif r["expense_entry_id"] in reviews:
+            review_status = reviews[r["expense_entry_id"]]["receipt_review_status"]
+            audit_status = {
+                "verified": "RECONCILED — RECEIPT VERIFIED",
+                "suggested": "RECONCILED — SUGGESTED RECEIPT NEEDS REVIEW",
+                "unlinked": "RECONCILED — RECEIPT UNLINKED; NEEDS REVIEW",
+            }[review_status]
         else:
             audit_status = f"RECONCILED ({r['classification']})"
         ws2.append([
@@ -146,7 +151,8 @@ def export_excel_audit_pack(
             bank_debit_val, alloc_val, r["classification"], r["match_tier"],
             float(from_paise(r["tds_paise"])) if is_first_leg else 0.0,
             r["source_row_no"] or "",
-            r["vendor_name"] or "", r["category"] or "", r["voucher_code"] or "",
+            r["vendor_name"] or "", r["category"] or "",
+            (reviews[r["expense_entry_id"]]["voucher_code"] if r["expense_entry_id"] in reviews else r["voucher_code"]) or "",
             audit_status, r["notes"] or "",
         ])
         ws2.cell(row=ws2.max_row, column=6).number_format = _INR_FMT

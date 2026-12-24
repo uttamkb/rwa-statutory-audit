@@ -7,6 +7,7 @@ import sqlite3
 
 from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.branding import COPYRIGHT_LINE
+from rwa_audit.engine.receipt_reviews import reconciled_receipt_reviews
 from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import format_inr
@@ -59,28 +60,11 @@ def export_markdown_report(
         (society_id, *month_args),
     ).fetchone()[0]
 
-    fully_green = conn.execute(
-        f"""
-        SELECT COUNT(DISTINCT rm.id) as cnt, COALESCE(SUM(ee.amount_paise), 0) as total
-        FROM reconciliation_matches rm
-        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
-        WHERE rm.society_id = ? AND rm.month_key IN ({placeholders})
-          AND rm.bank_txn_id IS NOT NULL AND rm.voucher_id IS NOT NULL
-        """,
-        (society_id, *month_args),
-    ).fetchone()
-
-    needs_rcpt_verify = conn.execute(
-        f"""
-        SELECT COUNT(DISTINCT rm.id) as cnt, COALESCE(SUM(ee.amount_paise), 0) as total
-        FROM reconciliation_matches rm
-        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
-        WHERE rm.society_id = ? AND rm.month_key IN ({placeholders})
-          AND rm.bank_txn_id IS NOT NULL AND rm.voucher_id IS NULL
-          AND ee.is_non_expense_transfer = 0
-        """,
-        (society_id, *month_args),
-    ).fetchone()
+    receipt_reviews = reconciled_receipt_reviews(conn, society_id, months)
+    review_counts = {
+        status: [row for row in receipt_reviews if row["receipt_review_status"] == status]
+        for status in ("verified", "suggested", "unlinked")
+    }
 
     locked_pdfs = conn.execute(
         f"""
@@ -132,8 +116,12 @@ def export_markdown_report(
         "",
         f"- **Total Bank Outflows Reviewed:** {tot['cnt']} transactions totaling **{format_inr(tot['total'])}**",
         f"- **Reconciled / Accounted For:** {matched_cnt} transactions (**{match_pct:.1f}%**)",
-        f"- **100% Green (Reconciled + Receipt Linked):** {fully_green['cnt']} expense(s) totaling **{format_inr(fully_green['total'])}**",
-        f"- **Green (Reconciled — Receipt to be verified manually & approved):** {needs_rcpt_verify['cnt']} expense(s) totaling **{format_inr(needs_rcpt_verify['total'])}**",
+        *[
+            f"- **{label} receipts:** {len(review_counts[status])} expense(s) totaling "
+            f"**{format_inr(sum(row['amount_paise'] for row in review_counts[status]))}**"
+            for status, label in (("verified", "Verified"), ("suggested", "Suggested"), ("unlinked", "Unlinked"))
+        ],
+        "- Suggested and unlinked receipts need review; counts cover distinct reconciled expenses.",
         f"- **Unrecorded Bank Outflows (Action Required):** {unrec['cnt']} transactions totaling **{format_inr(unrec['total'])}**",
         f"- **Receipts / Bills Indexed for Human Auditor Review:** {vouchers_total} files",
     ])

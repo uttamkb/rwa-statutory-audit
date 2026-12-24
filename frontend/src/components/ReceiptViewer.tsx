@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AuditApiClient, formatInrFromPaise } from "../api/client";
+import { AuditApiClient, formatInrFromPaise, type VoucherAllocation } from "../api/client";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, FileText, Link2, Save, ScanText, Sparkles } from "lucide-react";
 import { HelpTip } from "./HelpTip";
 import { moneyFigures, rankVouchersForExpense, suggestExpenses, suggestSplitGroups, type ExpenseCandidate } from "../lib/receiptMatch";
@@ -17,6 +17,7 @@ interface Props {
   focusVoucherId?: number | null;
   selectedExpense: { id: number; month_key: string; label: string; voucherId?: number | null } | null;
   onLinkVoucher: (voucherId: number) => Promise<void>;
+  onConfirmReceipt?: (expenseEntryId: number, voucherId: number) => Promise<void>;
   onUnlinkVoucher?: (expenseEntryId: number, voucherId?: number) => Promise<void>;
   onActiveVoucherChange?: (voucherId: number | null) => void;
   /** Expense rows that still lack a receipt, used to suggest where an unlinked bill belongs. */
@@ -25,6 +26,7 @@ interface Props {
   onLinkGroup?: (voucherId: number, expenses: ExpenseCandidate[]) => Promise<void>;
   /** Save what a person read off the bill (amount / vendor / date). */
   onCorrectVoucher?: (voucherId: number, patch: VoucherPatch) => Promise<void>;
+  onRereadVoucher?: (voucherId: number) => Promise<void>;
 }
 
 /** Loads a bill's picture only once its tile scrolls into the strip; a broken file falls back to an icon. */
@@ -69,12 +71,14 @@ export const ReceiptViewer: React.FC<Props> = ({
   focusVoucherId,
   selectedExpense,
   onLinkVoucher,
+  onConfirmReceipt,
   onUnlinkVoucher,
   onActiveVoucherChange,
   expenseCandidates = [],
   onLinkSuggestion,
   onLinkGroup,
   onCorrectVoucher,
+  onRereadVoucher,
 }) => {
   const [filterMode, setFilterMode] = useState<"all" | "unlinked" | "unparsed">("all");
   const [search, setSearch] = useState("");
@@ -97,6 +101,7 @@ export const ReceiptViewer: React.FC<Props> = ({
   );
   const [linkingSuggestion, setLinkingSuggestion] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [rereading, setRereading] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
   const [editAmount, setEditAmount] = useState("");
   const [editVendor, setEditVendor] = useState("");
@@ -164,6 +169,8 @@ export const ReceiptViewer: React.FC<Props> = ({
   const rawText: string = (active?.ocr_raw_text || "").trim();
   const activeUnparsed = active ? isUnparsed(active) : false;
   const activeAllocation = active ? allocationOf(active) : null;
+  const activePayments: VoucherAllocation[] = active?.linked_expenses ?? [];
+  const selectedPayment = activePayments.find((payment) => payment.expense_entry_id === selectedExpense?.id);
   // Auto-open the text for a bill we could not price: that text is how the user identifies it.
   const showText = textOpen ?? activeUnparsed;
   const unparsedCount = displayVouchers.filter(isUnparsed).length;
@@ -214,6 +221,7 @@ export const ReceiptViewer: React.FC<Props> = ({
 
   const NO_TEXT_REASON: Record<string, string> = {
     PASSWORD_REQUIRED: "This PDF is password-protected. Unlock it in the Workspace screen, then re-scan bills.",
+    PDF_ERROR: "This PDF could not be read. Check whether it is damaged or open it in a system viewer.",
     VISUAL_ONLY: "No text could be read from this file. Open the image above and link it by eye.",
     UNREAD: "This bill has not been scanned yet. Run Scan Bills from the Workspace screen.",
   };
@@ -310,6 +318,26 @@ export const ReceiptViewer: React.FC<Props> = ({
     }
   }
 
+  async function handleConfirmReceipt() {
+    if (!active || !selectedExpense || !onConfirmReceipt) return;
+    setLinking(true);
+    try {
+      await onConfirmReceipt(selectedExpense.id, active.id);
+    } finally {
+      setLinking(false);
+    }
+  }
+
+  async function handleRereadVoucher() {
+    if (!active || !onRereadVoucher) return;
+    setRereading(true);
+    try {
+      await onRereadVoucher(active.id);
+    } finally {
+      setRereading(false);
+    }
+  }
+
   async function handleUnlinkSelected() {
     if (!selectedExpense || !onUnlinkVoucher) return;
     setLinking(true);
@@ -375,6 +403,16 @@ export const ReceiptViewer: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {active && selectedExpense && selectedPayment?.receipt_review_status === "suggested" && onConfirmReceipt && (
+            <button
+              type="button"
+              onClick={handleConfirmReceipt}
+              disabled={linking}
+              className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              Confirm receipt
+            </button>
+          )}
           {visibleVouchers.length > 1 && (
             <>
               <button
@@ -523,17 +561,15 @@ export const ReceiptViewer: React.FC<Props> = ({
             onModeChange={setInspectorMode}
             onPrev={() => stepVoucher(-1)}
             onNext={() => stepVoucher(1)}
-            fileErrorHint={
-              active.ocr_confidence === "PASSWORD_REQUIRED"
-                ? "This PDF is password-protected. Unlock it in the Workspace screen or open it in the system viewer."
-                : undefined
-            }
             pinned={
               selectedExpense ? (
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="font-semibold text-slate-900">
-                    Linking receipt to {selectedExpense.label}
+                    Reviewing receipt for {selectedExpense.label}
                   </span>
+                  {selectedPayment && (
+                    <span>{selectedPayment.receipt_review_status === "verified" ? "Verified" : "Suggested · Needs review"}</span>
+                  )}
                   {selectedExpense.voucherId === active.id && onUnlinkVoucher ? (
                     <button
                       type="button"
@@ -582,7 +618,8 @@ export const ReceiptViewer: React.FC<Props> = ({
             )}
             {active.ocr_amount_paise > 0 && (
               <span className="tabular-nums text-slate-700">
-                Bill total: {formatInrFromPaise(active.ocr_amount_paise)}
+                {["IMAGE_OCR", "SCANNED_PDF_OCR"].includes(active.ocr_confidence) ? "OCR estimate" : "Bill total"}:{" "}
+                {formatInrFromPaise(active.ocr_amount_paise)}
               </span>
             )}
             {selectedCandidate?.tdsPaise && selectedCandidate.bankAmountPaise !== undefined && (() => {
@@ -597,6 +634,22 @@ export const ReceiptViewer: React.FC<Props> = ({
             })()}
           </div>
           <span className="truncate max-w-[240px] text-slate-600">{active.file_name}</span>
+          {onRereadVoucher && (
+            <button type="button" onClick={handleRereadVoucher} disabled={rereading}
+              className="rounded border border-slate-400 px-2 py-1 font-semibold text-slate-800 disabled:opacity-50">
+              {rereading ? "Re-reading…" : "Re-read OCR"}
+            </button>
+          )}
+          {activePayments.length > 0 && (
+            <ul className="w-full space-y-1" aria-label="Receipt payment reviews">
+              {activePayments.map((payment) => (
+                <li key={payment.expense_entry_id}>
+                  {payment.month_key} · {payment.vendor_name || "Expense"} ·{" "}
+                  <span>{payment.receipt_review_status === "verified" ? "Verified" : "Suggested · Needs review"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

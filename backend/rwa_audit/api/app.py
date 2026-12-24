@@ -46,9 +46,9 @@ from rwa_audit.exporters.statements import build_statements
 from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.licensing import canonical_fy, verify_licence
 from rwa_audit.money import to_paise
-from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_installed
+from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, OcrPdfReadError, ocr_available, ocr_image, ocr_installed, ocr_pdf_first_page
 from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
-from rwa_audit.parsers.bills_scanner import scan_bills_folder
+from rwa_audit.parsers.bills_scanner import extract_pdf_hints, scan_bills_folder
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
 from rwa_audit.parsers.generic_bank_tabular import UnrecognizedBankFormatError, save_bank_csv_profile
 from rwa_audit.parsers.icici_bank import BalanceMismatchError
@@ -102,6 +102,7 @@ class OverrideRequest(BaseModel):
     linked_id: int | None = None
     note: str = ""
     resolved_by: str = "Auditor"
+    verify_receipt: bool = True
 
 
 class ExportRequest(BaseModel):
@@ -110,6 +111,11 @@ class ExportRequest(BaseModel):
 
 class UnlinkVoucherRequest(BaseModel):
     expense_entry_id: int
+
+
+class ReceiptReviewRequest(BaseModel):
+    expense_entry_id: int
+    voucher_id: int
 
 
 class VoucherCorrectionRequest(BaseModel):
@@ -267,6 +273,7 @@ def create_app(
     db_path = root_data / "rwa_audit.db"
     conn = init_db(db_path)
     db_lock = threading.RLock()
+    session_pdf_passwords: dict[int, dict[str, str]] = {}
     auth_mgr = GDriveAuthManager(root_data)
 
     def _build_drive_transport() -> Any:
@@ -331,6 +338,32 @@ def create_app(
             )
         return fiscal_year
 
+    def _confirmed_receipt_pairs(society_id: int) -> set[tuple[int, int]]:
+        return {
+            (int(row["expense_id"]), int(row["voucher_id"]))
+            for row in conn.execute(
+                """
+                SELECT e.id AS expense_id, v.id AS voucher_id
+                FROM receipt_reviews rr
+                JOIN expense_entries e ON e.society_id = rr.society_id AND e.content_key = rr.expense_content_key
+                JOIN vouchers v ON v.society_id = rr.society_id AND v.file_hash = rr.voucher_file_hash
+                WHERE rr.society_id = ?
+                """,
+                (society_id,),
+            )
+        }
+
+    def _refresh_receipt_findings(soc: sqlite3.Row, expense_id: int) -> None:
+        fiscal_year = _fiscal_year_for(soc)
+        months = conn.execute(
+            "SELECT DISTINCT month_key FROM reconciliation_matches "
+            "WHERE society_id = ? AND expense_entry_id = ? AND bank_txn_id IS NOT NULL",
+            (soc["id"], expense_id),
+        ).fetchall()
+        for row in months:
+            if fiscal_year.contains_month(row["month_key"]):
+                run_rwa_controls(conn, soc["id"], row["month_key"], soc["approval_threshold_paise"])
+
     def _voucher_rows(society_id: int, month_key: str | None = None) -> list[dict[str, Any]]:
         if month_key is None:
             fiscal_year = _fiscal_year_for(_get_society(society_id))
@@ -365,6 +398,7 @@ def create_app(
         linked_expenses: dict[int, list[dict[str, Any]]] = {}
         linked_expense_ids: dict[int, set[int]] = {}
         linked_voucher_ids: set[int] = set()
+        confirmed_pairs = _confirmed_receipt_pairs(society_id)
         linked_rows = conn.execute(
             """
             SELECT DISTINCT rm.voucher_id, ee.id AS expense_entry_id, ee.vendor_name,
@@ -395,6 +429,9 @@ def create_app(
                     "amount_paise": int(row["amount_paise"]),
                     "txn_date": row["txn_date"],
                     "month_key": row["month_key"],
+                    "receipt_review_status": (
+                        "verified" if (expense_id, voucher_id) in confirmed_pairs else "suggested"
+                    ),
                 }
             )
 
@@ -633,6 +670,23 @@ def create_app(
                 "created_folders": created_folders,
             }
 
+    @app.get("/workspaces/{society_id}/pdf-passwords")
+    def legacy_pdf_password_count(society_id: int):
+        with db_lock:
+            _get_society(society_id)
+            count = conn.execute(
+                "SELECT COUNT(*) FROM pdf_passwords WHERE society_id = ?", (society_id,)
+            ).fetchone()[0]
+            return {"legacy_count": count}
+
+    @app.delete("/workspaces/{society_id}/pdf-passwords")
+    def remove_legacy_pdf_passwords(society_id: int):
+        with db_lock:
+            _get_society(society_id)
+            cursor = conn.execute("DELETE FROM pdf_passwords WHERE society_id = ?", (society_id,))
+            conn.commit()
+            return {"removed": cursor.rowcount}
+
     @app.post("/workspaces/{society_id}/import")
     def import_workspace(society_id: int, req: ImportRequest):
         with db_lock:
@@ -705,15 +759,17 @@ def create_app(
             vouchers_existing = 0
             skipped_unsupported = 0
             pw_required: list[str] = []
+            unreadable_pdfs: list[str] = []
             if target_bills_dir:
-                # saved passwords first, then whatever was typed this time (keys may be full paths)
+                # Legacy saved passwords remain available until explicitly removed.
                 known_pw = {
                     r[0]: r[1]
                     for r in conn.execute(
                         "SELECT file_name, password FROM pdf_passwords WHERE society_id = ?", (society_id,)
                     )
                 }
-                known_pw.update({Path(k).name: v for k, v in req.pdf_passwords.items() if v and v.strip()})
+                known_pw.update(session_pdf_passwords.get(society_id, {}))
+                known_pw.update({k: v for k, v in req.pdf_passwords.items() if v and v.strip()})
                 b_res = scan_bills_folder(
                     conn,
                     society_id,
@@ -721,17 +777,13 @@ def create_app(
                     fy_start_year=fiscal_year.start_year,
                     pdf_passwords=known_pw,
                 )
-                for fname, pw in b_res.unlocked_passwords.items():
-                    conn.execute(
-                        "INSERT INTO pdf_passwords (society_id, file_name, password) VALUES (?, ?, ?) "
-                        "ON CONFLICT(society_id, file_name) DO UPDATE SET password = excluded.password",
-                        (society_id, fname, pw),
-                    )
+                session_pdf_passwords.setdefault(society_id, {}).update(b_res.unlocked_passwords)
                 conn.commit()
                 vouchers_added = b_res.vouchers_added
                 vouchers_existing = b_res.vouchers_existing
                 skipped_unsupported = b_res.skipped_unsupported_files
                 pw_required = b_res.password_required_files
+                unreadable_pdfs = b_res.unreadable_files
 
             return {
                 "bank_statements": bank_results,
@@ -743,6 +795,7 @@ def create_app(
                 "vouchers_existing": vouchers_existing,
                 "skipped_unsupported_files": skipped_unsupported,
                 "password_required_files": pw_required,
+                "unreadable_pdf_files": unreadable_pdfs,
                 "warnings": detected.get("warnings", []),
                 "audit_scope": {
                     "financial_year": soc["financial_year"],
@@ -1042,12 +1095,23 @@ def create_app(
                 ]
             vouchers = _voucher_rows(society_id, month_key)
             voucher_by_id = {int(v["id"]): v for v in vouchers}
+            confirmed_pairs = _confirmed_receipt_pairs(society_id)
             for row in matched_rows:
+                row["receipt_review_status"] = (
+                    "unlinked" if not row["voucher_id"] or not row["expense_entry_id"]
+                    else "verified" if (row["expense_entry_id"], row["voucher_id"]) in confirmed_pairs
+                    else "suggested"
+                )
                 voucher = voucher_by_id.get(row["voucher_id"])
                 if voucher:
                     row["voucher_ocr_amount_paise"] = int(voucher["ocr_amount_paise"])
                     row["voucher_linked_paise"] = int(voucher["linked_paise"])
             for row in unmatched_expenses:
+                row["receipt_review_status"] = (
+                    "unlinked" if not row["voucher_id"]
+                    else "verified" if (row["id"], row["voucher_id"]) in confirmed_pairs
+                    else "suggested"
+                )
                 voucher = voucher_by_id.get(row["voucher_id"])
                 if voucher:
                     row["voucher_ocr_amount_paise"] = int(voucher["ocr_amount_paise"])
@@ -1219,9 +1283,12 @@ def create_app(
                     req.note,
                     linked_id=req.linked_id,
                     resolved_by=req.resolved_by,
+                    verify_receipt=req.verify_receipt,
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if req.target_type == "EXPENSE_VOUCHER":
+                _refresh_receipt_findings(soc, req.target_id)
             return {"override_id": ov_id, "status": "saved"}
 
     @app.delete("/workspaces/{society_id}/overrides/{override_id}")
@@ -1243,6 +1310,46 @@ def create_app(
             run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
             return {"status": "reverted", "month_key": mk}
 
+    @app.post("/workspaces/{society_id}/receipt-reviews")
+    def confirm_receipt_review(society_id: int, req: ReceiptReviewRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            expense = conn.execute(
+                "SELECT content_key, month_key FROM expense_entries WHERE id = ? AND society_id = ?",
+                (req.expense_entry_id, society_id),
+            ).fetchone()
+            voucher = conn.execute(
+                "SELECT file_hash, month_key FROM vouchers WHERE id = ? AND society_id = ?",
+                (req.voucher_id, society_id),
+            ).fetchone()
+            if not expense or not voucher:
+                raise HTTPException(status_code=404, detail="Expense or receipt not found")
+            _require_in_scope_month(soc, expense["month_key"])
+            _require_in_scope_month(soc, voucher["month_key"])
+            current = conn.execute(
+                """
+                SELECT voucher_id FROM reconciliation_matches
+                WHERE society_id = ? AND expense_entry_id = ? AND voucher_id IS NOT NULL
+                ORDER BY id DESC LIMIT 1
+                """,
+                (society_id, req.expense_entry_id),
+            ).fetchone()
+            if not current or current["voucher_id"] != req.voucher_id:
+                raise HTTPException(status_code=409, detail="Receipt link has changed; reload and review it again")
+            conn.execute(
+                """
+                INSERT INTO receipt_reviews (society_id, expense_content_key, voucher_file_hash)
+                VALUES (?, ?, ?)
+                ON CONFLICT(society_id, expense_content_key) DO UPDATE SET
+                    voucher_file_hash = excluded.voucher_file_hash,
+                    confirmed_at = datetime('now')
+                """,
+                (society_id, expense["content_key"], voucher["file_hash"]),
+            )
+            conn.commit()
+            _refresh_receipt_findings(soc, req.expense_entry_id)
+            return {"status": "verified"}
+
     @app.post("/workspaces/{society_id}/vouchers/unlink")
     def unlink_expense_voucher(society_id: int, req: UnlinkVoucherRequest):
         with db_lock:
@@ -1257,7 +1364,60 @@ def create_app(
                 unlink_voucher(conn, society_id, req.expense_entry_id)
             except ValueError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            _refresh_receipt_findings(soc, req.expense_entry_id)
             return {"status": "unlinked"}
+
+    @app.post("/workspaces/{society_id}/vouchers/{voucher_id}/reread")
+    def reread_voucher(society_id: int, voucher_id: int):
+        with db_lock:
+            soc = _get_society(society_id)
+            voucher = conn.execute(
+                "SELECT * FROM vouchers WHERE id = ? AND society_id = ?",
+                (voucher_id, society_id),
+            ).fetchone()
+            if not voucher:
+                raise HTTPException(status_code=404, detail="Voucher not found")
+            _require_in_scope_month(soc, voucher["month_key"])
+            if voucher["ocr_confidence"] == "MANUAL":
+                return {"outcome": "manual_preserved", "voucher": dict(voucher)}
+            if voucher["ocr_confidence"] == "PASSWORD_REQUIRED":
+                raise HTTPException(status_code=423, detail="Unlock this PDF before re-reading it")
+            path = Path(voucher["file_path"])
+            if not path.is_file():
+                raise HTTPException(status_code=404, detail="Voucher file missing on disk")
+            ext = path.suffix.lower()
+            if ext not in {".jpg", ".jpeg", ".png", ".webp", ".pdf"}:
+                raise HTTPException(status_code=400, detail="Unsupported voucher file type")
+            password = None
+            if ext == ".pdf":
+                password = session_pdf_passwords.get(society_id, {}).get(voucher["file_hash"])
+                hints = extract_pdf_hints(path, password=password)
+                if hints.get("password_required"):
+                    raise HTTPException(status_code=423, detail="Unlock this PDF before re-reading it")
+                if hints.get("error"):
+                    raise HTTPException(status_code=422, detail="PDF is damaged or unsupported")
+            if not ocr_available():
+                return {"outcome": "ocr_unavailable", "voucher": dict(voucher)}
+            try:
+                result = ocr_pdf_first_page(path, password=password, raise_on_error=True) if ext == ".pdf" else ocr_image(path)
+            except OcrPdfReadError as exc:
+                raise HTTPException(status_code=422, detail="PDF could not be rendered for OCR") from exc
+            if result is None:
+                return {"outcome": "ambiguous", "voucher": dict(voucher)}
+            conn.execute(
+                """
+                UPDATE vouchers SET ocr_raw_text = ?, ocr_invoice_no = ?, ocr_amount_paise = ?,
+                    ocr_vendor = ?, ocr_date = ?, ocr_confidence = ?
+                WHERE id = ? AND society_id = ?
+                """,
+                (
+                    result.raw_text, result.invoice_no, result.amount_paise, result.vendor, result.txn_date,
+                    "SCANNED_PDF_OCR" if ext == ".pdf" else "IMAGE_OCR", voucher_id, society_id,
+                ),
+            )
+            conn.commit()
+            refreshed = conn.execute("SELECT * FROM vouchers WHERE id = ?", (voucher_id,)).fetchone()
+            return {"outcome": "updated" if result.amount_paise else "ambiguous", "voucher": dict(refreshed)}
 
     @app.patch("/workspaces/{society_id}/vouchers/{voucher_id}")
     def correct_voucher(society_id: int, voucher_id: int, req: VoucherCorrectionRequest):
@@ -1473,6 +1633,13 @@ def create_app(
                     params,
                 )
             ]
+            confirmed_pairs = _confirmed_receipt_pairs(society_id)
+            for row in rows:
+                row["receipt_review_status"] = (
+                    "unlinked" if not row["voucher_id"]
+                    else "verified" if (row["id"], row["voucher_id"]) in confirmed_pairs
+                    else "suggested"
+                )
             return {
                 "expenses": rows,
                 "categories": DEFAULT_RWA_CATEGORIES,

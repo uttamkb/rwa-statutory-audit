@@ -116,6 +116,14 @@ CREATE TABLE IF NOT EXISTS vouchers (
     UNIQUE(society_id, file_hash)
 );
 
+CREATE TABLE IF NOT EXISTS receipt_reviews (
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    expense_content_key TEXT NOT NULL,
+    voucher_file_hash TEXT NOT NULL,
+    confirmed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (society_id, expense_content_key)
+);
+
 CREATE TABLE IF NOT EXISTS reconciliation_matches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,

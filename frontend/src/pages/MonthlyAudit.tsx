@@ -50,12 +50,17 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   const [busy, setBusy] = useState(false);
   const [lockedPdfs, setLockedPdfs] = useState<string[]>([]);
   const [pdfPw, setPdfPw] = useState<Record<string, string>>({});
+  const [legacyPasswordCount, setLegacyPasswordCount] = useState(0);
+  const [confirmPasswordRemoval, setConfirmPasswordRemoval] = useState(false);
+  const [legacyPasswordError, setLegacyPasswordError] = useState("");
+  const [removingPasswords, setRemovingPasswords] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [undoLink, setUndoLink] = useState<{
     expenseEntryId: number;
     voucherId: number;
     monthKey: string;
+    verified: boolean;
   } | null>(null);
   const toastSequence = useRef(0);
   const [monthRailCollapsed, setMonthRailCollapsed] = useUiPref("month-rail-collapsed", false);
@@ -66,9 +71,39 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     api.health().then((h) => setOcrMissing(h.ocr === "missing")).catch(() => undefined);
   }, [api]);
 
+  useEffect(() => {
+    let active = true;
+    setLegacyPasswordCount(0);
+    setConfirmPasswordRemoval(false);
+    setLegacyPasswordError("");
+    api.getLegacyPdfPasswords(societyId)
+      .then(({ legacy_count }) => { if (active) setLegacyPasswordCount(legacy_count); })
+      .catch((err: unknown) => {
+        if (active) setLegacyPasswordError(err instanceof Error ? err.message : "Could not check saved PDF passwords.");
+      });
+    return () => { active = false; };
+  }, [api, societyId]);
+
+  async function removeLegacyPasswords() {
+    setRemovingPasswords(true);
+    setLegacyPasswordError("");
+    try {
+      await api.removeLegacyPdfPasswords(societyId);
+      if (societyRef.current === societyId) {
+        setLegacyPasswordCount(0);
+        setConfirmPasswordRemoval(false);
+        showToast("Saved PDF password records removed. Older backups are unchanged.");
+      }
+    } catch (err: unknown) {
+      setLegacyPasswordError(err instanceof Error ? err.message : "Could not remove saved PDF passwords.");
+    } finally {
+      setRemovingPasswords(false);
+    }
+  }
+
   function showToast(
     msg: string,
-    undo?: { expenseEntryId: number; voucherId: number; monthKey: string }
+    undo?: { expenseEntryId: number; voucherId: number; monthKey: string; verified: boolean }
   ) {
     const sequence = ++toastSequence.current;
     setToast(msg);
@@ -170,6 +205,9 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
         imported.password_required_files?.length
           ? `${imported.password_required_files.length} PDF(s) in All Bills/ need a password.`
           : "",
+        imported.unreadable_pdf_files?.length
+          ? `${imported.unreadable_pdf_files.length} PDF(s) are damaged or unsupported.`
+          : "",
         imported.skipped_unsupported_files
           ? `${imported.skipped_unsupported_files} unsupported bill file(s) were skipped.`
           : "",
@@ -219,6 +257,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
       });
       await loadMonths();
       await loadDetail(activeMonth);
+      setSelectedExp((current) => current?.id === target.id ? { ...current, voucherId } : current);
       showToast(`Linked receipt to ${target.label}.`);
     } catch (err: any) {
       setError(err.message || "Failed to link receipt.");
@@ -249,6 +288,37 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     } catch (err: any) {
       setError(err.message || "Failed to save bill details.");
       throw err;
+    }
+  }
+
+  async function handleConfirmReceipt(expenseEntryId: number, voucherId: number) {
+    setError("");
+    try {
+      await api.confirmReceiptReview(societyId, expenseEntryId, voucherId);
+      if (activeMonth) await loadDetail(activeMonth);
+      showToast("Receipt link verified.");
+    } catch (err: any) {
+      setError(err.message || "Failed to confirm the receipt.");
+      throw err;
+    }
+  }
+
+  async function handleRereadVoucher(voucherId: number) {
+    setError("");
+    try {
+      const { outcome } = await api.rereadVoucher(societyId, voucherId);
+      if (activeMonth) await loadDetail(activeMonth);
+      if (outcome === "ocr_unavailable") {
+        setError("OCR is unavailable. The saved receipt details have not changed.");
+      } else if (outcome === "ambiguous") {
+        setError("OCR could not determine a reliable total. Review the receipt and correct it manually.");
+      } else if (outcome === "manual_preserved") {
+        showToast("Manual receipt details were preserved.");
+      } else {
+        showToast("OCR re-read complete. Check the estimated details.");
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to re-read the receipt.");
     }
   }
 
@@ -290,13 +360,19 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     monthKey = activeMonth
   ) {
     setError("");
+    const priorRow = [...(detail?.matched ?? []), ...(detail?.unmatched_expenses ?? [])].find(
+      (row: any) => (row.expense_entry_id ?? row.id) === expenseEntryId && row.voucher_id === voucherId
+    );
     try {
       await api.unlinkVoucher(societyId, expenseEntryId);
       await loadMonths();
       if (monthKey) await loadDetail(monthKey);
+      setSelectedExp((current) => current?.id === expenseEntryId ? { ...current, voucherId: null } : current);
       showToast(
         "Receipt unlinked.",
-        voucherId && monthKey ? { expenseEntryId, voucherId, monthKey } : undefined
+        voucherId && monthKey
+          ? { expenseEntryId, voucherId, monthKey, verified: priorRow?.receipt_review_status === "verified" }
+          : undefined
       );
     } catch (err: any) {
       setError(err.message || "Failed to unlink receipt.");
@@ -315,10 +391,14 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
         target_id: link.expenseEntryId,
         resolution_type: "VOUCHED",
         linked_id: link.voucherId,
+        verify_receipt: link.verified,
         note: "Restored with Undo after unlinking receipt",
       });
       await loadMonths();
       await loadDetail(link.monthKey);
+      setSelectedExp((current) =>
+        current?.id === link.expenseEntryId ? { ...current, voucherId: link.voucherId } : current
+      );
       showToast("Receipt link restored.");
     } catch (err: any) {
       setError(err.message || "Failed to restore receipt link.");
@@ -522,6 +602,24 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
             {error}
           </div>
         )}
+        {legacyPasswordError && (
+          <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+            {legacyPasswordError}
+          </div>
+        )}
+        {legacyPasswordCount > 0 && (
+          <section aria-label="Saved PDF password warning" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+            <p>This audit has {legacyPasswordCount} legacy PDF password(s) stored in plaintext. New Drive backups omit them; older backups may still contain them.</p>
+            {confirmPasswordRemoval ? (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={removingPasswords} onClick={removeLegacyPasswords} className="rounded border border-amber-800 px-3 py-1 font-semibold disabled:opacity-50">Confirm removal</button>
+                <button type="button" disabled={removingPasswords} onClick={() => setConfirmPasswordRemoval(false)} className="rounded border border-slate-400 px-3 py-1">Cancel</button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setConfirmPasswordRemoval(true)} className="rounded border border-amber-800 px-3 py-1 font-semibold">Remove saved PDF passwords</button>
+            )}
+          </section>
+        )}
         {toast && (
           <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
             <span>{toast}</span>
@@ -622,12 +720,13 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               const entered = Object.fromEntries(
                 Object.entries(pdfPw).filter(([, v]) => v.trim())
               );
+              setPdfPw({});
               void handleRefreshAndReconcileMonth(entered);
             }}
           >
             <p className="font-semibold">
               {lockedPdfs.length} PDF(s) are password-protected (card statements are needed to match Credit Card
-              rows). Enter the password once — it is saved for this workspace and reused next time.
+              rows). Passwords are held only for this app session and must be re-entered after restart.
             </p>
             {lockedPdfs.map((fp, idx) => (
               <div key={fp} className="flex flex-wrap items-center gap-2">
@@ -650,7 +749,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               disabled={busy || !Object.values(pdfPw).some((v) => v.trim())}
               className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold disabled:opacity-50"
             >
-              Unlock, save password &amp; re-reconcile
+              Unlock &amp; re-reconcile
             </button>
           </form>
         )}
@@ -1000,12 +1099,14 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   focusVoucherId={selectedExp?.voucherId}
                   selectedExpense={selectedExp}
                   onLinkVoucher={(voucherId) => handleLinkVoucher(voucherId)}
+                  onConfirmReceipt={handleConfirmReceipt}
                   onUnlinkVoucher={handleUnlinkVoucher}
                   onActiveVoucherChange={setActiveVoucherId}
                   expenseCandidates={expenseCandidates}
                   onLinkSuggestion={handleLinkSuggestion}
                   onLinkGroup={handleLinkGroup}
                   onCorrectVoucher={handleCorrectVoucher}
+                  onRereadVoucher={handleRereadVoucher}
                 />
               </div>
             )}

@@ -10,19 +10,19 @@ from rwa_audit.parsers import bills_scanner
 from rwa_audit.parsers.bills_scanner import normalize_month_folder, scan_bills_folder
 from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, OcrResult, parse_receipt_lines
 
-# Real RapidOCR line output from two Sanvi phone-photo bills (Feb 2026 folder)
+# Synthetic receipt lines in the shape returned by OCR.
 SV_SERVICES_LINES = [
-    "S.V.SERVICES", "ADDRESS: NO 1 1st cross", "A Environment ,Water and Waste", "Channasandra New Layout,",
-    "Mob no: +91 8892570079,9900377329,", "Pan No:-EHCPS2767H", "GST NO:29EHCPS2767H1Z", "INVOICES", "To,",
-    "date:1/2/2026", "Sowparnika sanvi phase 1", "SI. No", "Description", "Qty", "Unit", "Amount", "Price", "1.",
-    "Operation & Maintenance of the STP, @ the", "1", "Lot", "42,000", "Apartments, month of January -2026",
-    "42,000", "Total Amount in Words:", "SAC CODE:998729", "Grand Total", "42,000", "E.&O.E",
+    "EXAMPLE SERVICES", "ADDRESS: NO 1 1st cross", "Water and Waste Services", "Sample Layout,",
+    "Mob no: +91 9999999999,", "INVOICES", "To,",
+    "date:1/2/2026", "Sample Apartments", "SI. No", "Description", "Qty", "Unit", "Amount", "Price", "1.",
+    "Operation & Maintenance of the STP, @ the", "1", "Lot", "43,000", "Apartments, month of January -2026",
+    "43,000", "Total Amount in Words:", "SAC CODE:998729", "Grand Total", "43,000", "E.&O.E",
 ]
 SK_SECURITY_LINES = [
-    "SK", "S.K. SECURITY SERVICES", "INVOICE", "To", "M/s. Sowparnika Sanvi.", "Bill No.", "SKS/RS/2026-1168",
+    "SK", "EXAMPLE SECURITY SERVICES", "INVOICE", "To", "M/s. Sample Apartments", "Bill No.", "SKS/TEST-001",
     "Date:30/01/2026", "Description: Providing Of security services for the Month of JAN-2026", "1", "Manager",
-    "34500", "31", "1", "34500", "Gross Total", "322823", "GST NO: 29CYRPS4837G1ZK",
-    "Total Payable : Three Lakh Twenty Two Thousand Eight Hundred and", "322823", "Twenty Three Only.",
+    "34500", "31", "1", "34500", "Gross Total", "323123",
+    "Total Payable : Three Lakh Twenty Three Thousand One Hundred and", "323123", "Twenty Three Only.",
 ]
 
 
@@ -38,20 +38,34 @@ def test_folder_name_with_explicit_year_wins_over_fy_rule():
 
 def test_parse_receipt_lines_extracts_total_date_vendor():
     sv = parse_receipt_lines(SV_SERVICES_LINES)
-    assert sv.amount_paise == 42_000_00
+    assert sv.amount_paise == 43_000_00
     assert sv.txn_date == "2026-02-01"
     assert "SERVICES" in sv.vendor.upper()
 
     sk = parse_receipt_lines(SK_SECURITY_LINES)
-    assert sk.amount_paise == 3_22_823_00  # Total Payable beats line items
+    assert sk.amount_paise == 3_23_123_00  # Total Payable beats line items
     assert sk.txn_date == "2026-01-30"
     assert "SECURITY" in sk.vendor.upper()
 
 
+def test_payment_screen_with_one_currency_amount_is_read():
+    assert parse_receipt_lines(["Paid to Mobile", "₹891.75", "Date 05/04/2026"]).amount_paise == 89175
+
+
+def test_quantity_total_does_not_override_single_payable_currency():
+    result = parse_receipt_lines(["Water delivery", "Total 55 loads", "₹97,050", "Phone 9999999999"])
+    assert result.amount_paise == 9705000
+
+
+def test_conflicting_total_candidates_are_left_unpriced():
+    result = parse_receipt_lines(["Handwritten receipt", "Total", "3,870", "23,17,600"])
+    assert result.amount_paise == 0
+
+
 def test_total_line_that_also_carries_a_date_still_yields_the_amount():
     """Regression: a date on the total line used to wipe out every number on it."""
-    res = parse_receipt_lines(["ACME PLUMBING WORKS", "Grand Total 42,000 Dt. 01/04/2026"])
-    assert res.amount_paise == 42_000_00
+    res = parse_receipt_lines(["ACME PLUMBING WORKS", "Grand Total 43,000 Dt. 01/04/2026"])
+    assert res.amount_paise == 43_000_00
     assert res.txn_date == "2026-04-01"
 
 
@@ -91,9 +105,9 @@ def _box(text, cx, cy, h=20.0):
 
 def test_amount_above_label_in_a_skewed_photo_is_found_by_geometry():
     """Regression: on a rotated photo the figure sits ABOVE 'Grand Total' and list order misses it."""
-    items = [_box("42,000", 775, 244), _box("Grand Total", 775, 324), _box("To", 421, 786)]
-    lines = ["Amouunut", "Grand Total", "To", "42,000"]  # scrambled reading order: nothing after the label
-    assert parse_receipt_lines(lines, items).amount_paise == 42_000_00
+    items = [_box("43,000", 775, 244), _box("Grand Total", 775, 324), _box("To", 421, 786)]
+    lines = ["Amouunut", "Grand Total", "To", "43,000"]  # scrambled reading order: nothing after the label
+    assert parse_receipt_lines(lines, items).amount_paise == 43_000_00
     # without geometry the same lines yield nothing - the fallback is what recovers it
     assert parse_receipt_lines(["Grand Total", "To"]).amount_paise == 0
 
@@ -102,7 +116,7 @@ def test_geometry_prefers_stronger_label_and_ignores_distant_numbers():
     items = [
         _box("Total", 100, 100), _box("1,000", 140, 100),            # weak label, near
         _box("Grand Total", 100, 400), _box("5,000", 140, 400),      # strong label, near
-        _box("Ph 9900377329", 100, 900),                              # far away: must not count
+        _box("Ph 9999999999", 100, 900),                              # far away: must not count
     ]
     assert parse_receipt_lines([i["t"] for i in items], items).amount_paise == 5_000_00
     # the figure is >3 text-heights away AND >2 lines later, so neither parser may claim it
@@ -119,16 +133,16 @@ def test_absurd_amounts_are_dropped_not_stored():
 def _seed(tmp_path: Path):
     conn = init_db(tmp_path / "ocr.db")
     conn.execute(
-        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Sanvi', 'FY 2025-26', ?)",
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Example', 'FY 2025-26', ?)",
         (str(tmp_path),),
     )
     soc_id = conn.execute("SELECT id FROM societies").fetchone()[0]
     # Feb 2026: NO bank statement at all; register rows only
     exp_rows = [
-        (37, "2026-02-01", "Surya Power", "Utilities", "Diesel", 3_639_600, "NEFT"),
-        (38, "2026-02-03", "SV Services", "Utilities", "STP Maintenance", 4_200_000, "NEFT"),
-        (39, "2026-02-07", "Amazon", "Administrative", "Notebook", 61_700, "Credit Card"),
-        (40, "2026-02-09", "Gowtham Lawyer", "Administrative", "Advance", 2_500_000, "NEFT"),
+        (37, "2026-02-01", "Example Power", "Utilities", "Diesel", 3_547_600, "NEFT"),
+        (38, "2026-02-03", "Example Services", "Utilities", "STP Maintenance", 4_300_000, "NEFT"),
+        (39, "2026-02-07", "Market Shop", "Administrative", "Notebook", 62_300, "Credit Card"),
+        (40, "2026-02-09", "Sample Counsel", "Administrative", "Advance", 2_600_000, "NEFT"),
     ]
     for rno, dt, vendor, cat, desc, amt, pm in exp_rows:
         conn.execute(
@@ -141,13 +155,13 @@ def _seed(tmp_path: Path):
         )
     vouchers = [
         # OCR'd photo: amount + vendor match -> link (row without bank debit)
-        ("photo_6057433085155937991_y.jpg", "IMAGE_OCR", 4_200_000, "S.V.SERVICES", "2026-02-01", "S.V.SERVICES Grand Total 42,000"),
-        # OCR'd Amazon invoice photo for the credit-card swipe
-        ("photo_6100141625767038584_y.jpg", "IMAGE_OCR", 61_700, "amazon.in", "2026-02-07", "amazon.in Tax Invoice Total 617.00"),
+        ("photo_002.jpg", "IMAGE_OCR", 4_300_000, "EXAMPLE SERVICES", "2026-02-01", "EXAMPLE SERVICES Grand Total 43,000"),
+        # OCR'd Market Shop invoice photo for the credit-card swipe
+        ("photo_003.jpg", "IMAGE_OCR", 62_300, "market shop", "2026-02-07", "market shop Tax Invoice Total 623.00"),
         # OCR'd photo with same amount as lawyer but unrelated vendor & far date -> must NOT link
-        ("photo_6125123062526054037_y.jpg", "IMAGE_OCR", 2_500_000, "Kaveri Traders", "2025-11-01", "Kaveri Traders Total 25000"),
+        ("photo_004.jpg", "IMAGE_OCR", 2_600_000, "Other Vendor", "2025-11-01", "Other Vendor Total 26000"),
         # Unread photo -> never linked
-        ("photo_6129626662153424136_y.jpg", "VISUAL_ONLY", 0, "", "", ""),
+        ("photo_005.jpg", "VISUAL_ONLY", 0, "", "", ""),
     ]
     for i, (fname, conf, amt, vendor, odate, raw) in enumerate(vouchers, 1):
         conn.execute(
@@ -181,10 +195,10 @@ def test_ocr_bills_vouch_register_rows_without_bank_statement(tmp_path: Path):
     conn, soc_id = _seed(tmp_path)
     reconcile_month(conn, soc_id, "2026-02")
     linked = _linked(conn, soc_id)
-    assert linked["SV Services"] == "photo_6057433085155937991_y.jpg"
-    assert linked["Amazon"] == "photo_6100141625767038584_y.jpg"
-    assert "Gowtham Lawyer" not in linked  # same amount, wrong vendor, far date -> human verifies
-    assert "Surya Power" not in linked
+    assert linked["Example Services"] == "photo_002.jpg"
+    assert linked["Market Shop"] == "photo_003.jpg"
+    assert "Sample Counsel" not in linked  # same amount, wrong vendor, far date -> human verifies
+    assert "Example Power" not in linked
 
     # Re-running reconciliation is idempotent (no duplicate bill-only rows)
     reconcile_month(conn, soc_id, "2026-02")
@@ -198,7 +212,7 @@ def test_ocr_bills_vouch_register_rows_without_bank_statement(tmp_path: Path):
 def test_renamed_folder_moves_existing_bills_and_ocr_is_cached(tmp_path: Path, monkeypatch):
     conn = init_db(tmp_path / "scan.db")
     conn.execute(
-        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Sanvi', 'FY 2026-27', ?)",
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Example', 'FY 2026-27', ?)",
         (str(tmp_path),),
     )
     soc_id = conn.execute("SELECT id FROM societies").fetchone()[0]
@@ -210,15 +224,15 @@ def test_renamed_folder_moves_existing_bills_and_ocr_is_cached(tmp_path: Path, m
 
     def fake_ocr(path):
         calls.append(path)
-        return OcrResult(raw_text="S.V.SERVICES Grand Total 42,000", amount_paise=4_200_000,
-                         txn_date="2026-02-01", vendor="S.V.SERVICES")
+        return OcrResult(raw_text="EXAMPLE SERVICES Grand Total 43,000", amount_paise=4_300_000,
+                         txn_date="2026-02-01", vendor="EXAMPLE SERVICES")
 
     monkeypatch.setattr(bills_scanner, "ocr_image", fake_ocr)
 
     res = scan_bills_folder(conn, soc_id, bills, fy_start_year=2026)
     assert res.images_ocred == 1
     row = conn.execute("SELECT month_key, ocr_confidence, ocr_amount_paise, ocr_vendor FROM vouchers").fetchone()
-    assert tuple(row) == ("2027-02", "IMAGE_OCR", 4_200_000, "S.V.SERVICES")
+    assert tuple(row) == ("2027-02", "IMAGE_OCR", 4_300_000, "EXAMPLE SERVICES")
 
     # User renames the folder with an explicit year -> same bill moves to Feb 2026, OCR not repeated
     (bills / "February").rename(bills / "February 2026")
@@ -242,7 +256,7 @@ def _open_workspace_with_one_photo(tmp_path: Path):
     (month_dir / "photo_001.jpg").write_bytes(b"\xff\xd8\xff\xe0testjpg")
     (ws / "Expense_tracker_2026.csv").write_text(
         "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By\n"
-        "2026-04-05,April,Q2,Utilities,Diesel,Generator Diesel,36396,NEFT,Surya Power,,\n",
+        "2026-04-05,April,Q2,Utilities,Diesel,Generator Diesel,35476,NEFT,Example Power,,\n",
         encoding="utf-8",
     )
     client = TestClient(create_app(data_dir=tmp_path / "appdata"))
@@ -260,16 +274,16 @@ def test_manual_correction_is_stored_locked_and_survives_a_rescan(tmp_path: Path
     client, soc_id, vid = _open_workspace_with_one_photo(tmp_path)
 
     r = client.patch(f"/workspaces/{soc_id}/vouchers/{vid}",
-                     json={"amount_inr": "36,396", "vendor": "Surya Power", "date": "2026-04-05"})
+                     json={"amount_inr": "35,476", "vendor": "Example Power", "date": "2026-04-05"})
     assert r.status_code == 200, r.text
     got = r.json()["voucher"]
     assert (got["ocr_amount_paise"], got["ocr_vendor"], got["ocr_date"], got["ocr_confidence"]) == (
-        36_396_00, "Surya Power", "2026-04-05", "MANUAL")
+        35_476_00, "Example Power", "2026-04-05", "MANUAL")
 
     # Re-importing re-scans the folder: the human-entered values must not be clobbered
     assert client.post(f"/workspaces/{soc_id}/import", json={}).status_code == 200
     v = client.get(f"/workspaces/{soc_id}/months/2026-04").json()["vouchers"][0]
-    assert (v["ocr_amount_paise"], v["ocr_vendor"], v["ocr_confidence"]) == (36_396_00, "Surya Power", "MANUAL")
+    assert (v["ocr_amount_paise"], v["ocr_vendor"], v["ocr_confidence"]) == (35_476_00, "Example Power", "MANUAL")
 
 
 def test_manual_correction_rejects_bad_input_and_unknown_vouchers(tmp_path: Path):
@@ -296,47 +310,101 @@ def test_health_reports_whether_ocr_is_installed(tmp_path: Path):
     assert body["ocr"] == ("installed" if ocr_installed() else "missing")
 
 
-def test_pdf_password_is_saved_once_unlocked_and_reused(tmp_path: Path, monkeypatch):
-    from rwa_audit.parsers import bills_scanner
+def test_pdf_password_is_session_only_and_reused_until_restart(tmp_path: Path, caplog):
+    from fastapi.testclient import TestClient
+    from pdf_fixture import TEST_PDF_PASSWORD, create_protected_statement
+    from rwa_audit.api.app import create_app
 
     client, soc_id, _vid = _open_workspace_with_one_photo(tmp_path)
     month_dir = tmp_path / "ws" / "All Bills" / "April"
-    (month_dir / "card_a.pdf").write_bytes(b"%PDF-1.4 a")
-    (month_dir / "card_b.pdf").write_bytes(b"%PDF-1.4 b")
-
-    def fake_hints(path, password=None):
-        if password != "secret":
-            return {"password_required": True, "is_cc_statement": False, "raw_text": ""}
-        return {"password_required": False, "is_cc_statement": False, "raw_text": "unlocked text",
-                "invoice_no": "", "amount_paise": 0, "vendor": "", "txn_date": ""}
-
-    monkeypatch.setattr(bills_scanner, "extract_pdf_hints", fake_hints)
+    protected = month_dir / "card_a.pdf"
+    create_protected_statement(protected)
     url = f"/workspaces/{soc_id}/import"
 
     first = client.post(url, json={}).json()
-    assert len(first["password_required_files"]) == 2
+    assert len(first["password_required_files"]) == 1
 
-    wrong = client.post(url, json={"pdf_passwords": {str(month_dir / "card_a.pdf"): "nope"}}).json()
-    assert len(wrong["password_required_files"]) == 2  # a wrong password is not saved
+    wrong = client.post(url, json={"pdf_passwords": {str(protected): "wrong-fixture-password"}}).json()
+    assert len(wrong["password_required_files"]) == 1
 
-    ok = client.post(url, json={"pdf_passwords": {str(month_dir / "card_a.pdf"): "secret"}}).json()
-    assert ok["password_required_files"] == []  # card_b shares the same password
+    ok = client.post(url, json={"pdf_passwords": {str(protected): TEST_PDF_PASSWORD}}).json()
+    assert ok["password_required_files"] == []
+    assert client.post(url, json={}).json()["password_required_files"] == []
 
-    again = client.post(url, json={}).json()  # nothing typed: the saved password is reused
-    assert again["password_required_files"] == []
+    db_path = tmp_path / "appdata" / "rwa_audit.db"
+    db = init_db(db_path)
+    assert db.execute("SELECT COUNT(*) FROM pdf_passwords WHERE society_id = ?", (soc_id,)).fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM credit_card_items WHERE society_id = ?", (soc_id,)).fetchone()[0] == 1
+    db.close()
+    assert TEST_PDF_PASSWORD.encode() not in db_path.read_bytes()
+    assert TEST_PDF_PASSWORD not in caplog.text
+    restarted = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    assert len(restarted.post(url, json={}).json()["password_required_files"]) == 1
+
+
+def test_reread_unlocked_pdf_uses_session_password_and_requires_it_after_restart(tmp_path: Path, monkeypatch):
+    import pdfplumber
+    from fastapi.testclient import TestClient
+    from pdfminer.pdfdocument import PDFPasswordIncorrect
+    from pdfplumber.utils.exceptions import PdfminerException
+    from pdf_fixture import TEST_PDF_PASSWORD, create_protected_statement
+    from rwa_audit.api.app import create_app
+    from rwa_audit.parsers.ocr import OcrResult
+
+    client, society, _ = _open_workspace_with_one_photo(tmp_path)
+    protected = tmp_path / "ws" / "All Bills" / "April" / "card.pdf"
+    create_protected_statement(protected)
+    assert client.post(f"/workspaces/{society}/import", json={
+        "pdf_passwords": {str(protected): TEST_PDF_PASSWORD}
+    }).status_code == 200
+    vouchers = client.get(f"/workspaces/{society}/months/2026-04").json()["vouchers"]
+    voucher = next(v for v in vouchers if v["file_name"] == "card.pdf")
+    monkeypatch.setattr("rwa_audit.api.app.ocr_available", lambda: True)
+
+    def read_pdf(path, password=None, *, raise_on_error=False):
+        try:
+            with pdfplumber.open(path, password=password or "") as pdf:
+                assert len(pdf.pages) == 1
+        except (PDFPasswordIncorrect, PdfminerException):
+            return None
+        return OcrResult(raw_text="Total 42", amount_paise=4200)
+
+    monkeypatch.setattr("rwa_audit.api.app.ocr_pdf_first_page", read_pdf)
+    url = f"/workspaces/{society}/vouchers/{voucher['id']}/reread"
+    assert client.post(url).json()["outcome"] == "updated"
+    restarted = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    assert restarted.post(url).status_code == 423
+
+
+def test_reread_reports_pdf_damaged_after_import(tmp_path: Path, monkeypatch):
+    from pdf_fixture import TEST_PDF_PASSWORD, create_protected_statement
+
+    client, society, _ = _open_workspace_with_one_photo(tmp_path)
+    protected = tmp_path / "ws" / "All Bills" / "April" / "card.pdf"
+    create_protected_statement(protected)
+    assert client.post(f"/workspaces/{society}/import", json={
+        "pdf_passwords": {str(protected): TEST_PDF_PASSWORD}
+    }).status_code == 200
+    vouchers = client.get(f"/workspaces/{society}/months/2026-04").json()["vouchers"]
+    voucher = next(v for v in vouchers if v["file_name"] == "card.pdf")
+    protected.write_bytes(b"damaged synthetic PDF")
+    monkeypatch.setattr("rwa_audit.api.app.ocr_available", lambda: True)
+    response = client.post(f"/workspaces/{society}/vouchers/{voucher['id']}/reread")
+    assert response.status_code == 422
+    assert "damaged or unsupported" in response.json()["detail"].lower()
 
 
 def test_one_bill_can_vouch_two_expenses_paid_in_two_bank_debits(tmp_path: Path):
     client, soc_id, vid = _open_workspace_with_one_photo(tmp_path)
     (tmp_path / "ws" / "Expense_tracker_2026.csv").write_text(
         "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By\n"
-        "2026-04-02,April,Q1,Security,CCTV,Advance for camera,10000,NEFT,AS Security Solution,,\n"
-        "2026-04-05,April,Q1,Security,CCTV,Payment for CCTV,26500,NEFT,AS Security Solution,,\n",
+        "2026-04-02,April,Q1,Security,CCTV,Advance for camera,10000,NEFT,Example Security Service,,\n"
+        "2026-04-05,April,Q1,Security,CCTV,Payment for CCTV,26500,NEFT,Example Security Service,,\n",
         encoding="utf-8",
     )
     assert client.post(f"/workspaces/{soc_id}/import", json={}).status_code == 200
     detail = client.get(f"/workspaces/{soc_id}/months/2026-04").json()
-    exps = [e for e in detail["unmatched_expenses"] if e["vendor_name"] == "AS Security Solution"]
+    exps = [e for e in detail["unmatched_expenses"] if e["vendor_name"] == "Example Security Service"]
     assert len(exps) == 2
     for e in exps:
         r = client.post(f"/workspaces/{soc_id}/overrides", json={

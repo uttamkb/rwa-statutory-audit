@@ -25,7 +25,7 @@ export function allocationLabel(voucher: AllocationInput, fmt: (paise: number) =
   const linkedPaise = Math.max(0, voucher.linked_paise || 0);
   const totalPaise = Math.max(0, voucher.ocr_amount_paise || 0);
   if (allocation.status === "unlinked") return "Not linked";
-  if (allocation.status === "complete") return "Vouched";
+  if (allocation.status === "complete") return totalPaise === 0 ? "Linked · total unknown" : "Fully allocated";
   if (allocation.status === "over") return `Over-linked by ${fmt(linkedPaise - totalPaise)}`;
   return `Partly linked · ${fmt(linkedPaise)} of ${fmt(totalPaise)} (${fmt(allocation.remainingPaise)} remaining)`;
 }

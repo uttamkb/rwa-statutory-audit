@@ -33,7 +33,7 @@ function makeMonthDetail(overrides: Record<string, any> = {}) {
         id: 1,
         bank_name: "ICICI Bank",
         fund_type: "OPERATING",
-        account_no: "743001000469",
+        account_no: "100000000002",
         balance_verified: 1,
         month_debits_paise: 10_000_000,
         month_credits_paise: 12_000_000,
@@ -42,7 +42,7 @@ function makeMonthDetail(overrides: Record<string, any> = {}) {
         id: 2,
         bank_name: "ICICI Bank",
         fund_type: "CORPUS",
-        account_no: "743001000468",
+        account_no: "100000000001",
         balance_verified: 1,
         month_debits_paise: 0,
         month_credits_paise: 5_000_000,
@@ -57,6 +57,7 @@ function makeMonthDetail(overrides: Record<string, any> = {}) {
         status: "MATCHED",
         notes: "",
         voucher_id: null,
+        receipt_review_status: "unlinked",
         voucher_code: null,
         voucher_file_name: null,
         bank_txn_id: 501,
@@ -81,6 +82,7 @@ function makeMonthDetail(overrides: Record<string, any> = {}) {
         status: "MATCHED",
         notes: "",
         voucher_id: 10,
+        receipt_review_status: "suggested",
         voucher_code: "VCH-2026-04-001",
         voucher_file_name: "bescom.jpg",
         voucher_ocr_amount_paise: 10_000_000,
@@ -151,6 +153,7 @@ function makeMonthDetail(overrides: Record<string, any> = {}) {
 function setupApi(detailProvider: () => any) {
   const api = new AuditApiClient("http://127.0.0.1:8000");
   vi.spyOn(api, "health").mockResolvedValue({ status: "ok", version: "1.0.0", ocr: "installed" });
+  vi.spyOn(api, "getLegacyPdfPasswords").mockResolvedValue({ legacy_count: 0 });
   vi.spyOn(api, "listMonths").mockResolvedValue({
     months: [
       {
@@ -174,6 +177,45 @@ function setupApi(detailProvider: () => any) {
 }
 
 describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tabs", () => {
+  it("warns about legacy passwords and removes them only after confirmation", async () => {
+    const api = Object.assign(setupApi(() => makeMonthDetail()), {
+      getLegacyPdfPasswords: vi.fn().mockResolvedValue({ legacy_count: 2 }),
+      removeLegacyPdfPasswords: vi.fn().mockResolvedValue({ removed: 2 }),
+    });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    expect(await screen.findByText(/older backups may still contain/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove saved PDF passwords" }));
+    expect(api.removeLegacyPdfPasswords).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm removal" }));
+    await waitFor(() => expect(api.removeLegacyPdfPasswords).toHaveBeenCalledWith(1));
+    expect(screen.queryByText(/older backups may still contain/i)).toBeNull();
+  });
+
+  it("shows a re-read failure without an unhandled rejection", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    vi.spyOn(api, "rereadVoucher").mockRejectedValue(new Error("OCR could not read this file"));
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Re-read OCR/i }));
+    expect(await screen.findByText("OCR could not read this file")).toBeTruthy();
+  });
+
+  it("restores an unlinked suggestion without confirming it", async () => {
+    const detail = makeMonthDetail();
+    detail.matched[1].receipt_review_status = "suggested";
+    const api = setupApi(() => detail);
+    vi.spyOn(api, "unlinkVoucher").mockResolvedValue({ status: "unlinked" });
+    const save = vi.mocked(api.saveOverride);
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Unlink receipt VCH-2026-04-001/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ target_id: 202, linked_id: 10, verify_receipt: false })
+    ));
+  });
+
   it("shows the Verified ₹0.00 summary label when Bank tie-out collapses and persists pane split presets", async () => {
     const api = setupApi(() => makeMonthDetail());
     render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);

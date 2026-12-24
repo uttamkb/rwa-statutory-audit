@@ -22,7 +22,7 @@ Screenshots are from the app running with the current workspace. Account identif
 Keep the files for one society and financial year together:
 
 ```text
-Sanvi_FY26_27/
+Example_RWA_FY26_27/
 ├── statements/       Bank statement PDFs, CSVs, or Excel files
 ├── register/         Expense Tracker (.xlsx or .csv)
 ├── All Bills/        Receipt photos and PDFs inside month folders
@@ -44,6 +44,8 @@ After import, check the result:
 
 - **Verified ₹0.00** means each imported bank statement's running-balance arithmetic ties out. It does **not** mean every expense or receipt has been audited.
 - If a password-protected PDF is found, enter its password in the **Action Required** area and choose **Unlock & Re-Scan PDFs**. You can also continue and review the other records.
+- New PDF passwords stay in memory only for the current app session; you must enter them again after restarting. The receipt inspector can also prompt for a password to preview a PDF locally.
+- Older versions may have stored PDF passwords in plaintext. If the workbench reports saved passwords, you can explicitly remove the records for that audit. New Drive database backups omit them, but older local databases and backups may still contain them; removing records does not securely erase those copies.
 - Click **Open Monthly Audit Workbench** to continue. Later, choose **Resume Audit** under **Resume Recent Society Audit**.
 
 ## 3. Use **3. Monthly Audit** to review a month
@@ -64,7 +66,7 @@ For example, the January screenshot shows **1 control**. Open **Audit Controls**
 
 - **Unrecorded Bank Debits:** A bank debit has no matching tracker entry. Click **Resolve** to link an existing register row, mark a non-expense/internal transfer, or acknowledge the item for Treasurer entry. Add the requested audit note before saving.
 - **Unmatched Register:** A tracker entry has no matching bank debit in this month. Cash or credit-card expenses and month-end timing can explain some entries; review them rather than assuming they are errors.
-- **Matched & Vouching:** The bank debit has been matched to a tracker entry. This is separate from attaching the receipt: **Verify Receipt Manually** means no bill was confidently linked.
+- **Matched & Vouching:** The bank debit has been matched to a tracker entry. Receipt review is separate: **Suggested · Needs review** is an automatic link, **Verified** means a person confirmed that expense and receipt, and an unlinked expense still needs a receipt.
 - **Credit Card, Cash & TDS:** Review the card-payment/swipe, petty-cash, and TDS summaries.
 - **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, or missing receipts.
 
@@ -78,7 +80,11 @@ The bill step is manual when the app has not found a confident match. It does no
 2. Click **Attach Bill** on the expense you are checking. The row becomes **Selected** and the Receipt Gallery opens beside it.
 3. Use **Unlinked** to hide bills already attached elsewhere. In **Find bill...**, search a filename, invoice number, voucher code, or the amount read by OCR. An OCR amount is a search hint, not proof that the receipt belongs to this expense.
 4. Inspect the preview. Use **← / →** or the arrow buttons to browse, and zoom or rotate images if needed. **All** shows linked and unlinked bills.
-5. Once you have verified the bill, click **Link to [expense]**. Nothing is linked just by browsing. If you linked the wrong bill, use **Unlink** on that row.
+5. If the suggested bill is correct, select the expense, inspect the bill, then choose **Confirm receipt**. Otherwise choose the correct bill and click **Link to [expense]**, or use **Unlink**. Browsing alone does not confirm a link.
+
+OCR amounts are estimates. Use **Re-read OCR** to retry a receipt explicitly, or enter the printed amount, vendor, and date manually. A manual correction does not confirm the receipt link. If OCR is unavailable or the amount is uncertain, inspect the original and enter the details yourself.
+
+One receipt can cover multiple payments. Review each expense separately: confirming or unlinking one does not verify the others. A fully allocated receipt is not necessarily verified. The export remains available with pending receipt reviews disclosed.
 
 ![Matched expenses beside the receipt gallery, with manual linking controls](user-guide-screenshots/03-match-and-link.png)
 
@@ -119,5 +125,5 @@ For a General Body Meeting, choose **Generate AGM insights** in the same screen.
 - Review every **Unrecorded Bank Debit** and decide whether to enter, resolve, or document it.
 - Read every **Audit Control** finding and gather approval or committee evidence where needed.
 - Review **Unmatched Register** entries; not all unmatched entries are bank-payment errors.
-- Attach or manually verify receipts for expenses that still say **Verify Receipt Manually**.
+- Inspect and confirm suggested receipts, and attach receipts to unlinked expenses. Review each payment separately when a receipt is shared.
 - Include the Excel pack, Management-Letter Report, and the original source bills requested by your auditor.
