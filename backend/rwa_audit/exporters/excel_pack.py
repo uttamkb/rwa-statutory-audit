@@ -8,7 +8,10 @@ import sqlite3
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from rwa_audit.branding import COPYRIGHT_LINE
+from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.period_balances import included_period_balances
+from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import from_paise
 
 _HEADER_FILL = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
@@ -42,6 +45,7 @@ def export_excel_audit_pack(
     society_id: int,
     months: list[str],
     out_path: Path,
+    draft: bool = False,
 ) -> Path:
     """Export the 8-tab Statutory Audit Pack Excel workbook."""
     out_path = Path(out_path)
@@ -93,6 +97,8 @@ def export_excel_audit_pack(
         ])
         for col_i in (4, 5, 6, 7):
             ws1.cell(row=ws1.max_row, column=col_i).number_format = _INR_FMT
+    ws1.append([])
+    ws1.append([COPYRIGHT_LINE])
     _auto_widths(ws1)
 
     # Tab 2: Bank-to-Book Ledger
@@ -338,5 +344,125 @@ def export_excel_audit_pack(
         ws8.cell(row=ws8.max_row, column=5).number_format = _INR_FMT
     _auto_widths(ws8)
 
+    _add_statement_sheets(wb, conn, society_id, months, draft)
+
     wb.save(out_path)
     return out_path
+
+
+def _money_row(ws, label, paise, bold=False):
+    ws.append([label, float(from_paise(paise))])
+    ws.cell(row=ws.max_row, column=2).number_format = _INR_FMT
+    if bold:
+        ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
+        ws.cell(row=ws.max_row, column=2).font = Font(bold=True)
+
+
+_NEW_SHEETS = ("Receipts & Payments", "Income & Expenditure", "Sign-off")
+
+
+def _statement_warnings(st: dict) -> list[str]:
+    notes = []
+    if st["gap_months"]:
+        notes.append(f"WARNING: months not selected but between the selected months: {', '.join(st['gap_months'])}. Their cash movement is inside the difference.")
+    if st["incomplete_accounts"]:
+        notes.append(f"WARNING: no balance history for account(s) {', '.join(st['incomplete_accounts'])}; their balance is counted as ₹0.")
+    return notes
+
+
+def _add_statement_sheets(wb, conn, society_id: int, months: list[str], draft: bool = False) -> None:
+    st = build_statements(conn, society_id, months)
+    facts = signoff_facts(conn, society_id, months)
+
+    rp = wb.create_sheet("Receipts & Payments")
+    rp["A1"] = f"Receipts & Payments — {facts['society']} ({facts['financial_year']})"
+    rp["A1"].font = _TITLE_FONT
+    rp.append([st["basis"]])
+    rp.append([])
+    rp.append(["Particulars", "Amount (₹)"])
+    _style_headers(rp, 4, 2)
+    _money_row(rp, "Opening bank balance (all accounts)", st["opening_total_paise"], bold=True)
+    rp.append(["RECEIPTS"])
+    for r in st["receipts"]:
+        _money_row(rp, f"  {r['category'].replace('_', ' ').title()}", r["amount_paise"])
+    _money_row(rp, "Total receipts", st["total_receipts_paise"], bold=True)
+    rp.append(["PAYMENTS (per expense register)"])
+    for p in st["payments"]:
+        _money_row(rp, f"  {p['category']}", p["amount_paise"])
+    _money_row(rp, "Total payments", st["total_payments_paise"], bold=True)
+    _money_row(rp, "Reconciling difference = closing − (opening + receipts − payments)", st["reconciling_difference_paise"])
+    rp.append(["  Positive: bank holds more than the register explains. Negative: bank paid out more. Causes: bank debits missing from the register (see 'Unrecorded Bank Outflows'), fixed-deposit movements, card/petty-cash timing, months left out of the selection."])
+    for note in _statement_warnings(st):
+        rp.append([note])
+        rp.cell(row=rp.max_row, column=1).font = Font(bold=True, color="C00000")
+    _money_row(rp, "Closing bank balance (all accounts)", st["closing_total_paise"], bold=True)
+    for a in st["accounts"]:
+        rp.append([
+            f"  {a['fund_type']} {a['account_no']} closing",
+            float(from_paise(a["closing_paise"])) if a["closing_paise"] is not None else None,
+        ])
+        rp.cell(row=rp.max_row, column=2).number_format = _INR_FMT
+    _auto_widths(rp)
+
+    ie = wb.create_sheet("Income & Expenditure")
+    ie["A1"] = f"Income & Expenditure — {facts['society']} ({facts['financial_year']})"
+    ie["A1"].font = _TITLE_FONT
+    ie.append([st["basis"]])
+    ie.append([])
+    ie.append(["Particulars", "Amount (₹)"])
+    _style_headers(ie, 4, 2)
+    ie.append(["INCOME"])
+    for r in st["income"]:
+        _money_row(ie, f"  {r['category'].replace('_', ' ').title()}", r["amount_paise"])
+    _money_row(ie, "Total income", st["total_income_paise"], bold=True)
+    ie.append(["EXPENDITURE"])
+    for p in st["payments"]:
+        _money_row(ie, f"  {p['category']}", p["amount_paise"])
+    _money_row(ie, "Total expenditure", st["total_payments_paise"], bold=True)
+    _money_row(ie, "Surplus / (deficit) for the period", st["surplus_paise"], bold=True)
+    if st["non_income_receipts"]:
+        ie.append([])
+        ie.append(["Received but NOT income (shown on Receipts & Payments only)"])
+        for r in st["non_income_receipts"]:
+            _money_row(ie, f"  {r['category'].replace('_', ' ').title()}", r["amount_paise"])
+    _auto_widths(ie)
+
+    so = wb.create_sheet("Sign-off")
+    title = so.cell(row=1, column=1)
+    title.value = f"Sign-off — {facts['society']} ({facts['financial_year']})"
+    title.font = _TITLE_FONT
+    so.append(["Months covered", ", ".join(facts["months"])])
+    so.append(["Generated on", facts["generated_on"]])
+    so.append(["Bills linked", f"{facts['bills_linked']} of {facts['bills_total']}"])
+    f = facts["open_findings"]
+    so.append(["Open findings", f"High {f.get('High', 0)} · Medium {f.get('Medium', 0)} · Low {f.get('Low', 0)}"])
+    so.append(["Statement figures fingerprint (SHA-256)", st["fingerprint"]])
+    so.append([])
+    for role, verb in SIGNATORIES:
+        so.append([role, f"{verb}: ______________________  Date: ____________"])
+        if role == "Statutory Auditor":
+            so.append(["", "Membership No: ______________  Firm: ______________________"])
+            so.append(["", "Remarks: ______________________________________________"])
+        so.append([])
+    so.append([COPYRIGHT_LINE])
+    _auto_widths(so)
+
+    if draft:
+        # New sheets take the banner as a first row. The original eight keep their cell layout
+        # (downstream tools read fixed cells), so they get it beside row 1 and on the title.
+        for sheet in wb.worksheets:
+            sheet.sheet_properties.tabColor = "C00000"
+            sheet.oddHeader.center.text = "DRAFT — UNLICENSED COPY"
+            if sheet.title in _NEW_SHEETS:
+                frozen = sheet.freeze_panes
+                sheet.insert_rows(1)
+                sheet["A1"] = DRAFT_BANNER
+                sheet["A1"].font = Font(bold=True, color="C00000", size=12)
+                if frozen:
+                    stem = frozen.rstrip("0123456789")
+                    sheet.freeze_panes = f"{stem}{int(frozen[len(stem):]) + 1}"
+            else:
+                cell = sheet.cell(row=1, column=sheet.max_column + 1, value=DRAFT_BANNER)
+                cell.font = Font(bold=True, color="C00000", size=12)
+        summary = wb["Executive Summary & Tie-Out"]
+        summary["A1"] = f"DRAFT — UNLICENSED COPY · {summary['A1'].value}"

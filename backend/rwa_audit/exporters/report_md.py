@@ -6,6 +6,9 @@ from pathlib import Path
 import sqlite3
 
 from rwa_audit.exporters.period_balances import included_period_balances
+from rwa_audit.branding import COPYRIGHT_LINE
+from rwa_audit.licensing import DRAFT_BANNER
+from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import format_inr
 
 
@@ -14,6 +17,7 @@ def export_markdown_report(
     society_id: int,
     months: list[str],
     out_path: Path,
+    draft: bool = False,
 ) -> Path:
     """Generate Statutory_Audit_Report_<FY>.md management letter."""
     out_path = Path(out_path)
@@ -100,7 +104,7 @@ def export_markdown_report(
     matched_cnt = int(tot["cnt"]) - int(unrec["cnt"])
     match_pct = (matched_cnt / tot["cnt"] * 100.0) if tot["cnt"] else 100.0
 
-    lines = [
+    lines = ([f"> {DRAFT_BANNER}", ""] if draft else []) + [
         f"# Statutory Expense Audit Report — {soc_name} ({fy})",
         "",
         f"**Period Covered:** {', '.join(months)}",
@@ -166,6 +170,63 @@ def export_markdown_report(
         "5. Hand over the organized **Voucher Index** and monthly receipt folders to the statutory auditor for physical/visual vouching.",
         "",
     ])
+    lines.extend(_statement_sections(conn, society_id, months))
+    lines.extend([
+        "---",
+        COPYRIGHT_LINE,
+    ])
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
     return out_path
+
+
+def _statement_sections(conn: sqlite3.Connection, society_id: int, months: list[str]) -> list[str]:
+    st = build_statements(conn, society_id, months)
+    facts = signoff_facts(conn, society_id, months)
+    names = lambda c: c.replace("_", " ").title()  # noqa: E731
+    lines = ["## Receipts & Payments", "", f"*{st['basis']}*", "", "| Particulars | Amount |", "|---|---:|"]
+    lines.append(f"| **Opening bank balance** | {format_inr(st['opening_total_paise'])} |")
+    for r in st["receipts"]:
+        lines.append(f"| Receipt: {names(r['category'])} | {format_inr(r['amount_paise'])} |")
+    lines.append(f"| **Total receipts** | {format_inr(st['total_receipts_paise'])} |")
+    for p in st["payments"]:
+        lines.append(f"| Payment: {p['category']} | {format_inr(p['amount_paise'])} |")
+    lines.append(f"| **Total payments** | {format_inr(st['total_payments_paise'])} |")
+    lines.append(f"| Reconciling difference = closing − (opening + receipts − payments) | {format_inr(st['reconciling_difference_paise'])} |")
+    lines.append(f"| **Closing bank balance** | {format_inr(st['closing_total_paise'])} |")
+    lines += ["", "*Positive: the bank holds more than the register explains; negative: the bank paid out more. "
+              "Causes: bank debits missing from the register, fixed-deposit movements, card/petty-cash timing, months left out of the selection.*"]
+    if st["gap_months"]:
+        lines.append(f"\n**WARNING:** months not selected but between the selected months: {', '.join(st['gap_months'])}.")
+    if st["incomplete_accounts"]:
+        lines.append(f"\n**WARNING:** no balance history for account(s) {', '.join(st['incomplete_accounts'])}; counted as ₹0.")
+    lines += ["", "## Income & Expenditure", "", "| Particulars | Amount |", "|---|---:|"]
+    for r in st["income"]:
+        lines.append(f"| Income: {names(r['category'])} | {format_inr(r['amount_paise'])} |")
+    lines.append(f"| **Total income** | {format_inr(st['total_income_paise'])} |")
+    for p in st["payments"]:
+        lines.append(f"| Expenditure: {p['category']} | {format_inr(p['amount_paise'])} |")
+    lines.append(f"| **Total expenditure** | {format_inr(st['total_payments_paise'])} |")
+    lines.append(f"| **Surplus / (deficit)** | {format_inr(st['surplus_paise'])} |")
+    if st["non_income_receipts"]:
+        lines.append("")
+        lines.append("Received but **not income** (corpus contributions, refunds): " + "; ".join(
+            f"{names(r['category'])} {format_inr(r['amount_paise'])}" for r in st["non_income_receipts"]
+        ))
+    f = facts["open_findings"]
+    lines += [
+        "",
+        "## Sign-off",
+        "",
+        f"- Bills linked: {facts['bills_linked']} of {facts['bills_total']}",
+        f"- Open findings: High {f.get('High', 0)} · Medium {f.get('Medium', 0)} · Low {f.get('Low', 0)}",
+        f"- Generated on: {facts['generated_on']}",
+        f"- Statement figures fingerprint (SHA-256): `{st['fingerprint']}`",
+        "",
+        "| Role | Name | Signature | Date |",
+        "|---|---|---|---|",
+    ]
+    for role, verb in SIGNATORIES:
+        lines.append(f"| {role} ({verb}) | | | |")
+    lines += ["", "Statutory Auditor — Membership No: ____________  Firm: ______________________", ""]
+    return lines

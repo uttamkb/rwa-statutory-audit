@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import calendar
+import re
 from datetime import date as _date
 from pathlib import Path
 import sqlite3
 import threading
 from typing import Any, Callable
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from rwa_audit import __version__
+from rwa_audit.branding import COPYRIGHT_LINE, OWNER_NAME, PRODUCT_NAME, SUPPORT_EMAIL
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import remediation_for, run_rwa_controls
+from rwa_audit.engine.income import CATEGORIES as INCOME_CATEGORIES, income_rows, set_income_category
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
 from rwa_audit.expenses.logger import (
@@ -39,7 +42,9 @@ from rwa_audit.exporters.agm_budget import (
 )
 from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
+from rwa_audit.exporters.statements import build_statements
 from rwa_audit.fiscal_year import FiscalYear
+from rwa_audit.licensing import canonical_fy, verify_licence
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_installed
 from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
@@ -236,6 +241,14 @@ def _ensure_workspace_folders(ws_dir: Path, fiscal_year: FiscalYear) -> list[str
     return created
 
 
+class LicenceRequest(BaseModel):
+    key: str
+
+
+class IncomeCategoryRequest(BaseModel):
+    category: str
+
+
 def create_app(
     data_dir: Path | None = None,
     static_dir: Path | None = None,
@@ -348,6 +361,142 @@ def create_app(
     @app.get("/health")
     def health():
         return {"status": "ok", "version": __version__, "ocr": "installed" if ocr_installed() else "missing"}
+
+    def _months_param(soc: sqlite3.Row, months: str | None) -> list[str]:
+        """Comma-separated month keys; blank means every in-scope month that has bank rows."""
+        fiscal_year = _fiscal_year_for(soc)
+        keys = sorted({m.strip() for m in (months or "").split(",") if m.strip()})
+        if keys:
+            for mk in keys:
+                if not re.fullmatch(r"\d{4}-\d{2}", mk):
+                    raise HTTPException(status_code=400, detail=f"{mk!r} is not a valid month key (use YYYY-MM).")
+                _require_in_scope_month(soc, mk)
+            return keys
+        return [
+            r[0]
+            for r in conn.execute(
+                """
+                SELECT DISTINCT bt.month_key FROM bank_transactions bt
+                JOIN bank_accounts ba ON ba.id = bt.account_id
+                WHERE ba.society_id = ? ORDER BY bt.month_key
+                """,
+                (soc["id"],),
+            )
+            if fiscal_year.contains_month(r[0])
+        ]
+
+    recon_seen: dict[tuple[int, str], tuple] = {}
+
+    def _ensure_reconciled(society_id: int, keys: list[str]) -> None:
+        """Transfers and reversals are only tagged by reconciliation, so run it for fresh months."""
+        for mk in keys:
+            sig = conn.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.account_id
+                    WHERE ba.society_id = ?1 AND bt.month_key = ?2),
+                  (SELECT COUNT(*) FROM expense_entries WHERE society_id = ?1 AND month_key = ?2),
+                  (SELECT COUNT(*) FROM reconciliation_matches WHERE society_id = ?1 AND month_key = ?2),
+                  (SELECT COALESCE(MAX(id), 0) FROM monthly_overrides WHERE society_id = ?1 AND month_key = ?2)
+                """,
+                (society_id, mk),
+            ).fetchone()
+            has_rec = conn.execute(
+                "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
+                (society_id, mk),
+            ).fetchone()
+            if has_rec is None and recon_seen.get((society_id, mk)) != tuple(sig):
+                reconcile_month(conn, society_id, mk)
+                after = conn.execute(
+                    """
+                    SELECT
+                      (SELECT COUNT(*) FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.account_id
+                        WHERE ba.society_id = ?1 AND bt.month_key = ?2),
+                      (SELECT COUNT(*) FROM expense_entries WHERE society_id = ?1 AND month_key = ?2),
+                      (SELECT COUNT(*) FROM reconciliation_matches WHERE society_id = ?1 AND month_key = ?2),
+                      (SELECT COALESCE(MAX(id), 0) FROM monthly_overrides WHERE society_id = ?1 AND month_key = ?2)
+                    """,
+                    (society_id, mk),
+                ).fetchone()
+                recon_seen[(society_id, mk)] = tuple(after)
+
+    @app.get("/workspaces/{society_id}/income")
+    def get_income(society_id: int, months: str | None = Query(default=None)):
+        with db_lock:
+            soc = _get_society(society_id)
+            keys = _months_param(soc, months)
+            _ensure_reconciled(society_id, keys)
+            return {
+                "rows": income_rows(conn, society_id, keys),
+                "categories": list(INCOME_CATEGORIES),
+            }
+
+    @app.get("/workspaces/{society_id}/statements")
+    def get_statements(society_id: int, months: str | None = Query(default=None)):
+        with db_lock:
+            soc = _get_society(society_id)
+            keys = _months_param(soc, months)
+            _ensure_reconciled(society_id, keys)
+            return build_statements(conn, society_id, keys)
+
+    @app.put("/workspaces/{society_id}/income/{txn_id}")
+    def put_income_category(society_id: int, txn_id: int, req: IncomeCategoryRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            row = conn.execute(
+                "SELECT month_key FROM bank_transactions WHERE id = ?", (txn_id,)
+            ).fetchone()
+            if row is not None:
+                _require_in_scope_month(soc, row["month_key"])
+            try:
+                set_income_category(conn, society_id, txn_id, req.category)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
+            return {"txn_id": txn_id, "category": req.category}
+
+    def _licence_status(soc: sqlite3.Row) -> tuple[bool, str]:
+        row = conn.execute(
+            "SELECT key FROM licences WHERE society_id = ? AND fy = ?",
+            (soc["id"], canonical_fy(soc["financial_year"])),
+        ).fetchone()
+        if row is None:
+            return False, "No licence key entered"
+        return verify_licence(row["key"], soc["name"], soc["financial_year"])
+
+    @app.get("/workspaces/{society_id}/licence")
+    def get_licence(society_id: int):
+        with db_lock:
+            licensed, reason = _licence_status(_get_society(society_id))
+            return {"licensed": licensed, "reason": reason}
+
+    @app.post("/workspaces/{society_id}/licence")
+    def post_licence(society_id: int, req: LicenceRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            ok, reason = verify_licence(req.key, soc["name"], soc["financial_year"])
+            if not ok:
+                raise HTTPException(status_code=400, detail=reason)
+            conn.execute(
+                """
+                INSERT INTO licences (society_id, fy, key) VALUES (?, ?, ?)
+                ON CONFLICT(society_id, fy) DO UPDATE SET key = excluded.key
+                """,
+                (society_id, canonical_fy(soc["financial_year"]), "".join(req.key.split())),
+            )
+            conn.commit()
+            return {"licensed": True, "reason": reason}
+
+    @app.get("/about")
+    def about():
+        return {
+            "product": PRODUCT_NAME,
+            "version": __version__,
+            "owner": OWNER_NAME,
+            "support_email": SUPPORT_EMAIL,
+            "copyright": COPYRIGHT_LINE,
+        }
 
     @app.get("/workspaces")
     def list_workspaces():
@@ -1136,9 +1285,11 @@ def create_app(
             safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
             xlsx_name = f"Statutory_Audit_Pack_{safe_fy}.xlsx"
             md_name = f"Statutory_Audit_Report_{safe_fy}.md"
-            xlsx_path = export_excel_audit_pack(conn, society_id, months, out_dir / xlsx_name)
-            md_path = export_markdown_report(conn, society_id, months, out_dir / md_name)
+            licensed, _ = _licence_status(soc)
+            xlsx_path = export_excel_audit_pack(conn, society_id, months, out_dir / xlsx_name, draft=not licensed)
+            md_path = export_markdown_report(conn, society_id, months, out_dir / md_name, draft=not licensed)
             return {
+                "licensed": licensed,
                 "stitched": stitched,
                 "excel_path": str(xlsx_path),
                 "report_path": str(md_path),

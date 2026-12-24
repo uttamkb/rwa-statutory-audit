@@ -9,6 +9,8 @@ import sqlite3
 from typing import Any
 
 import openpyxl
+
+from rwa_audit.branding import COPYRIGHT_LINE
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Alignment, Font, PatternFill
 
@@ -529,6 +531,8 @@ def export_agm_budget_workbook(analysis: dict[str, Any], out_path: Path) -> Path
         if worksheet is not summary:
             _auto_widths(worksheet)
 
+    summary.append([])
+    summary.append([COPYRIGHT_LINE])
     workbook.save(out_path)
     return out_path
 
@@ -536,5 +540,6 @@ def export_agm_budget_workbook(analysis: dict[str, Any], out_path: Path) -> Path
 def export_agm_budget_markdown(analysis: dict[str, Any], out_path: Path) -> Path:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(render_agm_budget_markdown(analysis), encoding="utf-8")
+    text = render_agm_budget_markdown(analysis).rstrip() + f"\n\n---\n{COPYRIGHT_LINE}\n"
+    out_path.write_text(text, encoding="utf-8")
     return out_path

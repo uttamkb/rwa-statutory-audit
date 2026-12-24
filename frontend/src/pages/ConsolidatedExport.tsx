@@ -14,6 +14,7 @@ import {
   FileText,
   FolderOpen,
 } from "lucide-react";
+import { AuditorPackPanel } from "../components/AuditorPackPanel";
 import { HelpTip } from "../components/HelpTip";
 
 interface Props {
@@ -112,6 +113,8 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
           ))}
         </div>
       </section>
+
+      <AuditorPackPanel api={api} societyId={societyId} months={selectedMonths} />
 
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -275,6 +278,13 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
                 </div>
               </div>
             </div>
+
+            {result.licensed === false && (
+              <div role="status" className="p-3 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-xs font-semibold">
+                DRAFT — UNLICENSED COPY. Every page of this pack is marked DRAFT. Enter a licence key above and
+                generate again to produce the signable pack.
+              </div>
+            )}
 
             <div className="text-xs font-mono text-slate-700 space-y-1 break-all">
               <div>Excel Pack: {result.excel_path}</div>

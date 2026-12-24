@@ -236,6 +236,12 @@ export function App() {
             <DriveBackup api={api} societyId={societyId} />
           )}
         </div>
+        <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-2 text-center text-[11px] text-slate-600">
+          © 2026 Uttam Kumar Barik · Support:{" "}
+          <a href="mailto:uttamkb@gmail.com" className="text-blue-700 underline">
+            uttamkb@gmail.com
+          </a>
+        </footer>
       </div>
     </AppErrorBoundary>
   );

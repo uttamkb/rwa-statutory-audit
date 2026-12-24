@@ -167,6 +167,35 @@ function parseErrorMessage(raw: string, status: number): string {
   return raw || `Request failed (HTTP ${status}). Verify the local audit engine is running.`;
 }
 
+export interface IncomeRow {
+  txn_id: number;
+  content_key: string;
+  txn_date: string;
+  month_key: string;
+  narration: string;
+  amount_paise: number;
+  category: string;
+  source: "AUTO" | "MANUAL";
+}
+
+export interface Statements {
+  basis: string;
+  receipts: Array<{ category: string; amount_paise: number }>;
+  total_receipts_paise: number;
+  payments: Array<{ category: string; amount_paise: number }>;
+  total_payments_paise: number;
+  income: Array<{ category: string; amount_paise: number }>;
+  non_income_receipts: Array<{ category: string; amount_paise: number }>;
+  total_income_paise: number;
+  gap_months: string[];
+  incomplete_accounts: string[];
+  surplus_paise: number;
+  opening_total_paise: number;
+  closing_total_paise: number;
+  reconciling_difference_paise: number;
+  fingerprint: string;
+}
+
 export interface FindingAreaSummary {
   area: string;
   severity: string;
@@ -398,8 +427,39 @@ export class AuditApiClient {
     return `${this.baseUrl}/workspaces/${societyId}/exports/${encodeURIComponent(filename)}`;
   }
 
+  getIncome(societyId: number, months: string[]) {
+    return this.request<{ rows: IncomeRow[]; categories: string[] }>(
+      `/workspaces/${societyId}/income?months=${encodeURIComponent(months.join(","))}`
+    );
+  }
+
+  setIncomeCategory(societyId: number, txnId: number, category: string) {
+    return this.request<{ txn_id: number; category: string }>(
+      `/workspaces/${societyId}/income/${txnId}`,
+      { method: "PUT", body: JSON.stringify({ category }) }
+    );
+  }
+
+  getStatements(societyId: number, months: string[]) {
+    return this.request<Statements>(
+      `/workspaces/${societyId}/statements?months=${encodeURIComponent(months.join(","))}`
+    );
+  }
+
+  getLicence(societyId: number) {
+    return this.request<{ licensed: boolean; reason: string }>(`/workspaces/${societyId}/licence`);
+  }
+
+  setLicence(societyId: number, key: string) {
+    return this.request<{ licensed: boolean; reason: string }>(`/workspaces/${societyId}/licence`, {
+      method: "POST",
+      body: JSON.stringify({ key }),
+    });
+  }
+
   exportPack(societyId: number, months: string[]) {
     return this.request<{
+      licensed: boolean;
       stitched: any;
       excel_path: string;
       report_path: string;
