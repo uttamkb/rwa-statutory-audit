@@ -20,6 +20,7 @@ def build_statements(conn: sqlite3.Connection, society_id: int, months: list[str
     expense register, so any bank debit missing from the register shows up in
     ``reconciling_difference_paise`` instead of being hidden.
     """
+    months = sorted(set(months))
     receipts_by_cat: dict[str, int] = {}
     for row in income_rows(conn, society_id, months):
         if row["category"] == "TRANSFER":
@@ -88,3 +89,47 @@ def build_statements(conn: sqlite3.Connection, society_id: int, months: list[str
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     body["fingerprint"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return body
+
+
+def signoff_facts(conn: sqlite3.Connection, society_id: int, months: list[str]) -> dict[str, Any]:
+    """Facts printed on the sign-off page: scope, bill coverage and open findings."""
+    from datetime import date
+
+    soc = conn.execute("SELECT name, financial_year FROM societies WHERE id = ?", (society_id,)).fetchone()
+    findings = {"High": 0, "Medium": 0, "Low": 0}
+    bills_total = bills_linked = 0
+    if months:
+        marks = ",".join("?" for _ in months)
+        for r in conn.execute(
+            f"""SELECT severity, COUNT(*) AS n FROM audit_findings
+                WHERE society_id = ? AND status = 'Open' AND month_key IN ({marks}) GROUP BY severity""",
+            (society_id, *months),
+        ):
+            findings[r["severity"]] = findings.get(r["severity"], 0) + int(r["n"])
+        bills_total = conn.execute(
+            f"SELECT COUNT(*) FROM vouchers WHERE society_id = ? AND month_key IN ({marks})",
+            (society_id, *months),
+        ).fetchone()[0]
+        bills_linked = conn.execute(
+            f"""SELECT COUNT(DISTINCT v.id) FROM vouchers v
+                JOIN reconciliation_matches rm ON rm.voucher_id = v.id
+                WHERE v.society_id = ? AND v.month_key IN ({marks})""",
+            (society_id, *months),
+        ).fetchone()[0]
+    return {
+        "society": soc["name"] if soc else "",
+        "financial_year": soc["financial_year"] if soc else "",
+        "months": sorted(months),
+        "generated_on": date.today().isoformat(),
+        "bills_total": int(bills_total),
+        "bills_linked": int(bills_linked),
+        "open_findings": findings,
+    }
+
+
+SIGNATORIES = (
+    ("Treasurer", "Prepared by"),
+    ("Secretary", "Reviewed by"),
+    ("President", "Approved by"),
+    ("Statutory Auditor", "Audited by"),
+)

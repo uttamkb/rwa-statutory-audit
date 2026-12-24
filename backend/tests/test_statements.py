@@ -70,3 +70,60 @@ def test_statements_endpoint_rejects_out_of_scope_month(tmp_path: Path):
     ok = client.get(f"/workspaces/{soc_id}/statements?months=2026-04")
     assert ok.status_code == 200
     assert ok.json()["payments"] == [{"category": "Utilities", "amount_paise": 100000}]
+
+
+# ---- Task 4: pack integration ------------------------------------------------
+import openpyxl
+
+
+def _export_pack(tmp_path):
+    client, soc_id = findings_workspace(
+        tmp_path,
+        [
+            "2026-04-05,April,Q2,Utilities,Diesel,Diesel,1000,NEFT,Surya,,",
+            "2026-04-06,April,Q2,Security,Guards,Guards,500,NEFT,GuardCo,,",
+        ],
+    )
+    res = client.post(f"/workspaces/{soc_id}/export", json={"months": ["2026-04"]})
+    assert res.status_code == 200, res.text
+    return client, soc_id, res.json()
+
+
+def _cells(ws):
+    return [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
+
+
+def test_pack_has_statement_and_signoff_sheets(tmp_path: Path):
+    _, _, body = _export_pack(tmp_path)
+    wb = openpyxl.load_workbook(body["excel_path"])
+    for name in ("Receipts & Payments", "Income & Expenditure", "Sign-off"):
+        assert name in wb.sheetnames
+    rp = " ".join(_cells(wb["Receipts & Payments"]))
+    assert "Utilities" in rp and "Security" in rp and "Reconciling difference" in rp
+
+
+def test_signoff_sheet_lists_signature_blocks(tmp_path: Path):
+    _, _, body = _export_pack(tmp_path)
+    text = " ".join(_cells(openpyxl.load_workbook(body["excel_path"])["Sign-off"]))
+    for needle in ("Treasurer", "Secretary", "President", "Statutory Auditor", "Membership No", "Date:"):
+        assert needle in text
+
+
+def test_signoff_shows_fingerprint_matching_statements(tmp_path: Path):
+    client, soc_id, body = _export_pack(tmp_path)
+    fp = client.get(f"/workspaces/{soc_id}/statements?months=2026-04").json()["fingerprint"]
+    assert fp in " ".join(_cells(openpyxl.load_workbook(body["excel_path"])["Sign-off"]))
+    assert fp in body["report_markdown"]
+
+
+def test_markdown_report_has_statements_and_signature_table(tmp_path: Path):
+    _, _, body = _export_pack(tmp_path)
+    md = body["report_markdown"]
+    assert "## Receipts & Payments" in md and "## Income & Expenditure" in md
+    assert "## Sign-off" in md and "Statutory Auditor" in md
+
+
+def test_signoff_reports_bills_and_open_findings(tmp_path: Path):
+    _, _, body = _export_pack(tmp_path)
+    text = " ".join(_cells(openpyxl.load_workbook(body["excel_path"])["Sign-off"]))
+    assert "Bills linked" in text and "Open findings" in text

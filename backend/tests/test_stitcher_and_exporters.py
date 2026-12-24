@@ -82,6 +82,9 @@ def test_cross_month_stitch_overrides_and_8_tab_exporters(tmp_path: Path):
         "Petty Cash Roll-Forward",
         "Voucher Index",
         "Audit Findings & Controls",
+        "Receipts & Payments",
+        "Income & Expenditure",
+        "Sign-off",
     ]
     wb.close()
 

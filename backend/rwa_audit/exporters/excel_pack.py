@@ -10,6 +10,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from rwa_audit.branding import COPYRIGHT_LINE
 from rwa_audit.exporters.period_balances import included_period_balances
+from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import from_paise
 
 _HEADER_FILL = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
@@ -341,5 +342,83 @@ def export_excel_audit_pack(
         ws8.cell(row=ws8.max_row, column=5).number_format = _INR_FMT
     _auto_widths(ws8)
 
+    _add_statement_sheets(wb, conn, society_id, months)
+
     wb.save(out_path)
     return out_path
+
+
+def _money_row(ws, label, paise, bold=False):
+    ws.append([label, float(from_paise(paise))])
+    ws.cell(row=ws.max_row, column=2).number_format = _INR_FMT
+    if bold:
+        ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
+        ws.cell(row=ws.max_row, column=2).font = Font(bold=True)
+
+
+def _add_statement_sheets(wb, conn, society_id: int, months: list[str]) -> None:
+    st = build_statements(conn, society_id, months)
+    facts = signoff_facts(conn, society_id, months)
+
+    rp = wb.create_sheet("Receipts & Payments")
+    rp["A1"] = f"Receipts & Payments — {facts['society']} ({facts['financial_year']})"
+    rp["A1"].font = _TITLE_FONT
+    rp.append([st["basis"]])
+    rp.append([])
+    rp.append(["Particulars", "Amount (₹)"])
+    _style_headers(rp, 4, 2)
+    _money_row(rp, "Opening bank balance (all accounts)", st["opening_total_paise"], bold=True)
+    rp.append(["RECEIPTS"])
+    for r in st["receipts"]:
+        _money_row(rp, f"  {r['category'].replace('_', ' ').title()}", r["amount_paise"])
+    _money_row(rp, "Total receipts", st["total_receipts_paise"], bold=True)
+    rp.append(["PAYMENTS (per expense register)"])
+    for p in st["payments"]:
+        _money_row(rp, f"  {p['category']}", p["amount_paise"])
+    _money_row(rp, "Total payments", st["total_payments_paise"], bold=True)
+    _money_row(rp, "Reconciling difference (bank vs register: timing, card, petty cash, unmatched)", st["reconciling_difference_paise"])
+    _money_row(rp, "Closing bank balance (all accounts)", st["closing_total_paise"], bold=True)
+    for a in st["accounts"]:
+        rp.append([
+            f"  {a['fund_type']} {a['account_no']} closing",
+            float(from_paise(a["closing_paise"])) if a["closing_paise"] is not None else None,
+        ])
+        rp.cell(row=rp.max_row, column=2).number_format = _INR_FMT
+    _auto_widths(rp)
+
+    ie = wb.create_sheet("Income & Expenditure")
+    ie["A1"] = f"Income & Expenditure — {facts['society']} ({facts['financial_year']})"
+    ie["A1"].font = _TITLE_FONT
+    ie.append([st["basis"]])
+    ie.append([])
+    ie.append(["Particulars", "Amount (₹)"])
+    _style_headers(ie, 4, 2)
+    ie.append(["INCOME"])
+    for r in st["receipts"]:
+        _money_row(ie, f"  {r['category'].replace('_', ' ').title()}", r["amount_paise"])
+    _money_row(ie, "Total income", st["total_receipts_paise"], bold=True)
+    ie.append(["EXPENDITURE"])
+    for p in st["payments"]:
+        _money_row(ie, f"  {p['category']}", p["amount_paise"])
+    _money_row(ie, "Total expenditure", st["total_payments_paise"], bold=True)
+    _money_row(ie, "Surplus / (deficit) for the period", st["surplus_paise"], bold=True)
+    _auto_widths(ie)
+
+    so = wb.create_sheet("Sign-off")
+    so["A1"] = f"Sign-off — {facts['society']} ({facts['financial_year']})"
+    so["A1"].font = _TITLE_FONT
+    so.append(["Months covered", ", ".join(facts["months"])])
+    so.append(["Generated on", facts["generated_on"]])
+    so.append(["Bills linked", f"{facts['bills_linked']} of {facts['bills_total']}"])
+    f = facts["open_findings"]
+    so.append(["Open findings", f"High {f.get('High', 0)} · Medium {f.get('Medium', 0)} · Low {f.get('Low', 0)}"])
+    so.append(["Pack fingerprint (SHA-256)", st["fingerprint"]])
+    so.append([])
+    for role, verb in SIGNATORIES:
+        so.append([role, f"{verb}: ______________________  Date: ____________"])
+        if role == "Statutory Auditor":
+            so.append(["", "Membership No: ______________  Firm: ______________________"])
+            so.append(["", "Remarks: ______________________________________________"])
+        so.append([])
+    so.append([COPYRIGHT_LINE])
+    _auto_widths(so)
