@@ -110,7 +110,18 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   // 4. Consolidated Export — Pre-export checkboxes, inline Management Report preview & download links
   await page.getByRole("button", { name: /4\. Export Pack/i }).click();
   await expect(page.getByRole("heading", { name: /Consolidated Stitch/i })).toBeVisible();
+
+  // Auditor & AGM pack: DRAFT until licensed, statements preview from the expense register, bad key rejected
+  const pack = page.getByRole("region", { name: "Auditor and AGM pack" });
+  await expect(pack.getByText("DRAFT — no licence key")).toBeVisible();
+  await expect(pack.getByRole("group", { name: "Statements preview" }).or(pack.getByLabel("Statements preview"))).toContainText("Payment: Utilities");
+  await pack.getByPlaceholder("Paste the key you received").fill("not-a-real-key");
+  await pack.getByRole("button", { name: "Apply key" }).click();
+  await expect(pack.getByRole("alert")).toContainText(/not a valid licence key/i);
+  await expect(pack.getByText("DRAFT — no licence key")).toBeVisible();
+
   await page.getByRole("button", { name: /Stitch Period & Generate Statutory Audit Pack/i }).click();
+  await expect(page.getByRole("status")).toContainText("DRAFT — UNLICENSED COPY");
   await expect(page.getByText("Management-Letter Report Preview")).toBeVisible();
   await expect(page.getByRole("link", { name: /Download Excel Pack/i })).toBeVisible();
   await expect(page.getByRole("link", { name: /Download Management Report/i })).toBeVisible();
