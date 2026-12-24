@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from typing import Any, Callable
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +19,7 @@ from rwa_audit import __version__
 from rwa_audit.branding import COPYRIGHT_LINE, OWNER_NAME, PRODUCT_NAME, SUPPORT_EMAIL
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import remediation_for, run_rwa_controls
+from rwa_audit.engine.income import CATEGORIES as INCOME_CATEGORIES, income_rows, set_income_category
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
 from rwa_audit.expenses.logger import (
@@ -237,6 +238,10 @@ def _ensure_workspace_folders(ws_dir: Path, fiscal_year: FiscalYear) -> list[str
     return created
 
 
+class IncomeCategoryRequest(BaseModel):
+    category: str
+
+
 def create_app(
     data_dir: Path | None = None,
     static_dir: Path | None = None,
@@ -349,6 +354,53 @@ def create_app(
     @app.get("/health")
     def health():
         return {"status": "ok", "version": __version__, "ocr": "installed" if ocr_installed() else "missing"}
+
+    def _months_param(soc: sqlite3.Row, months: str | None) -> list[str]:
+        """Comma-separated month keys; blank means every in-scope month that has bank rows."""
+        fiscal_year = _fiscal_year_for(soc)
+        if months:
+            keys = sorted({m.strip() for m in months.split(",") if m.strip()})
+            for mk in keys:
+                _require_in_scope_month(soc, mk)
+            return keys
+        return [
+            r[0]
+            for r in conn.execute(
+                """
+                SELECT DISTINCT bt.month_key FROM bank_transactions bt
+                JOIN bank_accounts ba ON ba.id = bt.account_id
+                WHERE ba.society_id = ? ORDER BY bt.month_key
+                """,
+                (soc["id"],),
+            )
+            if fiscal_year.contains_month(r[0])
+        ]
+
+    @app.get("/workspaces/{society_id}/income")
+    def get_income(society_id: int, months: str | None = Query(default=None)):
+        with db_lock:
+            soc = _get_society(society_id)
+            return {
+                "rows": income_rows(conn, society_id, _months_param(soc, months)),
+                "categories": list(INCOME_CATEGORIES),
+            }
+
+    @app.put("/workspaces/{society_id}/income/{txn_id}")
+    def put_income_category(society_id: int, txn_id: int, req: IncomeCategoryRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            row = conn.execute(
+                "SELECT month_key FROM bank_transactions WHERE id = ?", (txn_id,)
+            ).fetchone()
+            if row is not None:
+                _require_in_scope_month(soc, row["month_key"])
+            try:
+                set_income_category(conn, society_id, txn_id, req.category)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
+            return {"txn_id": txn_id, "category": req.category}
 
     @app.get("/about")
     def about():

@@ -145,6 +145,14 @@ CREATE TABLE IF NOT EXISTS monthly_overrides (
     UNIQUE(society_id, target_type, target_content_key, resolution_type)
 );
 
+CREATE TABLE IF NOT EXISTS income_overrides (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    bank_content_key TEXT NOT NULL,
+    category TEXT NOT NULL,
+    UNIQUE(society_id, bank_content_key)
+);
+
 CREATE TABLE IF NOT EXISTS audit_findings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
