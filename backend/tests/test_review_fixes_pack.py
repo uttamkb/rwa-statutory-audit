@@ -106,3 +106,52 @@ def test_draft_banner_in_cell_a1_of_every_sheet(tmp_path: Path):
     for ws in wb.worksheets:
         row1 = " ".join(str(c.value) for c in ws[1] if c.value)
         assert "DRAFT — UNLICENSED COPY" in row1, ws.title
+
+
+# ---- deferred minors ----------------------------------------------------------
+LINE = "© 2026 Uttam Kumar Barik · Support: uttamkb@gmail.com"
+
+
+def test_agm_exports_carry_copyright(tmp_path: Path):
+    client, soc_id = findings_workspace(tmp_path, ["2026-04-05,April,Q2,Utilities,Diesel,Diesel,1000,NEFT,Surya,,"])
+    body = client.post(f"/workspaces/{soc_id}/agm-budget-insights").json()
+    assert body["report_markdown"].rstrip().endswith(LINE)
+    wb = openpyxl.load_workbook(body["excel_path"])
+    assert any(c.value == LINE for ws in wb.worksheets for row in ws.iter_rows() for c in row)
+
+
+def test_fingerprint_covers_signoff_facts(tmp_path: Path):
+    db, soc, corp, oper = _db(tmp_path)
+    before = build_statements(db, soc, ["2026-04"])["fingerprint"]
+    db.execute(
+        "INSERT INTO audit_findings (society_id, month_key, severity, area, finding) VALUES (?, '2026-04', 'High', 'x', 'y')",
+        (soc,),
+    )
+    db.commit()
+    assert build_statements(db, soc, ["2026-04"])["fingerprint"] != before
+
+
+def test_months_param_edge_cases(tmp_path: Path):
+    client, soc_id = findings_workspace(tmp_path, ["2026-04-05,April,Q2,Utilities,Diesel,Diesel,1000,NEFT,Surya,,"])
+    blank = client.get(f"/workspaces/{soc_id}/statements").json()
+    assert client.get(f"/workspaces/{soc_id}/statements?months=,,").json() == blank
+    bad = client.get(f"/workspaces/{soc_id}/statements?months=2026-4")
+    assert bad.status_code == 400 and "not a valid month" in bad.json()["detail"]
+
+
+def test_statement_reads_do_not_reconcile_again_when_nothing_changed(tmp_path: Path, monkeypatch):
+    import rwa_audit.api.app as app_mod
+
+    client, soc_id = findings_workspace(tmp_path, ["2026-04-05,April,Q2,Utilities,Diesel,Diesel,1000,NEFT,Surya,,"])
+    calls = []
+    real = app_mod.reconcile_month
+    monkeypatch.setattr(app_mod, "reconcile_month", lambda *a, **k: (calls.append(a[2]), real(*a, **k))[1])
+    for _ in range(3):
+        assert client.get(f"/workspaces/{soc_id}/statements?months=2026-04").status_code == 200
+        assert client.get(f"/workspaces/{soc_id}/income?months=2026-04").status_code == 200
+    assert len(calls) <= 1
+
+
+def test_neft_reversal_charges_is_not_a_refund():
+    assert classify_credit("NEFT REV CHGS", "OPERATING") == "MAINTENANCE"
+    assert classify_credit("PAYMENT REVERSAL", "OPERATING") == "REFUND"

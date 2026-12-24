@@ -11,7 +11,7 @@ from rwa_audit.engine.transfers import looks_like_internal_transfer
 CATEGORIES = ("MAINTENANCE", "INTEREST", "CORPUS_FUND", "REFUND", "TRANSFER", "OTHER")
 
 _INTEREST_RE = re.compile(r"\b(int\.?\s*pd|interest|int)\b", re.I)
-_REFUND_RE = re.compile(r"\b(refund|reversal|reversed|rev)\b", re.I)
+_REFUND_RE = re.compile(r"\b(refund|reversal|reversed)\b", re.I)
 _FD_RE = re.compile(r"\b(fd|fixed\s*deposit|term\s*deposit|tdr)\b", re.I)
 
 

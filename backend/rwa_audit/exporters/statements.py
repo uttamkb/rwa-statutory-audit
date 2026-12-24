@@ -147,6 +147,8 @@ def build_statements(conn: sqlite3.Connection, society_id: int, months: list[str
         "closing_total_paise": closing_total,
         "reconciling_difference_paise": closing_total - (opening_total + total_receipts - total_payments),
     }
+    facts = signoff_facts(conn, society_id, months)
+    body["signoff"] = {k: facts[k] for k in ("society", "financial_year", "bills_total", "bills_linked", "open_findings")}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     body["fingerprint"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return body

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import re
 from datetime import date as _date
 from pathlib import Path
 import sqlite3
@@ -364,9 +365,11 @@ def create_app(
     def _months_param(soc: sqlite3.Row, months: str | None) -> list[str]:
         """Comma-separated month keys; blank means every in-scope month that has bank rows."""
         fiscal_year = _fiscal_year_for(soc)
-        if months:
-            keys = sorted({m.strip() for m in months.split(",") if m.strip()})
+        keys = sorted({m.strip() for m in (months or "").split(",") if m.strip()})
+        if keys:
             for mk in keys:
+                if not re.fullmatch(r"\d{4}-\d{2}", mk):
+                    raise HTTPException(status_code=400, detail=f"{mk!r} is not a valid month key (use YYYY-MM).")
                 _require_in_scope_month(soc, mk)
             return keys
         return [
@@ -382,15 +385,40 @@ def create_app(
             if fiscal_year.contains_month(r[0])
         ]
 
+    recon_seen: dict[tuple[int, str], tuple] = {}
+
     def _ensure_reconciled(society_id: int, keys: list[str]) -> None:
         """Transfers and reversals are only tagged by reconciliation, so run it for fresh months."""
         for mk in keys:
+            sig = conn.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.account_id
+                    WHERE ba.society_id = ?1 AND bt.month_key = ?2),
+                  (SELECT COUNT(*) FROM expense_entries WHERE society_id = ?1 AND month_key = ?2),
+                  (SELECT COUNT(*) FROM reconciliation_matches WHERE society_id = ?1 AND month_key = ?2),
+                  (SELECT COALESCE(MAX(id), 0) FROM monthly_overrides WHERE society_id = ?1 AND month_key = ?2)
+                """,
+                (society_id, mk),
+            ).fetchone()
             has_rec = conn.execute(
                 "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
                 (society_id, mk),
             ).fetchone()
-            if has_rec is None:
+            if has_rec is None and recon_seen.get((society_id, mk)) != tuple(sig):
                 reconcile_month(conn, society_id, mk)
+                after = conn.execute(
+                    """
+                    SELECT
+                      (SELECT COUNT(*) FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.account_id
+                        WHERE ba.society_id = ?1 AND bt.month_key = ?2),
+                      (SELECT COUNT(*) FROM expense_entries WHERE society_id = ?1 AND month_key = ?2),
+                      (SELECT COUNT(*) FROM reconciliation_matches WHERE society_id = ?1 AND month_key = ?2),
+                      (SELECT COALESCE(MAX(id), 0) FROM monthly_overrides WHERE society_id = ?1 AND month_key = ?2)
+                    """,
+                    (society_id, mk),
+                ).fetchone()
+                recon_seen[(society_id, mk)] = tuple(after)
 
     @app.get("/workspaces/{society_id}/income")
     def get_income(society_id: int, months: str | None = Query(default=None)):
