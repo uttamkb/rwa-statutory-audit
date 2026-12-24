@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { explainMatch, formatInrFromPaise, resolveApiBaseUrl } from "../src/api/client";
+import { describe, expect, it, vi } from "vitest";
+import { AuditApiClient, explainMatch, formatInrFromPaise, resolveApiBaseUrl } from "../src/api/client";
 
 describe("api client helpers", () => {
   it("formats paise to Indian rupee display", () => {
@@ -13,6 +13,23 @@ describe("api client helpers", () => {
     expect(resolveApiBaseUrl({ getApiBaseUrl: () => "http://127.0.0.1:54321" })).toBe(
       "http://127.0.0.1:54321"
     );
+  });
+
+  it("requests financial-year vouchers from the scoped endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await new AuditApiClient("http://127.0.0.1:8000").listFyVouchers(17);
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/workspaces/17/vouchers?scope=fy",
+        expect.objectContaining({ headers: { "Content-Type": "application/json" } })
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

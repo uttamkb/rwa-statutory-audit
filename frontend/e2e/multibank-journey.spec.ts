@@ -3,7 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-test("multi-bank CSV import, 1-time column mapper, and 1-click Operating/Corpus fund toggle", async ({
+test("multi-bank CSV import, column mapping, and confirmed Operating/Corpus fund toggle", async ({
   page,
 }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-multibank-e2e-"));
@@ -66,13 +66,18 @@ test("multi-bank CSV import, 1-time column mapper, and 1-click Operating/Corpus 
   await expect(page.getByText(/Karnataka Coop Bank · OPERATING \(COOP-554433\)/i)).toBeVisible();
   await expect(page.getByText(/Balances Verified & 1 Month\(s\) Reconciled/i)).toBeVisible();
 
-  // Open Monthly Audit Workbench -> toggle Karnataka Coop Bank to CORPUS -> Fund Separation triggers!
+  // Open Monthly Audit Workbench -> confirm the Karnataka Coop Bank fund switch -> Fund Separation triggers!
   await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
   await expect(page.getByRole("heading", { name: "Apr 2026", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: /Audit Controls \(1\)/i })).toBeVisible();
 
   // Click "Switch to Corpus" on the Coop Bank account card (2nd card)
-  await page.getByRole("button", { name: "Switch to Corpus" }).nth(1).click();
+  const fundConfirmation = page.waitForEvent("dialog");
+  const fundSwitch = page.getByRole("button", { name: "Switch to Corpus" }).nth(1).click();
+  const dialog = await fundConfirmation;
+  expect(dialog.message()).toMatch(/Switch this account from OPERATING to CORPUS/);
+  await dialog.accept();
+  await fundSwitch;
   await expect(page.getByText(/Account switched to CORPUS/i)).toBeVisible();
   await expect(page.getByRole("tab", { name: /Audit Controls \(2\)/i })).toBeVisible();
   await page.getByRole("tab", { name: /Audit Controls \(2\)/i }).click();

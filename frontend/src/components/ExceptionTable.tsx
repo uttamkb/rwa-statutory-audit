@@ -6,6 +6,7 @@ import {
   formatMatchTier,
   isNonExpenseMatchTier,
 } from "../api/client";
+import { allocationLabel } from "../lib/allocation";
 import { ArrowUpDown, RotateCcw, Unlink } from "lucide-react";
 import { groupSplitMatches, matchedRowAmountPaise } from "../lib/findings";
 
@@ -15,6 +16,8 @@ interface Props {
   kind: "unrecorded" | "unmatched" | "matched";
   unmatchedExpensesPool?: any[];
   selectedExpenseId: number | null;
+  selectedExpenseIds?: ReadonlySet<number>;
+  onToggleStagedExpense?: (expenseId: number) => void;
   onSelectExpense: (id: number, label: string, voucherId?: number | null) => void;
   onResolveBankDebit?: (
     bankTxnId: number,
@@ -23,7 +26,7 @@ interface Props {
     linkedId?: number
   ) => Promise<void>;
   onRevertOverride?: (overrideId: number) => Promise<void>;
-  onUnlinkVoucher?: (expenseEntryId: number) => Promise<void>;
+  onUnlinkVoucher?: (expenseEntryId: number, voucherId?: number, monthKey?: string) => Promise<void>;
 }
 
 const RESOLUTION_HELP: Record<string, string> = {
@@ -33,12 +36,38 @@ const RESOLUTION_HELP: Record<string, string> = {
   VERIFIED_EXCEPTION: "Acknowledges this gap on the Treasurer Action List to be entered in the tracker.",
 };
 
+function voucherStatus(row: any): string {
+  return allocationLabel(
+    {
+      ocr_amount_paise: row.voucher_ocr_amount_paise || 0,
+      linked_paise: row.voucher_linked_paise || 0,
+    },
+    formatInrFromPaise
+  );
+}
+
+function voucherTooltip(row: any): string | undefined {
+  const linked = Array.isArray(row.voucher_linked_expenses) ? row.voucher_linked_expenses : [];
+  if (linked.length === 0) return undefined;
+  return `Linked payments (${linked.length}): ${linked
+    .map((e: any) => `${e.month_key || e.txn_date || ""} ${e.vendor_name || "Expense"} ${formatInrFromPaise(e.amount_paise || 0)}`.trim())
+    .join("; ")}`;
+}
+
+function voucherToneClass(statusText: string): string {
+  return statusText === "Vouched"
+    ? "text-emerald-700 font-semibold"
+    : "text-amber-800 font-semibold";
+}
+
 export const ExceptionTable: React.FC<Props> = ({
   title,
   rows,
   kind,
   unmatchedExpensesPool = [],
   selectedExpenseId,
+  selectedExpenseIds = new Set<number>(),
+  onToggleStagedExpense,
   onSelectExpense,
   onResolveBankDebit,
   onRevertOverride,
@@ -208,6 +237,9 @@ export const ExceptionTable: React.FC<Props> = ({
         <table aria-label={title} className="w-full text-left text-xs">
           <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
             <tr>
+              {onToggleStagedExpense && (kind === "matched" || kind === "unmatched") && (
+                <th scope="col" className="px-2 py-2.5 text-center">Stage</th>
+              )}
               <th scope="col" className="px-3 py-2.5">
                 <button
                   type="button"
@@ -265,6 +297,32 @@ export const ExceptionTable: React.FC<Props> = ({
                       : "hover:bg-slate-50"
                   }
                 >
+                  {onToggleStagedExpense && (kind === "matched" || kind === "unmatched") && (
+                    <td className="px-2 py-2.5 text-center">
+                      {r.split_items ? (
+                        <div className="flex flex-col items-center gap-2">
+                          {r.split_items.map((item: any) => (
+                            <input
+                              key={item.expense_entry_id}
+                              type="checkbox"
+                              aria-label={`Stage ${item.vendor_name || item.description} ${formatInrFromPaise(item.amount_paise)}`}
+                              checked={selectedExpenseIds.has(item.expense_entry_id)}
+                              onChange={() => onToggleStagedExpense(item.expense_entry_id)}
+                              className="rounded border-slate-400"
+                            />
+                          ))}
+                        </div>
+                      ) : expId !== null && expId !== undefined ? (
+                        <input
+                          type="checkbox"
+                          aria-label={`Stage ${r.vendor_name || r.description || "expense"} ${formatInrFromPaise(r.amount_paise || amt)}`}
+                          checked={selectedExpenseIds.has(expId)}
+                          onChange={() => onToggleStagedExpense(expId)}
+                          className="rounded border-slate-400"
+                        />
+                      ) : null}
+                    </td>
+                  )}
                   <td className="px-3 py-2.5 whitespace-nowrap tabular-nums text-slate-700">
                     {formatDisplayDate(r.txn_date || r.bank_date)}
                   </td>
@@ -322,6 +380,11 @@ export const ExceptionTable: React.FC<Props> = ({
                                     </span>
                                   </div>
                                   <div className="text-slate-600 truncate">{it.description}</div>
+                                  {it.voucher_code && (
+                                    <div className="text-amber-800 text-[11px] font-medium">
+                                      {voucherStatus(it)} · {it.voucher_code}
+                                    </div>
+                                  )}
                                   <div className="mt-1 flex items-center gap-1.5">
                                     <span className={it.voucher_code ? "text-emerald-700 text-[11px] font-semibold" : "text-amber-800 text-[11px] font-medium"}>
                                       {it.voucher_code ? `Bill ${it.voucher_code}` : "No bill yet"}
@@ -338,7 +401,7 @@ export const ExceptionTable: React.FC<Props> = ({
                                   <button
                                     type="button"
                                     aria-label={`Unlink receipt ${it.voucher_code}`}
-                                    onClick={() => onUnlinkVoucher(it.expense_entry_id)}
+                                    onClick={() => onUnlinkVoucher(it.expense_entry_id, it.voucher_id, it.month_key)}
                                     className="p-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
                                     title="Unlink receipt"
                                   >
@@ -392,11 +455,12 @@ export const ExceptionTable: React.FC<Props> = ({
                           {explainMatch(r.match_tier, r.notes)}
                         </span>
                         <span
+                          title={r.voucher_code ? voucherTooltip(r) : undefined}
                           className={
                             nonExp
                               ? "text-slate-600"
                               : r.voucher_code
-                              ? "text-emerald-700 font-semibold"
+                              ? voucherToneClass(voucherStatus(r))
                               : "text-amber-800 font-medium"
                           }
                         >
@@ -405,7 +469,7 @@ export const ExceptionTable: React.FC<Props> = ({
                             : r.split_items
                             ? `${r.split_items.filter((i: any) => i.voucher_code).length} of ${r.split_items.length} bills attached`
                             : r.voucher_code
-                            ? `100% Green · ${r.voucher_code}`
+                            ? `${voucherStatus(r)} · ${r.voucher_code}`
                             : "Verify Receipt Manually"}
                         </span>
                       </div>
@@ -436,8 +500,11 @@ export const ExceptionTable: React.FC<Props> = ({
                           </span>
                         )}
                         {r.voucher_code && (
-                          <span className="text-emerald-700 font-semibold">
-                            Bill found · {r.voucher_code}
+                          <span
+                            title={voucherTooltip(r)}
+                            className={voucherToneClass(voucherStatus(r))}
+                          >
+                            {voucherStatus(r)} · {r.voucher_code}
                           </span>
                         )}
                       </div>
@@ -496,7 +563,7 @@ export const ExceptionTable: React.FC<Props> = ({
                         <button
                           type="button"
                           aria-label={`Unlink receipt ${r.voucher_code}`}
-                          onClick={() => onUnlinkVoucher(expId)}
+                          onClick={() => onUnlinkVoucher(expId, r.voucher_id, r.month_key)}
                           className="p-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
                           title="Unlink receipt"
                         >

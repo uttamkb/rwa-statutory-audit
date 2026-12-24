@@ -22,4 +22,48 @@ describe("Matched table with a split payment", () => {
     expect(n).toBeGreaterThanOrEqual(1);
     expect(html).not.toMatch(/(3,17,193\.00[\s\S]*){3}/); // never once per entry
   });
+
+  it("shows amber allocation status instead of a green badge for partial bills", () => {
+    const partial = {
+      ...row(1),
+      match_tier: "TIER1_EXACT",
+      voucher_id: 1,
+      voucher_code: "VCH-1",
+      voucher_ocr_amount_paise: 10_000_000,
+      voucher_linked_paise: 4_000_000,
+    };
+    const html = renderToStaticMarkup(
+      <ExceptionTable
+        title="Matched"
+        kind="matched"
+        rows={[partial]}
+        selectedExpenseId={null}
+        onSelectExpense={() => {}}
+      />
+    );
+    expect(html).toContain("Partly linked");
+    expect(html).toContain("VCH-1");
+    expect(html).not.toContain("Green");
+  });
+
+  it("labels a fully allocated bill as vouched", () => {
+    const complete = {
+      ...row(1),
+      match_tier: "TIER1_EXACT",
+      voucher_id: 1,
+      voucher_code: "VCH-1",
+      voucher_ocr_amount_paise: 10_000_000,
+      voucher_linked_paise: 10_000_000,
+    };
+    const html = renderToStaticMarkup(
+      <ExceptionTable
+        title="Matched"
+        kind="matched"
+        rows={[complete]}
+        selectedExpenseId={null}
+        onSelectExpense={() => {}}
+      />
+    );
+    expect(html).toContain("Vouched · VCH-1");
+  });
 });

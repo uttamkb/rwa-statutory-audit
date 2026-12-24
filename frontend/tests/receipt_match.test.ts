@@ -44,7 +44,7 @@ describe("suggestExpenses", () => {
 });
 
 describe("buildExpenseCandidates", () => {
-  it("includes only expenses that still lack a receipt", () => {
+  it("keeps linked expenses and records their voucher id", () => {
     const detail = {
       unmatched_expenses: [
         { id: 1, vendor_name: "A", amount_paise: 100_00, txn_date: "2026-04-01", voucher_id: null },
@@ -55,7 +55,10 @@ describe("buildExpenseCandidates", () => {
         { expense_entry_id: 4, vendor_name: "D", amount_paise: 400_00, bank_date: "2026-04-04", voucher_id: 5 },
       ],
     };
-    expect(buildExpenseCandidates(detail, (p) => `₹${p / 100}`).map((c) => c.id)).toEqual([1, 3]);
+    const candidates = buildExpenseCandidates(detail, (p) => `₹${p / 100}`);
+    expect(candidates.map((c) => c.id)).toEqual([1, 2, 3, 4]);
+    expect(candidates.find((c) => c.id === 2)?.linkedVoucherId).toBe(9);
+    expect(candidates.find((c) => c.id === 4)?.linkedVoucherId).toBe(5);
     expect(buildExpenseCandidates(null, () => "")).toEqual([]);
   });
 });
@@ -100,6 +103,37 @@ describe("rankVouchersForExpense", () => {
     ]);
     expect(out).toEqual([]);
   });
+  it("ranks a partly linked bill when its remaining balance matches the payment", () => {
+    const expense = exp(99, "Acme Services", 6_000_000);
+    const partialBill = v(10, {
+      is_linked: true,
+      ocr_amount_paise: 10_000_000,
+      linked_paise: 4_000_000,
+      ocr_vendor: "Acme Services",
+    });
+    const [rank] = rankVouchersForExpense(expense, [partialBill]);
+    expect(rank.shared).toBe(true);
+    expect(rank.reasons).toContain("Remaining ₹60,000.00 matches this payment");
+  });
+  it("does not rank fully allocated or over-allocated bills", () => {
+    const expense = exp(99, "Acme Services", 6_000_000);
+    expect(
+      rankVouchersForExpense(expense, [
+        v(10, {
+          is_linked: true,
+          ocr_amount_paise: 10_000_000,
+          linked_paise: 10_000_000,
+          ocr_vendor: "Acme Services",
+        }),
+        v(11, {
+          is_linked: true,
+          ocr_amount_paise: 10_000_000,
+          linked_paise: 11_000_000,
+          ocr_vendor: "Acme Services",
+        }),
+      ])
+    ).toEqual([]);
+  });
   it("keeps equal scores in id order and honours the limit", () => {
     const bills = [3, 1, 2].map((id) => v(id, { ocr_raw_text: "BESCOM" }));
     expect(rankVouchersForExpense(bescom, bills).map((r) => r.voucher.id)).toEqual([1, 2, 3]);
@@ -123,5 +157,37 @@ describe("one bill behind a 5-row split payment", () => {
     const row = { ...rows[0], groupTotalPaise: total };
     expect(rankVouchersForExpense(row, [bill]).map((r) => r.voucher.id)).toEqual([9]);
     expect(rankVouchersForExpense(rows[0], [bill])[0].reasons.join()).not.toMatch(/bank payment/);
+  });
+
+  it("keeps a split suggestion when one member is already linked to this bill", () => {
+    const bill = { id: 20, ocr_amount_paise: 10_000_000, ocr_vendor: "Acme Services", ocr_raw_text: "", file_name: "acme.pdf" };
+    const got = suggestSplitGroups(bill, [
+      { ...exp(1, "Acme Services", 4_000_000), linkedVoucherId: bill.id },
+      exp(2, "Acme Services", 6_000_000),
+    ]);
+    expect(got[0].expenses.map((candidate) => candidate.id)).toEqual([1, 2]);
+  });
+
+  it("suggests net-of-TDS and one-rupee-rounded totals, but not unrelated vendors", () => {
+    const tdsBill = { id: 21, ocr_amount_paise: 6_000_000, ocr_vendor: "Acme Services", ocr_raw_text: "", file_name: "acme.pdf" };
+    expect(
+      suggestSplitGroups(tdsBill, [
+        exp(1, "Acme Services", 2_000_000),
+        exp(2, "Acme Services", 3_880_000),
+      ])
+    ).toHaveLength(1);
+    const roundedBill = { id: 22, ocr_amount_paise: 10_000_000, ocr_vendor: "Acme Services", ocr_raw_text: "", file_name: "acme.pdf" };
+    expect(
+      suggestSplitGroups(roundedBill, [
+        exp(3, "Acme Services", 5_000_000),
+        exp(4, "Acme Services", 5_000_050),
+      ])
+    ).toHaveLength(1);
+    expect(
+      suggestSplitGroups(roundedBill, [
+        exp(5, "Zeta Traders", 5_000_000),
+        exp(6, "Zeta Traders", 5_000_000),
+      ])
+    ).toEqual([]);
   });
 });

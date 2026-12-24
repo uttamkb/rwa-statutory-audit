@@ -7,6 +7,7 @@ import {
   TrackerSyncStatus,
 } from "../api/client";
 import { HelpTip } from "../components/HelpTip";
+import { ReceiptInspector } from "../components/ReceiptInspector";
 import { AlertTriangle, Eye, FileText, Pencil, Trash2, Upload, X } from "lucide-react";
 
 interface Props {
@@ -73,6 +74,7 @@ export function LogExpense({ api, societyId }: Props) {
     voucherId: number;
     voucherCode: string;
     fileName: string;
+    filePath?: string;
   } | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
@@ -83,11 +85,18 @@ export function LogExpense({ api, societyId }: Props) {
     voucherId: number;
     voucherCode: string;
     fileName: string;
+    filePath?: string;
   } | null>(null);
+  const [inspectorMode, setInspectorMode] = useState<"inline" | "window">("inline");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
   const reqSeqRef = useRef<number>(0);
+
+  function openVoucherPreview(voucher: NonNullable<typeof previewVoucher>) {
+    setInspectorMode("inline");
+    setPreviewVoucher(voucher);
+  }
 
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -282,6 +291,7 @@ export function LogExpense({ api, societyId }: Props) {
             voucherId: row.voucher_id,
             voucherCode: row.voucher_code,
             fileName: row.voucher_file_name || row.voucher_code,
+            filePath: row.voucher_file_path,
           }
         : null
     );
@@ -797,7 +807,7 @@ export function LogExpense({ api, societyId }: Props) {
                   <HelpTip
                     align="left"
                     label="How receipt attachment works"
-                    text="Drag and drop or choose a JPG, PNG, WebP, or PDF bill. It is saved in the expense month’s Bills folder, stamped with a Voucher Code, and linked for Monthly Audit."
+                    text="Drag and drop or choose a JPG, PNG, WebP, or PDF bill. Preview it with zoom, rotation, magnifier, and full-window controls. The receipt is saved in the expense month’s Bills folder, stamped with a Voucher Code, and linked for Monthly Audit."
                   />
                 </div>
                 {receiptFile && (
@@ -820,7 +830,7 @@ export function LogExpense({ api, societyId }: Props) {
                       </span>
                       <button
                         type="button"
-                        onClick={() => setPreviewVoucher(editingVoucher)}
+                        onClick={() => openVoucherPreview(editingVoucher)}
                         className="font-semibold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
                       >
                         Preview
@@ -1071,10 +1081,11 @@ export function LogExpense({ api, societyId }: Props) {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setPreviewVoucher({
+                                  openVoucherPreview({
                                     voucherId: row.voucher_id,
                                     voucherCode: row.voucher_code,
                                     fileName: row.voucher_file_name || row.voucher_code,
+                                    filePath: row.voucher_file_path,
                                   })
                                 }
                                 title={`Preview ${row.voucher_file_name || row.voucher_code}`}
@@ -1157,7 +1168,7 @@ export function LogExpense({ api, societyId }: Props) {
         </section>
       </div>
 
-      {/* Inline Receipt Preview Dialog */}
+      {/* Shared receipt inspector with an optional full-window mode */}
       {previewVoucher && (
         <div
           role="dialog"
@@ -1167,8 +1178,8 @@ export function LogExpense({ api, societyId }: Props) {
           onClick={() => setPreviewVoucher(null)}
         >
           <div
-            className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+            onClick={(event) => event.stopPropagation()}
           >
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -1183,20 +1194,14 @@ export function LogExpense({ api, societyId }: Props) {
                 Close
               </button>
             </div>
-            <div className="p-4 bg-slate-100 overflow-auto flex-1 flex items-center justify-center">
-              {previewVoucher.fileName.toLowerCase().endsWith(".pdf") ? (
-                <iframe
-                  title={previewVoucher.fileName}
-                  src={api.voucherFileUrl(societyId, previewVoucher.voucherId)}
-                  className="w-full h-[65vh] bg-white rounded border border-slate-200"
-                />
-              ) : (
-                <img
-                  src={api.voucherFileUrl(societyId, previewVoucher.voucherId)}
-                  alt={previewVoucher.fileName}
-                  className="max-h-[65vh] max-w-full object-contain rounded shadow-sm bg-white"
-                />
-              )}
+            <div className="min-h-0 flex-1">
+              <ReceiptInspector
+                fileUrl={api.voucherFileUrl(societyId, previewVoucher.voucherId)}
+                fileType={previewVoucher.fileName.split(".").pop()?.toLowerCase() || "image"}
+                filePath={previewVoucher.filePath}
+                mode={inspectorMode}
+                onModeChange={setInspectorMode}
+              />
             </div>
           </div>
         </div>

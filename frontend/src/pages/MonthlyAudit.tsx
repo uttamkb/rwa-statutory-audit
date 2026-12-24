@@ -7,6 +7,9 @@ import { ReceiptViewer } from "../components/ReceiptViewer";
 import { buildExpenseCandidates, type ExpenseCandidate } from "../lib/receiptMatch";
 import { HelpTip } from "../components/HelpTip";
 import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+import { Collapsible } from "../components/Collapsible";
+import { useUiPref } from "../lib/useUiPref";
+import { StagingTray } from "../components/StagingTray";
 
 interface Props {
   api: AuditApiClient;
@@ -15,6 +18,14 @@ interface Props {
 }
 
 type AuditTab = "unrecorded" | "unmatched" | "matched" | "bridges" | "controls";
+type PaneSplit = "60/40" | "50/50" | "30/70" | "0/100";
+
+const PANE_SPLIT_CLASSES: Record<PaneSplit, string> = {
+  "60/40": "xl:grid-cols-[minmax(0,60fr)_minmax(0,40fr)]",
+  "50/50": "xl:grid-cols-[minmax(0,50fr)_minmax(0,50fr)]",
+  "30/70": "xl:grid-cols-[minmax(0,30fr)_minmax(0,70fr)]",
+  "0/100": "xl:grid-cols-[minmax(0,0fr)_minmax(0,100fr)]",
+};
 
 export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) => {
   const [months, setMonths] = useState<any[]>([]);
@@ -25,11 +36,15 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   societyRef.current = societyId;
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [tab, setTab] = useState<AuditTab>("unrecorded");
+  const [showCombinedExpenses, setShowCombinedExpenses] = useState(false);
+  const [selectedRows, setSelectedRows] = useState<Map<number, ExpenseCandidate>>(new Map());
+  const [activeVoucherId, setActiveVoucherId] = useState<number | null>(null);
   const [selectedExp, setSelectedExp] = useState<{
     id: number;
     month_key: string;
     label: string;
     voucherId?: number | null;
+    originTab?: "matched" | "unmatched";
   } | null>(null);
   const [ocrMissing, setOcrMissing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,14 +52,33 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   const [pdfPw, setPdfPw] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
+  const [undoLink, setUndoLink] = useState<{
+    expenseEntryId: number;
+    voucherId: number;
+    monthKey: string;
+  } | null>(null);
+  const toastSequence = useRef(0);
+  const [monthRailCollapsed, setMonthRailCollapsed] = useUiPref("month-rail-collapsed", false);
+  const [tieOutCollapsed, setTieOutCollapsed] = useUiPref("month-tieout-collapsed", false);
+  const [paneSplit, setPaneSplit] = useUiPref<PaneSplit>("pane-split", "60/40");
 
   useEffect(() => {
     api.health().then((h) => setOcrMissing(h.ocr === "missing")).catch(() => undefined);
   }, [api]);
 
-  function showToast(msg: string) {
+  function showToast(
+    msg: string,
+    undo?: { expenseEntryId: number; voucherId: number; monthKey: string }
+  ) {
+    const sequence = ++toastSequence.current;
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 4000);
+    setUndoLink(undo ?? null);
+    setTimeout(() => {
+      if (toastSequence.current === sequence) {
+        setToast("");
+        setUndoLink(null);
+      }
+    }, 4000);
   }
 
   async function loadMonths(resetActive = false) {
@@ -93,6 +127,8 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   // Reset selectedExp when switching months (Fixes F1 cross-month override bug!)
   useEffect(() => {
     setSelectedExp(null);
+    setSelectedRows(new Map());
+    setActiveVoucherId(null);
     if (activeMonth) loadDetail(activeMonth);
   }, [activeMonth, societyId]);
 
@@ -248,20 +284,50 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     }
   }
 
-  async function handleUnlinkVoucher(expenseEntryId: number) {
+  async function handleUnlinkVoucher(
+    expenseEntryId: number,
+    voucherId?: number,
+    monthKey = activeMonth
+  ) {
     setError("");
     try {
       await api.unlinkVoucher(societyId, expenseEntryId);
       await loadMonths();
-      if (activeMonth) await loadDetail(activeMonth);
-      showToast("Receipt unlinked.");
+      if (monthKey) await loadDetail(monthKey);
+      showToast(
+        "Receipt unlinked.",
+        voucherId && monthKey ? { expenseEntryId, voucherId, monthKey } : undefined
+      );
     } catch (err: any) {
       setError(err.message || "Failed to unlink receipt.");
     }
   }
 
+  async function handleUndoUnlink() {
+    if (!undoLink) return;
+    const link = undoLink;
+    setUndoLink(null);
+    setError("");
+    try {
+      await api.saveOverride(societyId, {
+        month_key: link.monthKey,
+        target_type: "EXPENSE_VOUCHER",
+        target_id: link.expenseEntryId,
+        resolution_type: "VOUCHED",
+        linked_id: link.voucherId,
+        note: "Restored with Undo after unlinking receipt",
+      });
+      await loadMonths();
+      await loadDetail(link.monthKey);
+      showToast("Receipt link restored.");
+    } catch (err: any) {
+      setError(err.message || "Failed to restore receipt link.");
+    }
+  }
+
   async function handleToggleAccountFund(accountId: number, currentFund: string) {
     const nextFund = currentFund === "CORPUS" ? "OPERATING" : "CORPUS";
+    if (!window.confirm(`Switch this account from ${currentFund} to ${nextFund}?`)) return;
     setError("");
     try {
       await api.updateAccountFundType(societyId, accountId, nextFund);
@@ -273,31 +339,58 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     }
   }
 
-  const showReceiptPane = tab === "matched" || tab === "unmatched";
+  const showReceiptPane =
+    showCombinedExpenses || tab === "matched" || tab === "unmatched";
+  const detailCurrent = detail?.month_key === activeMonth;
+  const expenseCandidates = detailCurrent
+    ? buildExpenseCandidates(detail, formatInrFromPaise)
+    : [];
+  const expenseCandidatesById = new Map(expenseCandidates.map((candidate) => [candidate.id, candidate]));
+  const selectedExpenseIds = new Set(selectedRows.keys());
+  const stagedRows = [...selectedRows.values()];
   const unrecordedPaise = detail
     ? detail.unrecorded_debits.reduce((s: number, d: any) => s + (d.debit_paise || 0), 0)
     : 0;
+
+  function toggleStagedExpense(expenseId: number) {
+    const candidate = expenseCandidatesById.get(expenseId);
+    if (!candidate) return;
+    setSelectedRows((current) => {
+      const next = new Map(current);
+      if (next.has(expenseId)) next.delete(expenseId);
+      else next.set(expenseId, candidate);
+      return next;
+    });
+  }
+
+  function clearStagedExpenses() {
+    setSelectedRows(new Map());
+  }
 
   return (
     <div className="flex flex-col md:flex-row min-h-[calc(100vh-56px)]">
       {/* Responsive Left Month Rail */}
       <aside
         aria-label="Audit months"
-        className="w-full md:w-64 border-b md:border-b-0 md:border-r border-slate-200 bg-white flex flex-col shrink-0"
+        className={`w-full ${monthRailCollapsed ? "md:w-11" : "md:w-64"} border-b md:border-b-0 md:border-r border-slate-200 bg-white flex flex-col shrink-0`}
       >
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-            Audit Months
-          </span>
-          <button
-            type="button"
-            disabled={busy || months.length === 0}
-            onClick={handleReconcileAll}
-            className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
-          >
-            Reconcile All
-          </button>
-        </div>
+        <Collapsible
+          label="Audit months"
+          collapsed={monthRailCollapsed}
+          onToggle={() => setMonthRailCollapsed(!monthRailCollapsed)}
+          className="flex h-full flex-col overflow-hidden"
+        >
+          <>
+            <div className="px-3 pb-3 border-b border-slate-200 flex items-center justify-end">
+              <button
+                type="button"
+                disabled={busy || months.length === 0}
+                onClick={handleReconcileAll}
+                className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+              >
+                Reconcile All
+              </button>
+            </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-60 md:max-h-none">
           {months.length === 0 && (
@@ -363,6 +456,8 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
             Stitch & Export Audit Pack →
           </button>
         </div>
+          </>
+        </Collapsible>
       </aside>
 
       {/* Main Workbench */}
@@ -375,6 +470,25 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
             <p className="text-xs text-slate-600">
               Deterministic Bank ↔ Expense Tracker reconciliation & human-auditor receipt vouching
             </p>
+            {showReceiptPane && (
+              <div role="group" aria-label="Workbench pane split" className="mt-2 inline-flex items-center gap-1">
+                {(["60/40", "50/50", "30/70", "0/100"] as const).map((split) => (
+                  <button
+                    key={split}
+                    type="button"
+                    aria-pressed={paneSplit === split}
+                    onClick={() => setPaneSplit(split)}
+                    className={`rounded border px-2 py-1 text-[11px] font-semibold ${
+                      paneSplit === split
+                        ? "border-blue-700 bg-blue-700 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {split}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button
@@ -409,14 +523,37 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
           </div>
         )}
         {toast && (
-          <div role="status" aria-live="polite" className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
-            {toast}
+          <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
+            <span>{toast}</span>
+            {undoLink && (
+              <button
+                type="button"
+                onClick={handleUndoUnlink}
+                className="shrink-0 rounded border border-emerald-700 px-2.5 py-1 font-semibold text-emerald-900 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                Undo
+              </button>
+            )}
           </div>
         )}
 
         {/* Account Tie-Out Strip (Monthly outflows + real verification badge — F20) */}
-        {detail && (
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4">
+        {detailCurrent && detail && (
+          <Collapsible
+            label="Bank tie-out"
+            collapsed={tieOutCollapsed}
+            onToggle={() => setTieOutCollapsed(!tieOutCollapsed)}
+            collapsedContent={
+              <div className="px-3 py-2 text-xs font-semibold text-emerald-800">
+                {detail.accounts.every((account: any) => account.balance_verified)
+                  ? "Verified ₹0.00"
+                  : "Some account balances are unverified"}
+                {" · "}{detail.accounts.length} account(s)
+              </div>
+            }
+            className="rounded-xl border border-slate-200 bg-slate-50"
+          >
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4 p-3">
             {detail.accounts.map((a: any) => (
               <div key={a.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
                 <div className="flex items-center justify-between text-xs gap-2">
@@ -471,6 +608,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               </div>
             </div>
           </div>
+          </Collapsible>
         )}
 
         {/* Accessible Tab Bar (Fixes F16, F18) */}
@@ -545,7 +683,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               [
                 "matched",
                 `Matched & Vouching (${groupSplitMatches(detail?.matched ?? []).length})`,
-                "Bank outflows cleanly matched to Expense Tracker rows. Click Attach Bill to link receipt photos or PDFs side-by-side.",
+                "Bank outflows matched to Expense Tracker rows. Attach one bill to split payments, then inspect it in the side-by-side or full-window viewer.",
               ],
               [
                 "bridges",
@@ -558,15 +696,34 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 "Automated Indian RWA statutory checks: Corpus vs Operating fund separation, MC approval threshold (≥ ₹25,000), and unrecorded gaps.",
               ],
             ] as const
-          ).map(([key, label, hint]) => (
+          ).map(([key, label, hint], idx, allTabs) => (
             <button
               key={key}
+              id={`audit-tab-${key}`}
               type="button"
               role="tab"
               title={hint}
               aria-selected={tab === key}
-              onClick={() => setTab(key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+              aria-controls={`audit-panel-${key}`}
+              tabIndex={tab === key ? 0 : -1}
+              onClick={() => {
+                setTab(key);
+                if (key !== "matched" && key !== "unmatched") setShowCombinedExpenses(false);
+              }}
+              onKeyDown={(event) => {
+                let nextIdx: number | null = null;
+                if (event.key === "ArrowRight") nextIdx = (idx + 1) % allTabs.length;
+                else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + allTabs.length) % allTabs.length;
+                else if (event.key === "Home") nextIdx = 0;
+                else if (event.key === "End") nextIdx = allTabs.length - 1;
+                if (nextIdx === null) return;
+                event.preventDefault();
+                const nextKey = allTabs[nextIdx][0];
+                setTab(nextKey);
+                if (nextKey !== "matched" && nextKey !== "unmatched") setShowCombinedExpenses(false);
+                document.getElementById(`audit-tab-${nextKey}`)?.focus();
+              }}
+              className={`min-h-8 px-3 py-1.5 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                 tab === key
                   ? "bg-slate-900 text-white"
                   : "text-slate-700 hover:bg-slate-200"
@@ -575,25 +732,69 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               {label}
             </button>
           ))}
+          <label className="inline-flex items-center gap-1.5 px-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={showCombinedExpenses}
+              onChange={(event) => {
+                setShowCombinedExpenses(event.target.checked);
+                if (event.target.checked) setTab("unmatched");
+              }}
+              className="rounded border-slate-300"
+            />
+            Show Matched + Unmatched together
+          </label>
           <HelpTip
             align="right"
             label="How the 5 Monthly Audit tabs work"
-            text="Start with Unrecorded Bank Debits to catch missing expenses, review Matched & Vouching to attach bills side-by-side, verify Credit Card/Cash/TDS bridges, and resolve Audit Controls before exporting."
+            text="Start with Unrecorded Bank Debits to catch missing expenses, review Matched & Vouching to attach one bill to multiple split payments using the zoomable full-window inspector, verify Credit Card/Cash/TDS bridges, and resolve Audit Controls before exporting."
           />
         </div>
 
-        {loadingDetail && (
+        {selectedExp?.originTab && (tab !== selectedExp.originTab || showCombinedExpenses) && (
+          <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+            <span>
+              Linking from: {selectedExp.originTab === "matched" ? "Matched" : "Unmatched"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedExp(null)}
+              className="font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        {detailCurrent && stagedRows.length > 0 && (
+          <StagingTray
+            rows={stagedRows}
+            activeVoucherId={activeVoucherId}
+            onClear={clearStagedExpenses}
+            onLinkVoucher={(voucherId, candidate) =>
+              handleLinkVoucher(voucherId, { id: candidate.id, label: candidate.label })
+            }
+          />
+        )}
+
+        {loadingDetail && !detailCurrent && (
           <div role="status" className="p-8 text-center text-xs text-slate-600 bg-white border border-slate-200 rounded-xl">
             Loading {formatMonthLabel(activeMonth)} audit records...
           </div>
         )}
 
-        {!loadingDetail && detail && (
+        {detailCurrent && detail && (
           <div
+            id={`audit-panel-${tab}`}
             role="tabpanel"
-            className={showReceiptPane ? "grid grid-cols-1 xl:grid-cols-12 gap-5" : ""}
+            aria-labelledby={`audit-tab-${tab}`}
+            className={
+              showReceiptPane
+                ? `grid grid-cols-1 gap-5 ${PANE_SPLIT_CLASSES[paneSplit]}`
+                : ""
+            }
           >
-            <div className={showReceiptPane ? "xl:col-span-7 min-w-0" : "w-full"}>
+            <div className={`${showReceiptPane ? "min-w-0" : "w-full"} ${showReceiptPane && paneSplit === "0/100" ? "hidden" : ""}`}>
               {tab === "bridges" ? (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 text-xs">
@@ -719,6 +920,37 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                     </div>
                   )}
                 </div>
+              ) : showCombinedExpenses ? (
+                <div className="space-y-4">
+                  <ExceptionTable
+                    title={`Unmatched Expense Tracker — ${formatMonthLabel(activeMonth)}`}
+                    kind="unmatched"
+                    rows={detail.unmatched_expenses}
+                    unmatchedExpensesPool={detail.unmatched_expenses}
+                    selectedExpenseId={selectedExp?.id ?? null}
+                    selectedExpenseIds={selectedExpenseIds}
+                    onToggleStagedExpense={toggleStagedExpense}
+                    onSelectExpense={(id, label, voucherId) =>
+                      setSelectedExp({ id, month_key: activeMonth, label, voucherId, originTab: "unmatched" })
+                    }
+                    onUnlinkVoucher={handleUnlinkVoucher}
+                  />
+                  <ExceptionTable
+                    title={`Matched Ledger & Receipt Vouching — ${formatMonthLabel(activeMonth)}`}
+                    kind="matched"
+                    rows={detail.matched}
+                    unmatchedExpensesPool={detail.unmatched_expenses}
+                    selectedExpenseId={selectedExp?.id ?? null}
+                    selectedExpenseIds={selectedExpenseIds}
+                    onToggleStagedExpense={toggleStagedExpense}
+                    onSelectExpense={(id, label, voucherId) =>
+                      setSelectedExp({ id, month_key: activeMonth, label, voucherId, originTab: "matched" })
+                    }
+                    onResolveBankDebit={handleResolveDebit}
+                    onRevertOverride={handleRevertOverride}
+                    onUnlinkVoucher={handleUnlinkVoucher}
+                  />
+                </div>
               ) : (
                 <ExceptionTable
                   title={
@@ -738,8 +970,18 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   }
                   unmatchedExpensesPool={detail.unmatched_expenses}
                   selectedExpenseId={selectedExp?.id ?? null}
+                  selectedExpenseIds={selectedExpenseIds}
+                  onToggleStagedExpense={
+                    tab === "matched" || tab === "unmatched" ? toggleStagedExpense : undefined
+                  }
                   onSelectExpense={(id, label, voucherId) =>
-                    setSelectedExp({ id, month_key: activeMonth, label, voucherId })
+                    setSelectedExp({
+                      id,
+                      month_key: activeMonth,
+                      label,
+                      voucherId,
+                      originTab: tab === "matched" || tab === "unmatched" ? tab : undefined,
+                    })
                   }
                   onResolveBankDebit={handleResolveDebit}
                   onRevertOverride={handleRevertOverride}
@@ -758,7 +1000,9 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   focusVoucherId={selectedExp?.voucherId}
                   selectedExpense={selectedExp}
                   onLinkVoucher={(voucherId) => handleLinkVoucher(voucherId)}
-                  expenseCandidates={buildExpenseCandidates(detail, formatInrFromPaise)}
+                  onUnlinkVoucher={handleUnlinkVoucher}
+                  onActiveVoucherChange={setActiveVoucherId}
+                  expenseCandidates={expenseCandidates}
                   onLinkSuggestion={handleLinkSuggestion}
                   onLinkGroup={handleLinkGroup}
                   onCorrectVoucher={handleCorrectVoucher}

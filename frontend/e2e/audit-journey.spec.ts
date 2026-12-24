@@ -65,13 +65,23 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   await expect(page.getByRole("table").getByText("BESCOM").first()).toBeVisible();
 
   // The descriptively named bescom_april.jpg is vouched automatically; unlink it to exercise manual attach
-  await expect(page.getByText(/Bill found · VCH-2026-04-001/)).toBeVisible();
+  await expect(page.getByText(/Vouched · VCH-2026-04-001/)).toBeVisible();
+  await page.getByRole("button", { name: /Unlink receipt VCH-2026-04-001/i }).click();
+  await expect(page.getByText(/Receipt unlinked/i)).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText(/Receipt link restored/i)).toBeVisible();
+  await expect(page.getByText(/Vouched · VCH-2026-04-001/)).toBeVisible();
   await page.getByRole("button", { name: /Unlink receipt VCH-2026-04-001/i }).click();
   await expect(page.getByText(/Receipt unlinked/i)).toBeVisible();
 
   // Select BESCOM in April, then switch to May — verify selectedExp resets (Fixes F1!)
   await page.getByRole("button", { name: "Attach Bill" }).first().click();
   await expect(page.getByRole("button", { name: /Link to BESCOM/i })).toBeVisible();
+  await page.getByRole("tab", { name: /Matched & Vouching/i }).click();
+  await expect(page.getByText("Linking from: Unmatched")).toBeVisible();
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.getByText("Linking from: Unmatched")).toHaveCount(0);
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
 
   await page.getByRole("button", { name: /May 2026/i }).click();
   await expect(page.getByRole("heading", { name: "May 2026", exact: true })).toBeVisible();
@@ -102,7 +112,16 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
     .setInputFiles(path.join(wsDir, "All Bills", "April", "bescom_april.jpg"));
   await page.getByRole("button", { name: "Save Expense" }).click();
   await expect(page.getByText(/Expense saved to SQLite \(₹4,250\.50\)/i)).toBeVisible();
-  await expect(page.getByRole("table").getByText("Aqua Water Tankers")).toBeVisible();
+  const loggedExpense = page.getByRole("row", { name: /Aqua Water Tankers/ });
+  await expect(loggedExpense).toBeVisible();
+  await loggedExpense.getByRole("button", { name: /VCH-/ }).click();
+  const expenseReceipt = page.getByRole("dialog", { name: /Receipt preview VCH-/ });
+  await expect(expenseReceipt.getByRole("button", { name: "Magnifier" })).toBeVisible();
+  await expect(expenseReceipt.getByRole("button", { name: "Open in full window" })).toBeVisible();
+  await expenseReceipt.getByRole("button", { name: "Open in full window" }).click();
+  await expect(page.getByRole("dialog", { name: "Receipt inspector" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(expenseReceipt).toHaveCount(0);
   await page.getByRole("button", { name: /Export Updated Excel Register/i }).click();
   await expect(page.getByText(/Excel register refreshed/i)).toBeVisible();
   await expect(page.getByRole("link", { name: /Download \.xlsx/i })).toBeVisible();

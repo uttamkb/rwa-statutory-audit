@@ -94,6 +94,135 @@ def test_api_end_to_end_workspace_flow(tmp_path: Path):
     assert agm_data["analysis"]["expense_entry_count"] == 1
 
 
+def test_voucher_only_override_stays_in_unmatched_expenses(tmp_path: Path):
+    ws_dir = tmp_path / "voucher_only_ws"
+    (ws_dir / "All Bills" / "April").mkdir(parents=True)
+    (ws_dir / "All Bills" / "April" / "receipt.jpg").write_bytes(b"\xff\xd8\xff\xe0testjpg")
+    (ws_dir / "Expense_tracker_2026.csv").write_text(
+        "date,Category,Description,Amount,Payment Method,Vendor Name,Approved By\n"
+        "2026-04-05,Utilities,Repair,500,UPI,Local Repair,\n",
+        encoding="utf-8",
+    )
+    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    opened = client.post(
+        "/workspaces/open",
+        json={
+            "workspace_dir": str(ws_dir),
+            "society_name": "Sanvi",
+            "financial_year": "FY 2026-27",
+        },
+    )
+    society_id = opened.json()["society_id"]
+    imported = client.post(f"/workspaces/{society_id}/import", json={})
+    assert imported.status_code == 200
+    assert client.post(f"/workspaces/{society_id}/months/2026-04/reconcile").status_code == 200
+
+    before = client.get(f"/workspaces/{society_id}/months/2026-04").json()
+    expense = before["unmatched_expenses"][0]
+    voucher_id = before["vouchers"][0]["id"]
+    linked = client.post(
+        f"/workspaces/{society_id}/overrides",
+        json={
+            "month_key": "2026-04",
+            "target_type": "EXPENSE_VOUCHER",
+            "target_id": expense["id"],
+            "resolution_type": "VOUCHED",
+            "linked_id": voucher_id,
+            "note": "Receipt checked",
+        },
+    )
+    assert linked.status_code == 200
+
+    detail = client.get(f"/workspaces/{society_id}/months/2026-04").json()
+    assert any(row["id"] == expense["id"] and row["voucher_id"] == voucher_id
+               for row in detail["unmatched_expenses"])
+    assert all(row["bank_txn_id"] is not None for row in detail["matched"])
+
+
+def test_vouchers_include_cross_month_expense_allocations_and_fy_scope(tmp_path: Path):
+    ws_dir = tmp_path / "cross_month_ws"
+    for month in ("April", "May"):
+        bills_dir = ws_dir / "All Bills" / month
+        bills_dir.mkdir(parents=True)
+        (bills_dir / f"bill_{month.lower()}.jpg").write_bytes(
+            b"\xff\xd8\xff\xe0testjpg" + month.encode()
+        )
+    (ws_dir / "Expense_tracker_2026.csv").write_text(
+        "date,Category,Description,Amount,Payment Method,Vendor Name,Approved By\n"
+        "2026-04-05,Utilities,Advance payment,40000,UPI,Local Repair,\n"
+        "2026-05-05,Utilities,Final payment,60000,UPI,Local Repair,\n",
+        encoding="utf-8",
+    )
+    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    opened = client.post(
+        "/workspaces/open",
+        json={
+            "workspace_dir": str(ws_dir),
+            "society_name": "Sanvi",
+            "financial_year": "FY 2026-27",
+        },
+    )
+    society_id = opened.json()["society_id"]
+    imported = client.post(f"/workspaces/{society_id}/import", json={})
+    assert imported.status_code == 200
+    assert imported.json()["vouchers_added"] == 2
+    for month_key in ("2026-04", "2026-05"):
+        assert client.post(
+            f"/workspaces/{society_id}/months/{month_key}/reconcile"
+        ).status_code == 200
+
+    april = client.get(f"/workspaces/{society_id}/months/2026-04").json()
+    may = client.get(f"/workspaces/{society_id}/months/2026-05").json()
+    assert april["vouchers"] and may["vouchers"], (april["vouchers"], may["vouchers"])
+    vouchers_by_month = {v["month_key"]: v for v in april["vouchers"] + may["vouchers"]}
+    april_voucher = vouchers_by_month["2026-04"]
+    april_expense = april["unmatched_expenses"][0]
+    may_expense = may["unmatched_expenses"][0]
+
+    for month_key, expense in (("2026-04", april_expense), ("2026-05", may_expense)):
+        linked = client.post(
+            f"/workspaces/{society_id}/overrides",
+            json={
+                "month_key": month_key,
+                "target_type": "EXPENSE_VOUCHER",
+                "target_id": expense["id"],
+                "resolution_type": "VOUCHED",
+                "linked_id": april_voucher["id"],
+            },
+        )
+        assert linked.status_code == 200
+
+    may_after_link = client.get(f"/workspaces/{society_id}/months/2026-05").json()
+    cross_month_voucher = next(
+        v for v in may_after_link["vouchers"] if v["id"] == april_voucher["id"]
+    )
+    assert cross_month_voucher["is_other_month"] is True
+    assert cross_month_voucher["linked_paise"] == 10_000_000
+    assert len(cross_month_voucher["linked_expenses"]) == 2
+    assert {row["month_key"] for row in cross_month_voucher["linked_expenses"]} == {
+        "2026-04",
+        "2026-05",
+    }
+
+    fy_vouchers = client.get(f"/workspaces/{society_id}/vouchers?scope=fy")
+    assert fy_vouchers.status_code == 200
+    assert {v["id"] for v in fy_vouchers.json()} == {
+        v["id"] for v in vouchers_by_month.values()
+    }
+    assert next(v for v in fy_vouchers.json() if v["id"] == april_voucher["id"])[
+        "linked_paise"
+    ] == 10_000_000
+
+    assert client.post(
+        f"/workspaces/{society_id}/vouchers/unlink",
+        json={"expense_entry_id": may_expense["id"]},
+    ).status_code == 200
+    april_after_unlink = client.get(f"/workspaces/{society_id}/months/2026-04").json()
+    remaining = next(v for v in april_after_unlink["vouchers"] if v["id"] == april_voucher["id"])
+    assert remaining["linked_paise"] == 4_000_000
+    assert len(remaining["linked_expenses"]) == 1
+
+
 def test_selected_fiscal_year_scopes_workspace_and_exports(tmp_path: Path):
     ws_dir = tmp_path / "scoped_ws"
     ws_dir.mkdir()

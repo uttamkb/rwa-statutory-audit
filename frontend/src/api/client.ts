@@ -15,6 +15,32 @@ export interface TrackerSyncStatus {
   last_error: string;
 }
 
+export interface VoucherAllocation {
+  expense_entry_id: number;
+  vendor_name: string;
+  amount_paise: number;
+  txn_date: string;
+  month_key: string;
+}
+
+export interface Voucher {
+  id: number;
+  voucher_code: string;
+  month_key: string;
+  file_name: string;
+  file_type: string;
+  ocr_vendor: string;
+  ocr_date: string;
+  ocr_invoice_no: string;
+  ocr_amount_paise: number;
+  ocr_confidence: string;
+  is_linked: boolean;
+  linked_count: number;
+  linked_expenses: VoucherAllocation[];
+  linked_paise: number;
+  is_other_month: boolean;
+}
+
 export interface AgmBudgetInsightsResponse {
   analysis: {
     society_name: string;
@@ -358,7 +384,7 @@ export class AuditApiClient {
       matched: any[];
       unrecorded_debits: any[];
       unmatched_expenses: any[];
-      vouchers: any[];
+      vouchers: Voucher[];
       findings: any[];
       bridges: {
         cc_bill_payments_paise: number;
@@ -372,6 +398,10 @@ export class AuditApiClient {
         tds_challans_paise: number;
       };
     }>(`/workspaces/${societyId}/months/${monthKey}`);
+  }
+
+  listFyVouchers(societyId: number) {
+    return this.request<Voucher[]>(`/workspaces/${societyId}/vouchers?scope=fy`);
   }
 
   saveOverride(

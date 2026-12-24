@@ -331,6 +331,88 @@ def create_app(
             )
         return fiscal_year
 
+    def _voucher_rows(society_id: int, month_key: str | None = None) -> list[dict[str, Any]]:
+        if month_key is None:
+            fiscal_year = _fiscal_year_for(_get_society(society_id))
+            vouchers = conn.execute(
+                """
+                SELECT * FROM vouchers
+                WHERE society_id = ? AND month_key BETWEEN ? AND ?
+                ORDER BY voucher_code, id
+                """,
+                (society_id, fiscal_year.start_month_key, fiscal_year.end_month_key),
+            ).fetchall()
+        else:
+            vouchers = conn.execute(
+                """
+                SELECT v.* FROM vouchers v
+                WHERE v.society_id = ? AND (
+                    v.month_key = ? OR EXISTS (
+                        SELECT 1
+                        FROM reconciliation_matches rm
+                        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+                            AND ee.society_id = rm.society_id
+                        WHERE rm.society_id = v.society_id
+                          AND rm.voucher_id = v.id
+                          AND ee.month_key = ?
+                    )
+                )
+                ORDER BY v.voucher_code, v.id
+                """,
+                (society_id, month_key, month_key),
+            ).fetchall()
+
+        linked_expenses: dict[int, list[dict[str, Any]]] = {}
+        linked_expense_ids: dict[int, set[int]] = {}
+        linked_voucher_ids: set[int] = set()
+        linked_rows = conn.execute(
+            """
+            SELECT DISTINCT rm.voucher_id, ee.id AS expense_entry_id, ee.vendor_name,
+                   ee.amount_paise, ee.txn_date, ee.month_key
+            FROM reconciliation_matches rm
+            LEFT JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+                AND ee.society_id = rm.society_id
+            WHERE rm.society_id = ? AND rm.voucher_id IS NOT NULL
+            ORDER BY rm.voucher_id, ee.txn_date, ee.id
+            """,
+            (society_id,),
+        ).fetchall()
+        for row in linked_rows:
+            voucher_id = int(row["voucher_id"])
+            linked_voucher_ids.add(voucher_id)
+            expense_id = row["expense_entry_id"]
+            if expense_id is None:
+                continue
+            expense_id = int(expense_id)
+            seen = linked_expense_ids.setdefault(voucher_id, set())
+            if expense_id in seen:
+                continue
+            seen.add(expense_id)
+            linked_expenses.setdefault(voucher_id, []).append(
+                {
+                    "expense_entry_id": expense_id,
+                    "vendor_name": row["vendor_name"],
+                    "amount_paise": int(row["amount_paise"]),
+                    "txn_date": row["txn_date"],
+                    "month_key": row["month_key"],
+                }
+            )
+
+        result = []
+        for voucher in vouchers:
+            voucher_data = dict(voucher)
+            voucher_id = int(voucher_data["id"])
+            allocations = linked_expenses.get(voucher_id, [])
+            voucher_data["is_linked"] = voucher_id in linked_voucher_ids
+            voucher_data["linked_count"] = len(allocations)
+            voucher_data["linked_expenses"] = allocations
+            voucher_data["linked_paise"] = sum(row["amount_paise"] for row in allocations)
+            voucher_data["is_other_month"] = (
+                month_key is not None and voucher_data["month_key"] != month_key
+            )
+            result.append(voucher_data)
+        return result
+
     def _out_of_scope_counts(society_id: int, fiscal_year: FiscalYear) -> dict[str, int]:
         outside = (
             f"month_key < ? OR month_key > ?"
@@ -905,7 +987,7 @@ def create_app(
                         AND ov.target_type = 'BANK_TXN' AND ov.target_content_key = bt.content_key
                         AND rm.match_tier = 'MANUAL_OVERRIDE'
                     WHERE rm.society_id = ? AND rm.month_key = ?
-                      AND NOT (rm.match_tier = 'AUTO_VOUCHER' AND rm.bank_txn_id IS NULL)
+                      AND rm.bank_txn_id IS NOT NULL
                     ORDER BY COALESCE(bt.txn_date, ee.txn_date), rm.id
                     """,
                     (society_id, month_key),
@@ -958,24 +1040,18 @@ def create_app(
                     if i["amount_paise"] == e["amount_paise"]
                     and abs((_date.fromisoformat(i["txn_date"]) - _date.fromisoformat(e["txn_date"])).days) <= 7
                 ]
-            linked_counts = {
-                r[0]: r[1]
-                for r in conn.execute(
-                    "SELECT voucher_id, COUNT(DISTINCT expense_entry_id) FROM reconciliation_matches "
-                    "WHERE society_id = ? AND voucher_id IS NOT NULL GROUP BY voucher_id",
-                    (society_id,),
-                )
-            }
-            linked_voucher_ids = set(linked_counts)
-            vouchers = []
-            for v in conn.execute(
-                "SELECT * FROM vouchers WHERE society_id = ? AND month_key = ? ORDER BY voucher_code",
-                (society_id, month_key),
-            ):
-                vd = dict(v)
-                vd["is_linked"] = vd["id"] in linked_voucher_ids
-                vd["linked_count"] = int(linked_counts.get(vd["id"], 0))
-                vouchers.append(vd)
+            vouchers = _voucher_rows(society_id, month_key)
+            voucher_by_id = {int(v["id"]): v for v in vouchers}
+            for row in matched_rows:
+                voucher = voucher_by_id.get(row["voucher_id"])
+                if voucher:
+                    row["voucher_ocr_amount_paise"] = int(voucher["ocr_amount_paise"])
+                    row["voucher_linked_paise"] = int(voucher["linked_paise"])
+            for row in unmatched_expenses:
+                voucher = voucher_by_id.get(row["voucher_id"])
+                if voucher:
+                    row["voucher_ocr_amount_paise"] = int(voucher["ocr_amount_paise"])
+                    row["voucher_linked_paise"] = int(voucher["linked_paise"])
             findings = [
                 dict(f)
                 for f in conn.execute(
@@ -1069,6 +1145,14 @@ def create_app(
                     "tds_challans_paise": int(tds_chal),
                 },
             }
+
+    @app.get("/workspaces/{society_id}/vouchers")
+    def list_fy_vouchers(society_id: int, scope: str = Query("fy")):
+        with db_lock:
+            _get_society(society_id)
+            if scope != "fy":
+                raise HTTPException(status_code=400, detail="Voucher scope must be 'fy'.")
+            return _voucher_rows(society_id)
 
     @app.post("/workspaces/{society_id}/overrides")
     def save_override(society_id: int, req: OverrideRequest):
@@ -1377,7 +1461,11 @@ def create_app(
                            (SELECT v.file_name FROM reconciliation_matches rm
                             JOIN vouchers v ON v.id = rm.voucher_id
                             WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
-                            ORDER BY rm.id DESC LIMIT 1) AS voucher_file_name
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_file_name,
+                           (SELECT v.file_path FROM reconciliation_matches rm
+                            JOIN vouchers v ON v.id = rm.voucher_id
+                            WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
+                            ORDER BY rm.id DESC LIMIT 1) AS voucher_file_path
                     FROM expense_entries ee
                     WHERE {where_sql}
                     ORDER BY ee.txn_date DESC, ee.id DESC

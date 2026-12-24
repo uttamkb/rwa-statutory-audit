@@ -168,6 +168,7 @@ def test_expense_logger_api_endpoints(tmp_path: Path):
     ).json()["expenses"][0]
     assert listed_after_receipt["voucher_id"] == replacement["voucher"]["id"]
     assert listed_after_receipt["voucher_file_name"] == "replacement.pdf"
+    assert listed_after_receipt["voucher_file_path"] == replacement["voucher"]["file_path"]
 
     out_of_scope_create = client.post(
         f"/workspaces/{soc_id}/expenses",

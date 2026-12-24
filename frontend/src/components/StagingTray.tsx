@@ -1,0 +1,74 @@
+import React, { useState } from "react";
+import { Link2, X } from "lucide-react";
+import { formatInrFromPaise } from "../api/client";
+import type { ExpenseCandidate } from "../lib/receiptMatch";
+
+interface Props {
+  rows: ExpenseCandidate[];
+  activeVoucherId: number | null;
+  onClear: () => void;
+  onLinkVoucher: (voucherId: number, expense: ExpenseCandidate) => Promise<void>;
+}
+
+export const StagingTray: React.FC<Props> = ({
+  rows,
+  activeVoucherId,
+  onClear,
+  onLinkVoucher,
+}) => {
+  const [linking, setLinking] = useState(false);
+  const [error, setError] = useState("");
+  const totalPaise = rows.reduce((total, row) => total + row.amountPaise, 0);
+
+  async function linkRows() {
+    if (activeVoucherId === null || rows.length === 0) return;
+    setLinking(true);
+    setError("");
+    let linkedCount = 0;
+    try {
+      for (const row of rows) {
+        try {
+          await onLinkVoucher(activeVoucherId, row);
+          linkedCount += 1;
+        } catch (linkError: unknown) {
+          const reason =
+            linkError instanceof Error ? linkError.message : "The link request failed.";
+          setError(`Linked ${linkedCount} of ${rows.length}. Failed on ${row.label}: ${reason}`);
+          return;
+        }
+      }
+      onClear();
+    } finally {
+      setLinking(false);
+    }
+  }
+
+  if (rows.length === 0) return null;
+
+  return (
+    <section aria-label="Staged expense payments" className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2">
+      <div className="text-xs font-semibold text-blue-950">
+        {rows.length} row{rows.length === 1 ? "" : "s"} · {formatInrFromPaise(totalPaise)}
+      </div>
+      {error && <div role="alert" className="basis-full text-xs text-rose-800">{error}</div>}
+      <button
+        type="button"
+        onClick={linkRows}
+        disabled={linking || activeVoucherId === null}
+        className="inline-flex items-center gap-1 rounded bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+      >
+        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+        {linking ? "Linking…" : "Link bill to all"}
+      </button>
+      <button
+        type="button"
+        onClick={onClear}
+        disabled={linking}
+        aria-label="Clear staged payments"
+        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 disabled:opacity-50"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" /> Clear
+      </button>
+    </section>
+  );
+};

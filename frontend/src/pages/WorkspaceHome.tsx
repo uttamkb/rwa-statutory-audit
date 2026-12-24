@@ -276,6 +276,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
   async function handleToggleAccountFund(accountId: number, currentFund: string) {
     if (!detected || !importRes) return;
     const nextFund = currentFund === "CORPUS" ? "OPERATING" : "CORPUS";
+    if (!window.confirm(`Switch this account from ${currentFund} to ${nextFund}?`)) return;
     setError("");
     try {
       await api.updateAccountFundType(detected.societyId, accountId, nextFund);

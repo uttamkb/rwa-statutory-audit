@@ -1,4 +1,6 @@
 /** Pure helpers that connect an OCR'd bill to the expense rows it probably belongs to. */
+import { formatInrFromPaise } from "../api/client";
+import { allocationOf } from "./allocation";
 
 export interface ExpenseCandidate {
   id: number;
@@ -9,6 +11,9 @@ export interface ExpenseCandidate {
   label: string;
   /** Whole bank payment this row is one share of (split match); a single bill may cover it. */
   groupTotalPaise?: number;
+  linkedVoucherId?: number;
+  bankAmountPaise?: number;
+  tdsPaise?: number;
 }
 
 export interface Suggestion {
@@ -124,6 +129,7 @@ export interface VoucherRank {
   voucher: any;
   score: number;
   reasons: string[];
+  shared: boolean;
 }
 
 /**
@@ -135,11 +141,14 @@ export function rankVouchersForExpense(expense: ExpenseCandidate, vouchers: any[
   const vendorTokens = tokens(expense.vendor);
   const ranked: VoucherRank[] = [];
   for (const voucher of vouchers) {
-    if (voucher.is_linked) continue;
+    const shared = Boolean(voucher.is_linked);
+    const allocation = allocationOf(voucher);
+    if (shared && allocation.status !== "partial") continue;
     const rawText: string = voucher.ocr_raw_text || "";
     const billPaise: number = voucher.ocr_amount_paise || 0;
     let score = 0;
     let signal = false;
+    let vendorMatched = false;
     const reasons: string[] = [];
 
     if (billPaise > 0 && billPaise === expense.amountPaise) {
@@ -159,7 +168,19 @@ export function rankVouchersForExpense(expense: ExpenseCandidate, vouchers: any[
       if (hit > 0) {
         score += Math.round(30 * (hit / vendorTokens.size));
         signal = true;
+        vendorMatched = true;
         reasons.push("Vendor name on bill");
+      }
+    }
+
+    if (shared) {
+      if (!vendorMatched) continue;
+      if (allocation.remainingPaise === expense.amountPaise) {
+        score += 40;
+        signal = true;
+        reasons.push(
+          `Remaining ${formatInrFromPaise(allocation.remainingPaise)} matches this payment`
+        );
       }
     }
 
@@ -169,7 +190,7 @@ export function rankVouchersForExpense(expense: ExpenseCandidate, vouchers: any[
       reasons.push(gap === 0 ? "Same date" : `Date within ${gap} day${gap === 1 ? "" : "s"}`);
     }
 
-    if (signal && score >= 30) ranked.push({ voucher, score, reasons });
+    if (signal && score >= 30) ranked.push({ voucher, score, reasons, shared });
   }
   ranked.sort((a, b) => b.score - a.score || a.voucher.id - b.voucher.id);
   return ranked.slice(0, limit);
@@ -189,12 +210,18 @@ export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[],
   const rawText: string = voucher.ocr_raw_text || "";
   const billTokens = tokens(`${voucher.ocr_vendor || ""} ${rawText} ${voucher.file_name || ""}`);
   const targets = new Set<number>(moneyFigures(rawText, 40).map((f) => f.paise));
-  if (voucher.ocr_amount_paise > 0) targets.add(voucher.ocr_amount_paise);
+  const billAmount = voucher.ocr_amount_paise || 0;
+  if (billAmount > 0) {
+    targets.add(billAmount);
+    targets.add(Math.round((billAmount * 99) / 100));
+    targets.add(Math.round((billAmount * 98) / 100));
+  }
   if (!targets.size) return [];
 
   // group by vendor key, keep groups whose vendor is named on the bill
   const groups = new Map<string, ExpenseCandidate[]>();
   for (const c of candidates) {
+    if (c.linkedVoucherId && c.linkedVoucherId !== voucher.id) continue;
     const vt = [...tokens(c.vendor)];
     if (!vt.length || !vt.some((t) => billTokens.has(t))) continue;
     const key = vt.sort().join(" ");
@@ -206,7 +233,7 @@ export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[],
     for (let size = 2; size <= Math.min(6, capped.length); size++) {
       for (const combo of subsets(capped, size)) {
         const total = combo.reduce((a, c) => a + c.amountPaise, 0);
-        if (!targets.has(total)) continue;
+        if (![...targets].some((target) => Math.abs(target - total) <= 100)) continue;
         out.push({
           expenses: combo,
           totalPaise: total,
@@ -237,11 +264,19 @@ export function buildExpenseCandidates(
     r.match_tier === "TIER3_SPLIT_CC" && r.debit_paise > 0 ? r.debit_paise : undefined;
   const out: ExpenseCandidate[] = [];
   for (const e of detail.unmatched_expenses || []) {
-    if (!e.voucher_id) out.push(make(e.id, e.vendor_name, e.description, e.amount_paise, e.txn_date));
+    const candidate = make(e.id, e.vendor_name, e.description, e.amount_paise, e.txn_date);
+    if (e.voucher_id) candidate.linkedVoucherId = e.voucher_id;
+    out.push(candidate);
   }
   for (const r of detail.matched || []) {
-    if (r.expense_entry_id && !r.voucher_id) {
-      out.push({ ...make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.bank_date), groupTotalPaise: splitTotal(r) });
+    if (r.expense_entry_id) {
+      const candidate = make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.bank_date);
+      if (r.voucher_id) candidate.linkedVoucherId = r.voucher_id;
+      if (r.tds_paise > 0) {
+        candidate.bankAmountPaise = r.debit_paise;
+        candidate.tdsPaise = r.tds_paise;
+      }
+      out.push({ ...candidate, groupTotalPaise: splitTotal(r) });
     }
   }
   return out;
