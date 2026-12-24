@@ -225,6 +225,14 @@ export const ReceiptViewer: React.FC<Props> = ({
       setFilterMode("unlinked");
       setSearch("");
       goTo(likelyBills[0].voucher.id);
+      return;
+    }
+    // Nothing ranked: never leave the previous expense's bill on screen under this expense's Link button.
+    const firstUnlinked = vouchers.find((v) => !v.is_linked);
+    if (firstUnlinked) {
+      setFilterMode("unlinked");
+      setSearch("");
+      goTo(firstUnlinked.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedExpense]);
@@ -396,6 +404,14 @@ export const ReceiptViewer: React.FC<Props> = ({
         <div className="px-4 py-2 bg-blue-50 border-b border-blue-200 text-xs text-blue-900">
           Select <strong>Attach Bill</strong> on any expense row on the left to link the displayed
           receipt.
+        </div>
+      )}
+
+      {selectedExpense && likelyBills.length === 0 && !focusVoucherId && (
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-950">
+          No likely bill found for <strong>{selectedExpense.label}</strong> (no readable amount or vendor
+          matches). Showing the first bill that still needs a link — use the thumbnails below to find the right
+          one, or type the amount printed on a bill.
         </div>
       )}
 

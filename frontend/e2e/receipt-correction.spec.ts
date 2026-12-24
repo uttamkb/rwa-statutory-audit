@@ -4,7 +4,7 @@ import os from "os";
 import path from "path";
 
 /** A bill OCR cannot read (no text, no descriptive filename) plus two expenses with the same amount. */
-function createWorkspaceWithUnreadableBill(): string {
+function createWorkspaceWithUnreadableBill(secondPhoto = false): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-e2e-corr-"));
   const bills = path.join(dir, "All Bills", "April");
   fs.mkdirSync(bills, { recursive: true });
@@ -13,6 +13,9 @@ function createWorkspaceWithUnreadableBill(): string {
     "base64"
   );
   fs.writeFileSync(path.join(bills, "photo_001.jpg"), Buffer.concat([tinyJpg, Buffer.from("unreadable")]));
+  if (secondPhoto) {
+    fs.writeFileSync(path.join(bills, "photo_002.jpg"), Buffer.concat([tinyJpg, Buffer.from("unreadable two")]));
+  }
   fs.writeFileSync(
     path.join(dir, "Expense_tracker_2026.csv"),
     [
@@ -124,4 +127,36 @@ test("selecting an expense shortlists its likely bill and shows every bill as a 
   await expect(big.getByText("175%")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(big).toHaveCount(0);
+});
+
+test("switching to an expense with no likely bill leaves the previous bill and shows the first unlinked one", async ({ page }) => {
+  const wsDir = createWorkspaceWithUnreadableBill(true);
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Switch RWA");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+  const viewer = page.getByRole("region", { name: "Receipt viewer" });
+
+  // Bill 1: type its amount and link it to BESCOM
+  await viewer.getByRole("button", { name: /^Unparsed \(2\)/ }).click();
+  await viewer.getByLabel("Amount (₹)").fill("94,559");
+  await viewer.getByLabel("Vendor").fill("Meter Reading Co");
+  await viewer.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(/Bill details saved/i)).toBeVisible();
+  await viewer.getByRole("button", { name: /^All \(2\)/ }).click();
+  await viewer.getByRole("button", { name: /Link this bill to BESCOM/i }).click();
+  await expect(page.getByText(/Linked receipt to BESCOM/i)).toBeVisible();
+
+  // Look at the linked bill 1, then pick the other expense: its only candidate is unread bill 2
+  await viewer.getByRole("group", { name: "All bills" }).getByRole("button", { name: /^VCH-.*-001/ }).click();
+  await expect(viewer.locator("span.font-mono", { hasText: /VCH-.*-001$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Attach Bill" }).first().click();
+
+  // The viewer must move off the already-linked bill, say why, and offer the unlinked one
+  await expect(viewer.locator("span.font-mono", { hasText: /VCH-.*-002$/ })).toBeVisible();
+  await expect(viewer.getByText(/No likely bill found for/)).toBeVisible();
 });
