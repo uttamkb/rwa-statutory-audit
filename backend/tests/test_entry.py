@@ -2,7 +2,33 @@ import socket
 import sys
 from pathlib import Path
 
+import pytest
+from fastapi.testclient import TestClient
+
 from rwa_audit.api import entry
+from rwa_audit.api.app import create_app
+from rwa_audit.api.guards import harden_for_loopback
+
+
+@pytest.fixture(autouse=True)
+def _stub_hardening(monkeypatch):
+    # main() is exercised with a placeholder app, which cannot take middleware
+    monkeypatch.setattr(entry, "harden_for_loopback", lambda app: app)
+
+
+def test_hardened_app_rejects_foreign_hosts_and_cross_site_writes(tmp_path: Path):
+    app = harden_for_loopback(create_app(data_dir=tmp_path))
+    client = TestClient(app, base_url="http://127.0.0.1:8123")
+    assert client.get("/workspaces").status_code == 200
+    assert client.get("/workspaces", headers={"Host": "attacker.example"}).status_code == 400
+
+    def post(headers: dict) -> int:
+        return client.post("/workspaces/999/reconcile-all", headers=headers).status_code
+
+    assert post({"Origin": "https://attacker.example"}) == 403
+    assert post({"Origin": "null"}) == 403
+    assert post({"Origin": "http://127.0.0.1:5173"}) == 404
+    assert post({}) == 404
 
 
 def test_find_free_port_returns_preferred_when_given():

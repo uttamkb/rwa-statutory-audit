@@ -10,6 +10,7 @@ import sys
 import uvicorn
 
 from rwa_audit.api.app import create_app
+from rwa_audit.api.guards import harden_for_loopback
 
 
 def _find_free_port(preferred: int = 0) -> int:
@@ -30,7 +31,7 @@ def main():
     port = _find_free_port(args.port)
     data_dir = Path(args.data_dir) if args.data_dir else None
     static_dir = Path(args.static_dir) if args.static_dir else None
-    app = create_app(data_dir=data_dir, static_dir=static_dir)
+    app = harden_for_loopback(create_app(data_dir=data_dir, static_dir=static_dir))
 
     # Signal Electron main process immediately with chosen port
     print(f"READY:{port}", flush=True)

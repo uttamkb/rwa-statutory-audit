@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from rwa_audit import __version__
+from rwa_audit.api.guards import LOOPBACK_ORIGIN_REGEX
 from rwa_audit.branding import COPYRIGHT_LINE, OWNER_NAME, PRODUCT_NAME, SUPPORT_EMAIL
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import refresh_shared_bill_findings, remediation_for, run_rwa_controls
@@ -300,7 +301,7 @@ def create_app(
     app = FastAPI(title="RWA Statutory Audit API", version=__version__)
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
+        allow_origin_regex=LOOPBACK_ORIGIN_REGEX,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
