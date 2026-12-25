@@ -206,3 +206,25 @@ def test_remediation_for_unknown_area_is_generic():
     r = remediation_for("Brand New Control")
     assert r["remediation"].strip()
     assert r["target_tab"] is None
+
+
+def _bill(db, soc_id, code, file_name, amount_p, bill_date, month_key="2026-04"):
+    return db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash, "
+        "ocr_amount_paise, ocr_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (soc_id, code, month_key, f"/{code}", file_name, code, amount_p, bill_date),
+    ).lastrowid
+
+
+@pytest.mark.parametrize("month_key", ["2026-04", "2026-03"])
+def test_equal_bills_prefer_the_one_dated_nearest_before_the_payment(tmp_path: Path, month_key: str):
+    db = init_db(tmp_path / "bills.db")
+    soc, *_ = seed_society(db, tmp_path)
+    add_expense(db, soc, "2026-04-14", 1800000, "Temple Trust", "Contribution")
+    _bill(db, soc, "older", "Temple Trust jan.pdf", 1800000, "2026-01-31", month_key)
+    _bill(db, soc, "later", "Temple Trust may.pdf", 1800000, "2026-05-02", month_key)
+    nearest = _bill(db, soc, "march", "Temple Trust mar.pdf", 1800000, "2026-03-31", month_key)
+    db.commit()
+    reconcile_month(db, soc, "2026-04")
+    linked = db.execute("SELECT voucher_id FROM reconciliation_matches WHERE voucher_id IS NOT NULL").fetchall()
+    assert [r[0] for r in linked] == [nearest]

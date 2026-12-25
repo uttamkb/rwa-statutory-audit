@@ -188,6 +188,14 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
         except ValueError:
             return False
 
+    def _date_rank(v: dict, m: dict) -> tuple:
+        """Bills dated nearest on or before the payment first, then later ones, then undated."""
+        try:
+            days = _days_between(v["ocr_date"], m["txn_date"])
+        except (TypeError, ValueError):
+            return (2, 0, v["id"])
+        return (int(v["ocr_date"] > m["txn_date"]), days, v["id"])
+
     # Tier V2: Exact bill amount match + vendor overlap (or unique exact amount with supporting evidence)
     amt_counts: dict[int, int] = {}
     for m in matches:
@@ -196,7 +204,7 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
     for m in matches:
         if m["key"] in matched_mids or m["amount_paise"] <= 0:
             continue
-        for v in vouchers:
+        for v in sorted(vouchers, key=lambda v: _date_rank(v, m)):
             if v["id"] in used_vids or v["ocr_amount_paise"] != m["amount_paise"]:
                 continue
             unique_amt = amt_counts.get(m["amount_paise"]) == 1
@@ -214,7 +222,7 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
     for m in matches:
         if m["key"] in matched_mids or m["amount_paise"] <= 0:
             continue
-        for v in neighbour_vouchers:
+        for v in sorted(neighbour_vouchers, key=lambda v: _date_rank(v, m)):
             if v["id"] in used_vids or v["ocr_amount_paise"] != m["amount_paise"]:
                 continue
             if _vendor_overlap(v, m):
