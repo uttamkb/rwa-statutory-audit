@@ -1,8 +1,13 @@
+import json
 import os
 import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import ProxyHandler, Request, build_opener
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,14 +38,38 @@ def test_hardened_app_rejects_foreign_hosts_and_cross_site_writes(tmp_path: Path
     assert post({}) == 404
 
 
-def test_engine_started_by_the_app_exits_when_its_pipe_closes(tmp_path: Path):
+def test_engine_started_by_the_app_reads_bills_and_exits_when_its_pipe_closes(tmp_path: Path):
+    bills = tmp_path / "ws" / "All Bills" / "April 2026"
+    bills.mkdir(parents=True)
+    (bills / "bill.jpg").write_bytes(b"\xff\xd8\xff\xe0not-an-image")
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
     engine = subprocess.Popen(
-        [sys.executable, "-m", "rwa_audit.api.entry", "--exit-with-parent", "--data-dir", str(tmp_path)],
+        [sys.executable, "-m", "rwa_audit.api.entry", "--exit-with-parent", "--data-dir", str(tmp_path / "data")],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True,
     )
     try:
-        assert engine.stdout.readline().startswith("READY:")
+        ready = engine.stdout.readline()
+        assert ready.startswith("READY:")
+        threading.Thread(target=engine.stdout.read, daemon=True).start()
+        opener = build_opener(ProxyHandler({}))
+
+        def post(route: str, body: dict) -> dict:
+            request = Request(
+                f"http://127.0.0.1:{ready.split(':')[1].strip()}{route}",
+                data=json.dumps(body).encode(), headers={"Content-Type": "application/json"},
+            )
+            for attempt in range(100):
+                try:
+                    with opener.open(request, timeout=180) as response:
+                        return json.load(response)
+                except URLError as exc:  # READY is printed just before the port is bound
+                    if attempt == 99 or not isinstance(exc.reason, ConnectionRefusedError):
+                        raise
+                    time.sleep(0.1)
+
+        # Importing a bill loads the OCR libraries, which the stdin watcher must not stall
+        society = post("/workspaces/open", {"workspace_dir": str(tmp_path / "ws")})["society_id"]
+        post(f"/workspaces/{society}/import", {})
         engine.stdin.close()
         engine.wait(timeout=15)
     finally:

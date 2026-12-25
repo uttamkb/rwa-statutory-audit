@@ -9,6 +9,7 @@ import signal
 import socket
 import sys
 import threading
+import time
 
 import uvicorn
 
@@ -25,8 +26,21 @@ def _find_free_port(preferred: int = 0) -> int:
 
 
 def _stop_when_parent_is_gone() -> None:
-    """The app holds the other end of stdin, so EOF means it quit, crashed or was killed."""
-    sys.stdin.buffer.read()
+    """The app holds the other end of stdin, so its closing means the app quit, crashed or was killed."""
+    if sys.platform == "win32":
+        # A blocking read on this pipe can stall later library loads on Windows, so poll instead
+        import _winapi
+        import msvcrt
+
+        pipe = msvcrt.get_osfhandle(sys.stdin.fileno())
+        try:
+            while True:
+                _winapi.PeekNamedPipe(pipe, 0)
+                time.sleep(1)
+        except OSError:
+            pass
+    else:
+        sys.stdin.buffer.read()
     os.kill(os.getpid(), signal.SIGTERM)
 
 
