@@ -553,7 +553,7 @@ def test_selected_fiscal_year_scopes_workspace_and_exports(tmp_path: Path):
     try:
         dates = [
             str(row[0])
-            for row in workbook["Expense Entry 2026"].iter_rows(min_row=2, values_only=True)
+            for row in workbook["Expense Entry FY 2026-27"].iter_rows(min_row=2, values_only=True)
         ]
     finally:
         workbook.close()
@@ -649,4 +649,60 @@ def test_detect_workspace_skips_app_export_xlsx_in_register_and_root(tmp_path: P
     joined_warnings = " ".join(body["detected_files"]["warnings"])
     assert "Expense_tracker_FY_2026-27_AppExport.xlsx" in joined_warnings
     assert "Sanvi_FY_2026-27_AppExport.xlsx" in joined_warnings
+
+
+def test_list_expenses_returns_fy_bounds_and_source_counts(tmp_path: Path):
+    ws_dir = tmp_path / "counts_ws"
+    ws_dir.mkdir()
+    tracker = ws_dir / "Expense_tracker_2026.csv"
+    tracker.write_text(
+        "date,Category,Description,Amount,Payment Method,Vendor Name,Approved By\n"
+        "2026-04-10,Utilities,April power,1500,NEFT,BESCOM,Treasurer\n"
+        "2026-05-12,Housekeeping,May cleaning,2500,NEFT,Swachha,Treasurer\n"
+        "2026-03-31,Utilities,Out of FY prior,999,NEFT,BESCOM,Treasurer\n",
+        encoding="utf-8",
+    )
+
+    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    opened = client.post(
+        "/workspaces/open",
+        json={
+            "workspace_dir": str(ws_dir),
+            "society_name": "Counts RWA",
+            "financial_year": "FY 2026-27",
+        },
+    )
+    assert opened.status_code == 200
+    soc_id = opened.json()["society_id"]
+
+    imp = client.post(
+        f"/workspaces/{soc_id}/import",
+        json={"fy_start_year": 2026, "tracker_paths": [str(tracker)]},
+    )
+    assert imp.status_code == 200
+
+    logged = client.post(
+        f"/workspaces/{soc_id}/expenses",
+        data={
+            "txn_date": "2027-01-18",
+            "category": "Utilities",
+            "description": "Jan water tanker",
+            "amount_inr": "4000",
+            "payment_method": "UPI",
+            "vendor_name": "Om Shakthi",
+        },
+    )
+    assert logged.status_code == 200
+
+    # Even when filtered by source=APP_LOGGED, imported_count and app_logged_count reflect full active FY.
+    resp = client.get(f"/workspaces/{soc_id}/expenses", params={"source": "APP_LOGGED"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["expenses"]) == 1
+    assert body["financial_year"] == "FY 2026-27"
+    assert body["fy_start_date"] == "2026-04-01"
+    assert body["fy_end_date"] == "2027-03-31"
+    assert body["imported_count"] == 2
+    assert body["app_logged_count"] == 1
+
 

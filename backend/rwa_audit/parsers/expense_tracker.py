@@ -121,7 +121,7 @@ class ExpenseTrackerImporter(RegisterImporter):
             ).fetchone()
 
             if existing:
-                if existing["source"] != "IMPORTED_XLSX":
+                if existing["source"] == "APP_LOGGED":
                     continue
                 conn.execute(
                     """

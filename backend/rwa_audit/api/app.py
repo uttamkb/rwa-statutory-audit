@@ -1672,11 +1672,34 @@ def create_app(
                     else "verified" if (row["id"], row["voucher_id"]) in confirmed_pairs
                     else "suggested"
                 )
+            source_counts = {
+                r["source"]: int(r["cnt"])
+                for r in conn.execute(
+                    """
+                    SELECT source, COUNT(*) AS cnt
+                    FROM expense_entries
+                    WHERE society_id = ? AND txn_date >= ? AND txn_date < ?
+                    GROUP BY source
+                    """,
+                    (
+                        society_id,
+                        fiscal_year.start_date.isoformat(),
+                        fiscal_year.end_date_exclusive.isoformat(),
+                    ),
+                )
+            }
             return {
                 "expenses": rows,
                 "categories": DEFAULT_RWA_CATEGORIES,
                 "approval_threshold_paise": int(soc["approval_threshold_paise"]),
                 "tracker_sync": tracker_sync_status(conn, society_id),
+                "financial_year": soc["financial_year"],
+                "fy_start_date": fiscal_year.start_date.isoformat(),
+                "fy_end_date": fiscal_year.end_date.isoformat(),
+                "imported_count": sum(
+                    cnt for src, cnt in source_counts.items() if src != "APP_LOGGED"
+                ),
+                "app_logged_count": source_counts.get("APP_LOGGED", 0),
             }
 
     @app.post("/workspaces/{society_id}/expenses")
