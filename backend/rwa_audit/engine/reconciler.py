@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from itertools import combinations
+from os.path import commonprefix
 import re
 import sqlite3
 
@@ -281,6 +282,14 @@ def _has_token_overlap(narration: str, vendor: str, desc: str) -> bool:
     return False
 
 
+def _names_payee(narration: str, vendor: str) -> bool:
+    if _has_token_overlap(narration, vendor, ""):
+        return True
+    # Banks often squash and truncate the payee: "sksecurities" for "SK SECURITY SERVICES"
+    squashed = _norm_inv(vendor)
+    return any(len(commonprefix([part, squashed])) >= 8 for part in re.findall(r"[a-z]+", narration.lower()))
+
+
 def near_split_hint(debit, rows) -> str | None:
     """Describe same-vendor register rows that add up to within 2% of an unmatched debit.
 
@@ -290,7 +299,7 @@ def near_split_hint(debit, rows) -> str | None:
         r for r in rows
         if not _is_cc_method(r["payment_method"]) and not _is_cash_method(r["payment_method"])
         and _days_between(debit["txn_date"], r["txn_date"]) <= 7
-        and _has_token_overlap(debit["narration"], r["vendor_name"], "")
+        and _names_payee(debit["narration"], r["vendor_name"])
     ]
     if len(group) < 2:
         return None

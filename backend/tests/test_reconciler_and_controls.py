@@ -276,6 +276,12 @@ def test_near_split_hint_names_same_vendor_rows_that_almost_add_up():
     assert near_split_hint({**debit, "debit_paise": 40000}, rows) is None
     assert near_split_hint(debit, rows[:1]) is None
 
+    # Banks often run the payee into one truncated word
+    squashed = {**debit, "narration": "IMPS/1/abwatcheries/X/SBIN"}
+    named = [{**r, "vendor_name": "AB WATCHERY SERVICES"} for r in rows[:2]]
+    assert near_split_hint(squashed, named) is not None
+    assert near_split_hint(squashed, rows[:2]) is None
+
 
 def test_negative_petty_cash_closing_balance_is_a_finding(tmp_path: Path):
     db = init_db(tmp_path / "neg.db")
