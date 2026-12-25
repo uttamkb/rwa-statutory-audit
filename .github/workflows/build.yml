@@ -27,7 +27,7 @@ jobs:
             dist_cmd: dist:mac
             artifact_glob: desktop/dist/*.dmg
             sidecar: desktop/resources/backend/rwa-audit-backend
-          - os: macos-15
+          - os: macos-26
             platform: macos
             arch: arm64
             dist_cmd: dist:mac
