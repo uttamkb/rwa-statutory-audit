@@ -5,7 +5,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { AuditApiClient } from "../src/api/client";
 import { LogExpense } from "../src/pages/LogExpense";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  try {
+    window.localStorage?.removeItem("rwa.cutoverDismissed.17");
+  } catch {
+    // ignore environments without localStorage
+  }
+});
 
 describe("LogExpense receipt preview", () => {
   it("records an advance with the agreed total without changing the payment amount", async () => {
@@ -186,5 +193,137 @@ describe("LogExpense receipt preview", () => {
     rows = screen.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain("Om Shakthi");
+  });
+
+  it("renders plain-language Combined FY Register strip with Open Folder button and no SQLite jargon", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    const openPath = vi.fn().mockResolvedValue(undefined);
+    (window as any).desktopBridge = { openPath };
+    try {
+      vi.spyOn(api, "listExpenses").mockResolvedValue({
+        expenses: [],
+        categories: { Utilities: ["Power"] },
+        financial_year: "FY 2026-27",
+        fy_start_date: "2026-04-01",
+        fy_end_date: "2027-03-31",
+        imported_count: 5,
+        app_logged_count: 2,
+        tracker_sync: {
+          target_name: "Expense_tracker_FY_2026-27_AppExport.xlsx",
+          output_path: "/ws/audit_output/consolidated/Expense_tracker_FY_2026-27_AppExport.xlsx",
+          output_dir: "/ws/audit_output/consolidated",
+          configured: true,
+          pending_count: 0,
+          last_error: "",
+        },
+      });
+
+      const { container } = render(<LogExpense api={api} societyId={17} />);
+      expect(await screen.findByText(/Combined FY Register/i)).toBeTruthy();
+      expect(screen.getByText(/Expense_tracker_FY_2026-27_AppExport\.xlsx/i)).toBeTruthy();
+      expect(container.textContent).not.toMatch(/SQLite/i);
+      expect(container.textContent).not.toMatch(/app-managed workbook/i);
+
+      const openBtn = screen.getByRole("button", { name: /Open Folder/i });
+      fireEvent.click(openBtn);
+      expect(openPath).toHaveBeenCalledWith("/ws/audit_output/consolidated");
+    } finally {
+      delete (window as any).desktopBridge;
+    }
+  });
+
+  it("shows dismissible mid-year cutover banner when imported_count > 0 and app_logged_count === 0", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    vi.spyOn(api, "listExpenses").mockResolvedValue({
+      expenses: [
+        {
+          id: 1,
+          source: "IMPORTED_XLSX",
+          txn_date: "2026-12-10",
+          month_key: "2026-12",
+          category: "Utilities",
+          amount_paise: 100_000,
+          payment_method: "NEFT",
+          vendor_name: "BESCOM",
+        },
+      ],
+      categories: { Utilities: ["Power"] },
+      financial_year: "FY 2026-27",
+      fy_start_date: "2026-04-01",
+      fy_end_date: "2027-03-31",
+      imported_count: 1,
+      app_logged_count: 0,
+      tracker_sync: { target_name: null, configured: false, pending_count: 0, last_error: "" },
+    });
+
+    render(<LogExpense api={api} societyId={17} />);
+    expect(await screen.findByText(/Switched mid-year\?/i)).toBeTruthy();
+    expect(screen.getByText(/do not copy/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Got it/i }));
+    expect(screen.queryByText(/Switched mid-year\?/i)).toBeNull();
+  });
+
+  it("shows Excel badge and Locked (Excel) guidance on imported rows", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    vi.spyOn(api, "listExpenses").mockResolvedValue({
+      expenses: [
+        {
+          id: 1,
+          source: "IMPORTED_XLSX",
+          txn_date: "2026-12-10",
+          month_key: "2026-12",
+          category: "Utilities",
+          amount_paise: 100_000,
+          payment_method: "NEFT",
+          vendor_name: "BESCOM",
+        },
+        {
+          id: 2,
+          source: "APP_LOGGED",
+          txn_date: "2027-01-10",
+          month_key: "2027-01",
+          category: "Utilities",
+          amount_paise: 200_000,
+          payment_method: "UPI",
+          vendor_name: "Om Shakthi",
+        },
+      ],
+      categories: { Utilities: ["Power"] },
+      financial_year: "FY 2026-27",
+      fy_start_date: "2026-04-01",
+      fy_end_date: "2027-03-31",
+      imported_count: 1,
+      app_logged_count: 1,
+      tracker_sync: { target_name: null, configured: false, pending_count: 0, last_error: "" },
+    });
+
+    render(<LogExpense api={api} societyId={17} />);
+    expect(await screen.findByText("Locked (Excel)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Why Excel rows are locked/i })).toBeTruthy();
+    // Row source badges
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows[0].textContent).toContain("App");
+    expect(rows[1].textContent).toContain("Excel");
+  });
+
+  it("shows inline amber warning when entered date falls outside active FY", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    vi.spyOn(api, "listExpenses").mockResolvedValue({
+      expenses: [],
+      categories: { Utilities: ["Power"] },
+      financial_year: "FY 2026-27",
+      fy_start_date: "2026-04-01",
+      fy_end_date: "2027-03-31",
+      imported_count: 0,
+      app_logged_count: 0,
+      tracker_sync: { target_name: null, configured: false, pending_count: 0, last_error: "" },
+    });
+
+    render(<LogExpense api={api} societyId={17} />);
+    const dateInput = await screen.findByLabelText(/Expense Date/i);
+    fireEvent.change(dateInput, { target: { value: "2026-01-15" } });
+    const warn = await screen.findByRole("alert");
+    expect(warn.textContent).toMatch(/outside FY 2026-27/i);
   });
 });

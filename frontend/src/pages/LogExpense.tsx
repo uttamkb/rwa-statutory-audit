@@ -42,16 +42,46 @@ function parseAmountInput(raw: string): number {
   return Number(cleaned);
 }
 
+function clampDateToFy(isoDate: string, fyStart: string, fyEnd: string): string {
+  if (!fyStart || !fyEnd) return isoDate;
+  if (isoDate < fyStart) return fyStart;
+  if (isoDate > fyEnd) return fyEnd;
+  return isoDate;
+}
+
 function trackerWritebackNote(status?: TrackerSyncStatus): string {
-  if (!status?.configured) return " App-managed Excel register refresh is pending.";
-  if (status.pending_count > 0) return ` Tracker update is pending: ${status.last_error || "retry required."}`;
-  return ` Synced to app-managed register ${status.target_name}.`;
+  if (!status?.configured) return " Combined FY Excel register will refresh after your next save.";
+  if (status.pending_count > 0) return ` Combined FY Excel update is pending: ${status.last_error || "retry required."}`;
+  return ` Combined FY Excel register updated (${status.target_name}).`;
+}
+
+function readCutoverDismissed(societyId: number): boolean {
+  try {
+    return window.localStorage?.getItem(`rwa.cutoverDismissed.${societyId}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeCutoverDismissed(societyId: number): void {
+  try {
+    window.localStorage?.setItem(`rwa.cutoverDismissed.${societyId}`, "1");
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function LogExpense({ api, societyId }: Props) {
   const [categories, setCategories] = useState<Record<string, string[]>>({});
   const [expenses, setExpenses] = useState<Array<Record<string, any>>>([]);
   const [approvalThresholdPaise, setApprovalThresholdPaise] = useState<number>(2500000);
+  const [financialYear, setFinancialYear] = useState<string>("");
+  const [fyStartDate, setFyStartDate] = useState<string>("");
+  const [fyEndDate, setFyEndDate] = useState<string>("");
+  const [serverImportedCount, setServerImportedCount] = useState<number | null>(null);
+  const [serverAppLoggedCount, setServerAppLoggedCount] = useState<number | null>(null);
+  const [cutoverDismissed, setCutoverDismissed] = useState<boolean>(() => readCutoverDismissed(societyId));
+  const [dateTouched, setDateTouched] = useState<boolean>(false);
   const [filterSource, setFilterSource] = useState<"ALL" | "IMPORTED_XLSX" | "APP_LOGGED">("ALL");
   const [filterMonth, setFilterMonth] = useState<string>("ALL");
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
@@ -119,9 +149,12 @@ export function LogExpense({ api, societyId }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const resetForm = (keepDate = true) => {
+  const resetForm = (keepDate = true, nextFyStart = fyStartDate, nextFyEnd = fyEndDate) => {
     setEditingId(null);
-    if (!keepDate) setTxnDate(todayIso());
+    if (!keepDate) {
+      setTxnDate(clampDateToFy(todayIso(), nextFyStart, nextFyEnd));
+      setDateTouched(false);
+    }
     setAmountInr("");
     setIsAdvance(false);
     setAgreedTotalInr("");
@@ -171,6 +204,14 @@ export function LogExpense({ api, societyId }: Props) {
       if (typeof res.approval_threshold_paise === "number") {
         setApprovalThresholdPaise(res.approval_threshold_paise);
       }
+      if (res.financial_year) setFinancialYear(res.financial_year);
+      if (res.fy_start_date) setFyStartDate(res.fy_start_date);
+      if (res.fy_end_date) setFyEndDate(res.fy_end_date);
+      if (typeof res.imported_count === "number") setServerImportedCount(res.imported_count);
+      if (typeof res.app_logged_count === "number") setServerAppLoggedCount(res.app_logged_count);
+      if (res.fy_start_date && res.fy_end_date && !dateTouched && editingId === null) {
+        setTxnDate((prev) => clampDateToFy(prev, res.fy_start_date!, res.fy_end_date!));
+      }
       const catNames = Object.keys(res.categories);
       if (catNames.length > 0 && !res.categories[category]) {
         const first = catNames[0];
@@ -200,6 +241,8 @@ export function LogExpense({ api, societyId }: Props) {
     setSortOrder("newest");
     setSearchQuery("");
     setShowAllRows(false);
+    setCutoverDismissed(readCutoverDismissed(societyId));
+    setDateTouched(false);
     loadExpenses();
   }, [societyId]);
 
@@ -219,6 +262,9 @@ export function LogExpense({ api, societyId }: Props) {
   const parsedPaise = Number.isFinite(parsedAmt) && parsedAmt > 0 ? Math.round(parsedAmt * 100) : 0;
   const needsApprovalWarning = parsedPaise >= approvalThresholdPaise && !approvedBy.trim();
   const isCreditCardSelected = paymentMethod.toLowerCase().includes("credit");
+  const isDateOutsideFy = Boolean(
+    fyStartDate && fyEndDate && txnDate && (txnDate < fyStartDate || txnDate > fyEndDate)
+  );
 
   // Unique vendor & approver suggestions for fast autocomplete
   const vendorSuggestions = useMemo(() => {
@@ -428,7 +474,7 @@ export function LogExpense({ api, societyId }: Props) {
           ? ` Receipt saved & linked as ${res.voucher.voucher_code}.`
           : " No bill attached yet — flagged for manual receipt verification in Monthly Audit.";
         setNotice(
-          `Expense saved to SQLite (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}${trackerWritebackNote(res.tracker_sync)}`
+          `Expense saved (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}${trackerWritebackNote(res.tracker_sync)}`
         );
         resetForm(true);
       }
@@ -467,7 +513,7 @@ export function LogExpense({ api, societyId }: Props) {
       if (editingId === expenseId) resetForm(true);
       setConfirmDeleteId(null);
       setNotice(
-        `Expense deleted from SQLite.${trackerWritebackNote(deleted.tracker_sync)} Monthly Audit refreshed.`
+        `Expense deleted.${trackerWritebackNote(deleted.tracker_sync)} Monthly Audit refreshed.`
       );
       await loadExpenses();
     } catch (err: any) {
@@ -504,7 +550,7 @@ export function LogExpense({ api, societyId }: Props) {
     try {
       const res = await api.exportExpensesXlsx(societyId);
       setExportResult(res);
-      setNotice(`App-managed Excel register refreshed: ${res.filename}`);
+      setNotice(`Combined FY Excel register refreshed: ${res.filename}`);
     } catch (err: any) {
       setError(err.message || "Failed to export Excel register.");
       await loadExpenses();
@@ -513,15 +559,56 @@ export function LogExpense({ api, societyId }: Props) {
     }
   };
 
+  const effectiveImportedCount = serverImportedCount ?? sourceCounts.excel;
+  const effectiveAppLoggedCount = serverAppLoggedCount ?? sourceCounts.app;
+  const showCutoverBanner =
+    !loading && effectiveImportedCount > 0 && effectiveAppLoggedCount === 0 && !cutoverDismissed;
+
   return (
     <main className="max-w-6xl mx-auto py-8 px-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Daily Expense Logger</h1>
           <p className="text-sm text-slate-600 mt-1">
             Record society expenses as they happen. Attached receipts are filed safely in your
             monthly Bills folder and linked automatically for statutory audit.
           </p>
+          {trackerSyncLoaded && trackerSync.pending_count === 0 && (
+            <div
+              role="status"
+              className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600"
+            >
+              <span className="font-semibold text-slate-700">Combined FY Register:</span>
+              {trackerSync.configured && trackerSync.target_name ? (
+                <>
+                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-800">
+                    audit_output/consolidated/{trackerSync.target_name}
+                  </code>
+                  {window.desktopBridge?.openPath && trackerSync.output_dir && (
+                    <button
+                      type="button"
+                      onClick={() => window.desktopBridge?.openPath?.(trackerSync.output_dir!)}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      Open Folder
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span>
+                  Saves automatically to{" "}
+                  <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-800">
+                    audit_output/consolidated/
+                  </code>{" "}
+                  after your next entry. Original files in{" "}
+                  <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-800">
+                    register/
+                  </code>{" "}
+                  stay untouched.
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -536,29 +623,23 @@ export function LogExpense({ api, societyId }: Props) {
             align="right"
             side="bottom"
             label="About Excel Register Export"
-            text="The app refreshes this local workbook after each SQLite save. The imported source tracker is preserved unchanged; use this button to download the current app-managed register."
+            text="The app automatically combines your imported Excel history and new daily entries into a fresh workbook inside audit_output/consolidated/. Your original spreadsheet in register/ is never modified."
           />
         </div>
       </div>
 
-      {trackerSyncLoaded && (
+      {trackerSyncLoaded && trackerSync.pending_count > 0 && (
         <div
-          role={trackerSync.pending_count > 0 ? "alert" : "status"}
-          className={`rounded-lg border px-4 py-3 text-sm ${
-            trackerSync.pending_count > 0 || !trackerSync.configured
-              ? "border-amber-300 bg-amber-50 text-amber-950"
-              : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
+          role="alert"
+          className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>
-              {trackerSync.pending_count > 0
-                ? `${trackerSync.pending_count} expense change(s) are saved in SQLite but not yet written to the app-managed workbook.${trackerSync.last_error ? ` ${trackerSync.last_error}` : ""}`
-                : trackerSync.configured
-                  ? `After each SQLite save, the app refreshes the app-managed workbook ${trackerSync.target_name}. The imported source tracker is unchanged.`
-                  : "Expenses remain safe in SQLite; the app-managed Excel register will be created after the next save."}
+              {trackerSync.pending_count} expense change(s) are saved in the app but not yet written
+              to the combined FY Excel register.
+              {trackerSync.last_error ? ` ${trackerSync.last_error}` : ""}
             </span>
-            {trackerSync.pending_count > 0 && trackerSync.configured && (
+            {trackerSync.configured && (
               <button
                 type="button"
                 onClick={handleRetryTrackerSync}
@@ -569,6 +650,38 @@ export function LogExpense({ api, societyId }: Props) {
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {showCutoverBanner && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-800 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 max-w-3xl">
+            <p className="font-semibold text-slate-900">
+              Switched mid-year? Here&apos;s where your old &amp; new expenses live
+            </p>
+            <p className="text-slate-700 leading-relaxed">
+              Your <strong>{effectiveImportedCount}</strong> earlier Excel entries are already
+              loaded below. Record every new daily expense here — the app combines both into{" "}
+              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">
+                audit_output/consolidated/{trackerSync.target_name || "Expense_tracker_AppExport.xlsx"}
+              </code>
+              . Keep your original file in{" "}
+              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>{" "}
+              untouched and do not copy{" "}
+              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">*_AppExport.xlsx</code>{" "}
+              back into <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCutoverDismissed(true);
+              writeCutoverDismissed(societyId);
+            }}
+            className="rounded-md border border-blue-300 bg-white px-3 py-1 text-xs font-semibold text-blue-900 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          >
+            Got it
+          </button>
         </div>
       )}
 
@@ -643,12 +756,18 @@ export function LogExpense({ api, societyId }: Props) {
                 <input
                   type="date"
                   required
+                  min={fyStartDate || undefined}
+                  max={fyEndDate || undefined}
                   value={txnDate}
+                  aria-describedby={isDateOutsideFy ? "fy-date-warn" : undefined}
                   onChange={(e) => {
                     setTxnDate(e.target.value);
+                    setDateTouched(true);
                     setDuplicateWarning(null);
                   }}
-                  className={INPUT_CLS}
+                  className={`${INPUT_CLS} ${
+                    isDateOutsideFy ? "border-amber-500 bg-amber-50/40" : ""
+                  }`}
                 />
               </label>
               <label className="block text-xs font-semibold text-slate-700">
@@ -674,6 +793,21 @@ export function LogExpense({ api, societyId }: Props) {
                 )}
               </label>
             </div>
+
+            {isDateOutsideFy && (
+              <div
+                id="fy-date-warn"
+                role="alert"
+                className="flex items-start gap-2 text-xs text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  This date is outside <strong>{financialYear || "the active FY"}</strong> (
+                  {formatDisplayDate(fyStartDate)} – {formatDisplayDate(fyEndDate)}). Entries outside
+                  the active financial year cannot be saved.
+                </span>
+              </div>
+            )}
 
             <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
@@ -1114,8 +1248,22 @@ export function LogExpense({ api, societyId }: Props) {
                             {formatDisplayDate(row.txn_date)}
                           </td>
                           <td className="py-2.5 pr-3 max-w-[220px]">
-                            <div className="font-semibold text-slate-900 truncate" title={vendorLabel}>
-                              {vendorLabel}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="font-semibold text-slate-900 truncate"
+                                title={vendorLabel}
+                              >
+                                {vendorLabel}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  row.source === "APP_LOGGED"
+                                    ? "bg-emerald-100 text-emerald-900"
+                                    : "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {row.source === "APP_LOGGED" ? "App" : "Excel"}
+                              </span>
                             </div>
                             {row.vendor_name && row.description && (
                               <div
@@ -1218,7 +1366,14 @@ export function LogExpense({ api, societyId }: Props) {
                                 </div>
                               )
                             ) : (
-                              <span className="text-[11px] text-slate-600">Imported</span>
+                              <span className="inline-flex items-center justify-end gap-1 text-[11px] text-slate-600">
+                                <span>Locked (Excel)</span>
+                                <HelpTip
+                                  align="right"
+                                  label="Why Excel rows are locked"
+                                  text="Imported Excel rows stay read-only here so your original spreadsheet in register/ is never overwritten. To fix one, edit your Excel file in register/ and click Refresh & Reconcile, or override the match in Monthly Audit."
+                                />
+                              </span>
                             )}
                           </td>
                         </tr>
