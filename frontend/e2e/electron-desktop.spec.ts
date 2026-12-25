@@ -159,6 +159,21 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
     await page.getByRole("tab", { name: /Audit Controls/i }).click();
     await expect(page.getByText(/Approval/i).first()).toBeVisible();
 
+    await page.getByRole("button", { name: /2\. Log Expense/i }).click();
+    await page.getByLabel("Expense Date *").fill("2026-05-10");
+    await page.getByLabel("Amount (₹) *").fill("500");
+    await page.getByLabel("Vendor / Payee").fill("Synthetic Advance Vendor");
+    await page.getByRole("checkbox", { name: "Advance payment" }).check();
+    await page.getByLabel("Agreed total (₹)").fill("1500");
+    await page.getByRole("button", { name: "Save Expense" }).click();
+    const advance = page.getByRole("row", { name: /Synthetic Advance Vendor/ });
+    await expect(advance).toContainText("₹500.00");
+    await expect(advance).toContainText("Advance · ₹1,500.00 agreed");
+    await advance.getByRole("button", { name: /Edit Synthetic Advance Vendor/i }).click();
+    await page.getByLabel("Agreed total (₹)").fill("2000");
+    await page.getByRole("button", { name: "Update Expense" }).click();
+    await expect(advance).toContainText("Advance · ₹2,000.00 agreed");
+
     // 5. Stitch & Export Statutory Audit Pack inside the real desktop app
     await page.getByRole("button", { name: /4\. Export Pack/i }).click();
     await page.getByRole("button", { name: /Stitch Period & Generate Statutory Audit Pack/i }).click();
