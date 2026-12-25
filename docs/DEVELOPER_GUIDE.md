@@ -132,16 +132,49 @@ backend/.venv/bin/python desktop/scripts/smoke_sidecar.py --binary desktop/resou
 npm --prefix desktop run dist:mac
 ```
 
-### Windows `.exe` Build
-PyInstaller cannot cross-compile Windows executables from macOS. Push to `main` (or trigger **Actions → Build Cross-Platform Desktop Installers → Run workflow** in GitHub) to build both:
+### Automated builds and delivery
+PyInstaller cannot cross-compile Windows executables from macOS. Every push to `main` (or a manual **Actions → Build Cross-Platform Desktop Installers → Run workflow** on `main`) builds all three native targets:
+- `rwa-audit-installer-macos-arm64` (`.dmg`, native Apple Silicon)
 - `rwa-audit-installer-macos-x64` (`.dmg`, Intel; Apple Silicon requires Rosetta)
 - `rwa-audit-installer-windows-x64` (one-click NSIS `.exe`)
 
-CI defaults to `macos-15-intel` and `windows-2022`, rather than architecture-changing `-latest` labels. For a native Apple Silicon installer, manually dispatch the workflow with `macos_runner=macos-15`; its artifact is `rwa-audit-installer-macos-arm64`. The Python sidecar and Electron package are built for the same runner architecture.
+CI uses `macos-15`, `macos-15-intel` and `windows-2022`, rather than architecture-changing `-latest` labels. The Python sidecar and Electron package are built for the same runner architecture. Intel builds statically link `cryptography` against Homebrew OpenSSL to avoid conflicting with Python's bundled OpenSSL.
 
-Builds use committed npm lockfiles with `npm ci`; a stale lockfile fails instead of silently resolving new dependencies. Jobs have a 45-minute execution limit, and artifact upload fails if no installer exists. PR jobs test without packaging; push/manual jobs also launch the frozen sidecar and require its `READY` signal, healthy API, bundled OCR presence and served frontend. This check verifies OCR packaging, not OCR recognition accuracy or an installed Electron app.
+Builds use committed npm lockfiles with `npm ci`; a stale lockfile fails instead of silently resolving new dependencies. Jobs have a 45-minute execution limit, and artifact upload fails if no installer exists. PR jobs test without packaging; push/manual jobs also launch the frozen sidecar and require its `READY` signal, healthy API, bundled OCR presence and served frontend. This check verifies OCR packaging, not OCR recognition accuracy or an installed Electron app. Delivery tooling is tested with `node --test desktop/scripts/*.test.mjs` as part of CI.
 
-If a macOS job is cancelled with no steps and "not acquired by Runner", this is a hosted-runner capacity failure, not a successful build or a code failure. Retry or manually select the other architecture; do not relabel an Intel installer as arm64. Execution timeouts do not bound GitHub's runner queue. Publish only installer assets from successful jobs, and disclose any missing platform.
+Only after every target passes, a dependent publishing job creates a **draft prerelease**, uploads the exact three installer assets plus `SHA256SUMS`, and publishes it. Tags are unique per run and attempt: `build-<run-id>-<attempt>-<commit7>`. The release notes record the full commit and workflow URL. The existing stable release and its "Latest" designation are not changed. Non-main builds cannot publish; only the publishing job has repository-write permission.
+
+Installers are available under [GitHub Releases](https://github.com/uttamkb/rwa-statutory-audit/releases), with fixed names `RWA-Statutory-Audit-macos-arm64.dmg`, `RWA-Statutory-Audit-macos-x64.dmg`, and `RWA-Statutory-Audit-windows-x64.exe`. The tag identifies the source build; the application's internal version remains the version in `desktop/package.json`. These are **unsigned, non-notarized development installers**, not stable versioned releases. Checksums provide integrity checking, not code signing.
+
+If a macOS job is cancelled with no steps and "not acquired by Runner", this is a hosted-runner capacity failure, not a successful build or a code failure. Rerun the failed jobs; a partial build must not publish. Execution timeouts do not bound GitHub's runner queue. If an upload/publishing step fails, an unpublished draft can remain; a full rerun uses a new attempt tag.
+
+### Automatic downloads to your Mac
+
+GitHub runners cannot write directly to a developer's filesystem. A user-level macOS LaunchAgent checks for published automated prereleases every five minutes and at login. It uses your existing GitHub CLI authentication, selects your Mac's native architecture, downloads only its installer and checksums, and verifies SHA-256 before atomically making the download ready.
+
+Prerequisites: Node.js 24+ and `gh` installed locally, with `gh auth login --hostname github.com` completed for an account that can read this repository. No token is stored in the LaunchAgent.
+
+Run from the repository root:
+
+```bash
+# Check once and download the latest complete automated prerelease
+node desktop/scripts/download-release.mjs
+
+# Enable automatic local downloads (no sudo)
+node desktop/scripts/download-release.mjs --install-agent
+
+# Inspect the background job
+launchctl print "gui/$(id -u)/org.rwa.statutoryaudit.installer-download"
+
+# Disable the background job, keeping downloaded installers
+node desktop/scripts/download-release.mjs --uninstall-agent
+```
+
+Downloads appear in `desktop/dist/downloads/<release-tag>/`, alongside `SHA256SUMS` and `release.json`. They are Git-ignored. Existing verified downloads are reused; earlier releases are kept. Interrupted downloads or checksum failures do not produce a completed download directory. A modified existing installer is reported as an error rather than silently trusted; remove only that affected release directory and retry to download a fresh copy.
+
+The LaunchAgent lives at `~/Library/LaunchAgents/org.rwa.statutoryaudit.installer-download.plist`. Logs are in `~/Library/Logs/RWA-Installer-Downloads/download.log` and `error.log`. It runs only in your logged-in user session; after sleep/offline periods, it catches up on a subsequent check. Authentication and network failures are logged and retried on the next scheduled check. Nothing automatically opens or installs the downloaded app, and audit data is never read or uploaded.
+
+The job records absolute paths to Node, `gh`, the script, and the download directory. Uninstall and reinstall it if you move the checkout, remove a versioned Node executable, or change the output location. Use `--output-dir /absolute/path` for a different destination, or `--gh /absolute/path/to/gh` when needed. This background setup is macOS-specific; Windows installers remain downloadable from GitHub Releases.
 
 ---
 

@@ -6,14 +6,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      macos_runner:
-        description: macOS runner (Intel avoids the constrained ARM pool; ARM builds are native arm64)
-        type: choice
-        default: macos-15-intel
-        options:
-          - macos-15-intel
-          - macos-15
 
 permissions:
   contents: read
@@ -29,9 +21,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ inputs.macos_runner || 'macos-15-intel' }}
+          - os: macos-15-intel
             platform: macos
-            arch: ${{ inputs.macos_runner == 'macos-15' && 'arm64' || 'x64' }}
+            arch: x64
+            dist_cmd: dist:mac
+            artifact_glob: desktop/dist/*.dmg
+            sidecar: desktop/resources/backend/rwa-audit-backend
+          - os: macos-15
+            platform: macos
+            arch: arm64
             dist_cmd: dist:mac
             artifact_glob: desktop/dist/*.dmg
             sidecar: desktop/resources/backend/rwa-audit-backend
@@ -82,6 +80,7 @@ jobs:
 
       - name: Build & test React frontend
         run: |
+          node --test desktop/scripts/*.test.mjs
           npm --prefix frontend ci
           npm --prefix frontend test -- --run
           npm --prefix frontend run build
@@ -98,7 +97,8 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           npm --prefix desktop ci
-          npm --prefix desktop run ${{ matrix.dist_cmd }} -- --${{ matrix.arch }}
+          npm --prefix desktop run ${{ matrix.dist_cmd }} -- --${{ matrix.arch }} --publish never \
+            '--config.artifactName=RWA-Statutory-Audit-${{ matrix.platform }}-${{ matrix.arch }}.${ext}'
 
       - name: Upload installer artifact
         if: github.event_name != 'pull_request'
@@ -107,3 +107,25 @@ jobs:
           name: rwa-audit-installer-${{ matrix.platform }}-${{ matrix.arch }}
           path: ${{ matrix.artifact_glob }}
           if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rwa-audit-installer-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish complete prerelease with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node desktop/scripts/release.mjs release-assets
