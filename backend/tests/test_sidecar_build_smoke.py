@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import signal
 import sys
+import tempfile
 from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler
 
@@ -27,6 +28,7 @@ def _server(tmp_path: Path, ocr: str = "installed", serve_ui: bool = True) -> li
         f"""
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import socketserver
 import sys
 import time
 
@@ -47,7 +49,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-server = HTTPServer(("127.0.0.1", 0), Handler)
+class LocalHTTPServer(HTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+server = LocalHTTPServer(("127.0.0.1", 0), Handler)
 print("REA", end="", flush=True)
 time.sleep(0.05)
 print(f"DY:{{server.server_port}}", flush=True)
@@ -60,6 +67,17 @@ server.serve_forever()
 
 def test_smoke_requires_ready_health_ocr_and_served_frontend(tmp_path: Path):
     _smoke(_server(tmp_path), tmp_path)
+
+
+def test_synthetic_server_does_not_depend_on_reverse_dns(tmp_path: Path):
+    command = _server(tmp_path)
+    server = Path(command[1])
+    source = server.read_text(encoding="utf-8").replace(
+        "import socketserver",
+        "import socketserver, socket\ndef delayed_dns(host): time.sleep(15); return host\nsocket.getfqdn = delayed_dns",
+    )
+    server.write_text(source, encoding="utf-8")
+    _smoke(command, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -98,17 +116,37 @@ def test_smoke_timeout_reports_sidecar_startup_output(tmp_path: Path):
         _smoke(command, tmp_path, timeout=1)
 
 
+def test_smoke_retries_transient_temporary_directory_permission_error(tmp_path: Path, monkeypatch):
+    cleanup = tempfile.TemporaryDirectory.cleanup
+    attempts = 0
+
+    def transient_cleanup(directory):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("file is still being released")
+        return cleanup(directory)
+
+    monkeypatch.setattr(tempfile.TemporaryDirectory, "cleanup", transient_cleanup)
+    _smoke(_server(tmp_path), tmp_path)
+    assert attempts == 2
+
+
 def test_smoke_stops_sidecar_descendants(tmp_path: Path):
     child_script = tmp_path / "child.py"
     child_pid = tmp_path / "child.pid"
     child_port = tmp_path / "child.port"
     child_script.write_text(
-        "import os, signal\nfrom pathlib import Path\nfrom http.server import HTTPServer, BaseHTTPRequestHandler\n"
+        "import os, signal, socketserver\nfrom pathlib import Path\nfrom http.server import HTTPServer, BaseHTTPRequestHandler\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
         f"Path({str(child_pid)!r}).write_text(str(os.getpid()))\n"
         "class Handler(BaseHTTPRequestHandler):\n"
         "    def do_GET(self): self.send_response(200); self.end_headers()\n"
-        "server = HTTPServer(('127.0.0.1', 0), Handler)\n"
+        "class LocalHTTPServer(HTTPServer):\n"
+        "    def server_bind(self):\n"
+        "        socketserver.TCPServer.server_bind(self)\n"
+        "        self.server_name, self.server_port = self.server_address[:2]\n"
+        "server = LocalHTTPServer(('127.0.0.1', 0), Handler)\n"
         f"Path({str(child_port)!r}).write_text(str(server.server_port))\n"
         "server.serve_forever()\n",
         encoding="utf-8",
@@ -117,11 +155,11 @@ def test_smoke_stops_sidecar_descendants(tmp_path: Path):
     parent_script = Path(command[1])
     source = parent_script.read_text(encoding="utf-8")
     source = source.replace(
-        'server = HTTPServer(("127.0.0.1", 0), Handler)',
+        'server = LocalHTTPServer(("127.0.0.1", 0), Handler)',
         f"import subprocess\nfrom pathlib import Path\n"
         f"subprocess.Popen([{sys.executable!r}, {str(child_script)!r}])\n"
         f"while not Path({str(child_port)!r}).exists(): time.sleep(0.01)\n"
-        'server = HTTPServer(("127.0.0.1", 0), Handler)',
+        'server = LocalHTTPServer(("127.0.0.1", 0), Handler)',
     )
     parent_script.write_text(source, encoding="utf-8")
     child_stopped = False

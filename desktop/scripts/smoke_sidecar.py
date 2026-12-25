@@ -16,9 +16,22 @@ from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler
 
 
+class _SmokeTemporaryDirectory(tempfile.TemporaryDirectory):
+    def cleanup(self) -> None:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                super().cleanup()
+                return
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+
+
 def smoke_sidecar(command: list[str], static_dir: Path, timeout: float = 120) -> None:
     opener = build_opener(ProxyHandler({}))
-    with tempfile.TemporaryDirectory(prefix="rwa-build-smoke-") as directory:
+    with _SmokeTemporaryDirectory(prefix="rwa-build-smoke-") as directory:
         data_dir = Path(directory)
         log_path = data_dir / "sidecar.log"
         with log_path.open("wb") as log:
