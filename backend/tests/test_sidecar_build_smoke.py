@@ -94,6 +94,11 @@ def test_smoke_fails_if_process_exits_before_ready(tmp_path: Path):
         _smoke([sys.executable, "-c", "raise SystemExit(7)"], tmp_path)
 
 
+def test_smoke_reports_output_when_process_exits_before_ready(tmp_path: Path):
+    with pytest.raises(RuntimeError, match="synthetic startup failure"):
+        _smoke([sys.executable, "-c", "print('synthetic startup failure', flush=True); raise SystemExit(7)"], tmp_path)
+
+
 def test_smoke_times_out_and_stops_unresponsive_process(tmp_path: Path):
     pid_file = tmp_path / "pid"
     command = [

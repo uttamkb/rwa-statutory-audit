@@ -46,7 +46,11 @@ def smoke_sidecar(command: list[str], static_dir: Path, timeout: float = 120) ->
             try:
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
-                        raise RuntimeError(f"Frozen sidecar exited before readiness (code {process.returncode})")
+                        output = log_path.read_text(errors="replace")[-2000:]
+                        raise RuntimeError(
+                            f"Frozen sidecar exited before readiness (code {process.returncode}); "
+                            f"startup output: {output or '(empty)'}"
+                        )
                     match = re.search(r"^READY:(\d+)\s*$", log_path.read_text(errors="replace"), re.MULTILINE)
                     if match:
                         base_url = f"http://127.0.0.1:{match[1]}"
