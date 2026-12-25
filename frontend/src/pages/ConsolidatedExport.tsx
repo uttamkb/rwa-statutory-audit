@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AgmBudgetInsightsResponse,
   AuditApiClient,
@@ -32,6 +32,39 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
   const [agmBusy, setAgmBusy] = useState(false);
   const [agmResult, setAgmResult] = useState<AgmBudgetInsightsResponse | null>(null);
   const [agmError, setAgmError] = useState("");
+  const [provenance, setProvenance] = useState<{
+    financialYear: string;
+    importedCount: number;
+    appLoggedCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .listExpenses(societyId)
+      .then((res) => {
+        if (!active) return;
+        const importedCount =
+          typeof res.imported_count === "number"
+            ? res.imported_count
+            : res.expenses.filter((r) => r.source !== "APP_LOGGED").length;
+        const appLoggedCount =
+          typeof res.app_logged_count === "number"
+            ? res.app_logged_count
+            : res.expenses.filter((r) => r.source === "APP_LOGGED").length;
+        setProvenance({
+          financialYear: res.financial_year || "FY",
+          importedCount,
+          appLoggedCount,
+        });
+      })
+      .catch(() => {
+        if (active) setProvenance(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, societyId]);
 
   function toggleMonth(mk: string) {
     setSelectedMonths((prev) =>
@@ -87,6 +120,29 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
           ← Back to Monthly Audit
         </button>
       </div>
+
+      {provenance && (
+        <div
+          role="status"
+          className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span>
+            <strong className="text-slate-900">
+              Combined {provenance.financialYear} Register:
+            </strong>{" "}
+            <span className="tabular-nums">
+              {provenance.importedCount} imported from Excel + {provenance.appLoggedCount} logged in
+              app ={" "}
+              <strong className="text-slate-900">
+                {provenance.importedCount + provenance.appLoggedCount} total expenses
+              </strong>
+            </span>
+          </span>
+          <span className="text-[11px] text-slate-600">
+            Both sources are automatically included in the Statutory Audit Pack &amp; AGM Insights.
+          </span>
+        </div>
+      )}
 
       {/* Month Selection Checkboxes (F24) */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
