@@ -318,7 +318,7 @@ test("[QA-BROWSER-003] comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match,
 
   // Export Updated Excel Register and verify HTTP 200 binary download
   await page.getByRole("button", { name: /Export Updated Excel Register/i }).click();
-  const dlXlsxLink = page.getByRole("link", { name: /Download \.xlsx/i });
+  const dlXlsxLink = page.getByRole("link", { name: /Download \.xlsx/i }).first();
   await expect(dlXlsxLink).toBeVisible();
   const xlsxHref = await dlXlsxLink.getAttribute("href");
   expect(xlsxHref).toBeTruthy();

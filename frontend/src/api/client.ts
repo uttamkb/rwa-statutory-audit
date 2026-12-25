@@ -12,6 +12,7 @@ export interface TrackerSyncStatus {
   target_name: string | null;
   output_path?: string;
   output_dir?: string;
+  file_exists?: boolean;
   configured: boolean;
   pending_count: number;
   last_error: string;

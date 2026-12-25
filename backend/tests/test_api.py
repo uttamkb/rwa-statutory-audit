@@ -704,5 +704,46 @@ def test_list_expenses_returns_fy_bounds_and_source_counts(tmp_path: Path):
     assert body["fy_end_date"] == "2027-03-31"
     assert body["imported_count"] == 2
     assert body["app_logged_count"] == 1
+    assert body["tracker_sync"]["file_exists"] is True
+
+
+def test_import_workspace_skips_explicit_app_export_tracker_path_and_warns(tmp_path: Path):
+    import openpyxl
+
+    ws_dir = tmp_path / "explicit_app_export_ws"
+    ws_dir.mkdir()
+    app_export = ws_dir / "Expense_tracker_FY_2026-27_AppExport (1).xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Date", "Category", "Description", "Amount", "Payment Method", "Vendor Name"])
+    ws.append(["2026-04-05", "Utilities", "Power bill", 1000, "NEFT", "BESCOM"])
+    wb.save(app_export)
+
+    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    opened = client.post(
+        "/workspaces/open",
+        json={
+            "workspace_dir": str(ws_dir),
+            "society_name": "Explicit Guard RWA",
+            "financial_year": "FY 2026-27",
+        },
+    )
+    assert opened.status_code == 200
+    soc_id = opened.json()["society_id"]
+
+    # Before any app-logged save, tracker_sync.file_exists must be False
+    pre_expenses = client.get(f"/workspaces/{soc_id}/expenses").json()
+    assert pre_expenses["tracker_sync"]["file_exists"] is False
+
+    imp = client.post(
+        f"/workspaces/{soc_id}/import",
+        json={"fy_start_year": 2026, "tracker_paths": [str(app_export)]},
+    )
+    assert imp.status_code == 200
+    body = imp.json()
+    assert body["expense_rows_imported"] == 0
+    assert body["expense_rows_updated"] == 0
+    assert any("Expense_tracker_FY_2026-27_AppExport (1).xlsx" in w for w in body["warnings"])
+
 
 

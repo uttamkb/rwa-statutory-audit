@@ -212,6 +212,7 @@ describe("LogExpense receipt preview", () => {
           target_name: "Expense_tracker_FY_2026-27_AppExport.xlsx",
           output_path: "/ws/audit_output/consolidated/Expense_tracker_FY_2026-27_AppExport.xlsx",
           output_dir: "/ws/audit_output/consolidated",
+          file_exists: true,
           configured: true,
           pending_count: 0,
           last_error: "",
@@ -221,6 +222,7 @@ describe("LogExpense receipt preview", () => {
       const { container } = render(<LogExpense api={api} societyId={17} />);
       expect(await screen.findByText(/Combined FY Register/i)).toBeTruthy();
       expect(screen.getByText(/Expense_tracker_FY_2026-27_AppExport\.xlsx/i)).toBeTruthy();
+      expect(screen.getByRole("link", { name: /Download \.xlsx/i })).toBeTruthy();
       expect(container.textContent).not.toMatch(/SQLite/i);
       expect(container.textContent).not.toMatch(/app-managed workbook/i);
 
@@ -230,6 +232,32 @@ describe("LogExpense receipt preview", () => {
     } finally {
       delete (window as any).desktopBridge;
     }
+  });
+
+  it("shows pre-export fallback copy without Download link when file_exists is false", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    vi.spyOn(api, "listExpenses").mockResolvedValue({
+      expenses: [],
+      categories: { Utilities: ["Power"] },
+      financial_year: "FY 2026-27",
+      fy_start_date: "2026-04-01",
+      fy_end_date: "2027-03-31",
+      imported_count: 2,
+      app_logged_count: 0,
+      tracker_sync: {
+        target_name: "Expense_tracker_FY_2026-27_AppExport.xlsx",
+        output_path: "/ws/audit_output/consolidated/Expense_tracker_FY_2026-27_AppExport.xlsx",
+        output_dir: "/ws/audit_output/consolidated",
+        file_exists: false,
+        configured: true,
+        pending_count: 0,
+        last_error: "",
+      },
+    });
+
+    render(<LogExpense api={api} societyId={17} />);
+    expect(await screen.findByText(/Saves automatically to/i)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Download \.xlsx/i })).toBeNull();
   });
 
   it("shows dismissible mid-year cutover banner when imported_count > 0 and app_logged_count === 0", async () => {

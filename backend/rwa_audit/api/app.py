@@ -152,8 +152,11 @@ class GDriveSyncRequest(BaseModel):
     include_source_files: bool = True
 
 
+_APP_EXPORT_RE = re.compile(r"_appexport(?:\s*\(\d+\)|\s*-\s*copy)?\.xlsx$", re.IGNORECASE)
+
+
 def _is_app_export_tracker(name: str) -> bool:
-    return name.lower().endswith("_appexport.xlsx")
+    return bool(_APP_EXPORT_RE.search(name))
 
 
 def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = None) -> dict[str, Any]:
@@ -769,8 +772,18 @@ def create_app(
 
             exp_imported = 0
             exp_updated = 0
+            warnings = list(detected.get("warnings", []))
             for tr_str in tracker_list:
-                s = import_expense_tracker(conn, society_id, Path(tr_str))
+                tr_path = Path(tr_str)
+                if _is_app_export_tracker(tr_path.name):
+                    msg = (
+                        f"Skipped '{tr_path.name}' (app-generated combined export). "
+                        "Keep it in audit_output/consolidated/ — do not place it in register/."
+                    )
+                    if msg not in warnings:
+                        warnings.append(msg)
+                    continue
+                s = import_expense_tracker(conn, society_id, tr_path)
                 exp_imported += s.rows_imported
                 exp_updated += s.rows_updated
             vouchers_added = 0
@@ -814,7 +827,7 @@ def create_app(
                 "skipped_unsupported_files": skipped_unsupported,
                 "password_required_files": pw_required,
                 "unreadable_pdf_files": unreadable_pdfs,
-                "warnings": detected.get("warnings", []),
+                "warnings": warnings,
                 "audit_scope": {
                     "financial_year": soc["financial_year"],
                     "start_date": fiscal_year.start_date.isoformat(),

@@ -130,7 +130,7 @@ test("[QA-BROWSER-001] full user journey: 1-click setup, rupee search, cross-mon
   await expect(expenseReceipt).toHaveCount(0);
   await page.getByRole("button", { name: /Export Updated Excel Register/i }).click();
   await expect(page.getByText(/Excel register refreshed/i)).toBeVisible();
-  await expect(page.getByRole("link", { name: /Download \.xlsx/i })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Download \.xlsx/i }).first()).toBeVisible();
 
   // 4. Consolidated Export — Pre-export checkboxes, inline Management Report preview & download links
   await page.getByRole("button", { name: /4\. Export Pack/i }).click();

@@ -191,7 +191,7 @@ export function LogExpense({ api, societyId }: Props) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [previewVoucher, confirmDeleteId]);
 
-  const loadExpenses = async () => {
+  const loadExpenses = async (opts?: { isInitialLoad?: boolean }) => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
@@ -209,7 +209,11 @@ export function LogExpense({ api, societyId }: Props) {
       if (res.fy_end_date) setFyEndDate(res.fy_end_date);
       if (typeof res.imported_count === "number") setServerImportedCount(res.imported_count);
       if (typeof res.app_logged_count === "number") setServerAppLoggedCount(res.app_logged_count);
-      if (res.fy_start_date && res.fy_end_date && !dateTouched && editingId === null) {
+      if (
+        res.fy_start_date &&
+        res.fy_end_date &&
+        (opts?.isInitialLoad || (!dateTouched && editingId === null))
+      ) {
         setTxnDate((prev) => clampDateToFy(prev, res.fy_start_date!, res.fy_end_date!));
       }
       const catNames = Object.keys(res.categories);
@@ -230,12 +234,17 @@ export function LogExpense({ api, societyId }: Props) {
   };
 
   useEffect(() => {
-    resetForm(false);
+    resetForm(false, "", "");
     setExportResult(null);
     setNotice(null);
     setError(null);
     setConfirmDeleteId(null);
     setPreviewVoucher(null);
+    setFinancialYear("");
+    setFyStartDate("");
+    setFyEndDate("");
+    setServerImportedCount(null);
+    setServerAppLoggedCount(null);
     setFilterSource("ALL");
     setFilterMonth("ALL");
     setSortOrder("newest");
@@ -243,7 +252,7 @@ export function LogExpense({ api, societyId }: Props) {
     setShowAllRows(false);
     setCutoverDismissed(readCutoverDismissed(societyId));
     setDateTouched(false);
-    loadExpenses();
+    loadExpenses({ isInitialLoad: true });
   }, [societyId]);
 
   useEffect(() => {
@@ -409,8 +418,9 @@ export function LogExpense({ api, societyId }: Props) {
           String(r.vendor_name || "").trim().toLowerCase() === normVendor
       );
       if (dup) {
+        const dupSource = dup.source === "APP_LOGGED" ? "logged in app" : "imported from Excel";
         setDuplicateWarning(
-          `An entry for ${formatInrFromPaise(candidatePaise)} (${vendorName.trim() || "no vendor"}) on ${formatDisplayDate(txnDate)} already exists. Click "Save Anyway" if this is a second bill.`
+          `An entry (${dupSource}) for ${formatInrFromPaise(candidatePaise)} (${vendorName.trim() || "no vendor"}) on ${formatDisplayDate(txnDate)} already exists. Click "Save Anyway" if this is a second bill.`
         );
         return;
       }
@@ -579,11 +589,20 @@ export function LogExpense({ api, societyId }: Props) {
               className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600"
             >
               <span className="font-semibold text-slate-700">Combined FY Register:</span>
-              {trackerSync.configured && trackerSync.target_name ? (
+              {trackerSync.configured &&
+              trackerSync.target_name &&
+              trackerSync.file_exists !== false ? (
                 <>
                   <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-800">
                     audit_output/consolidated/{trackerSync.target_name}
                   </code>
+                  <a
+                    href={api.exportDownloadUrl(societyId, trackerSync.target_name)}
+                    download={trackerSync.target_name}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  >
+                    Download .xlsx
+                  </a>
                   {window.desktopBridge?.openPath && trackerSync.output_dir && (
                     <button
                       type="button"

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-test("[QA-BROWSER-003] mid-year FY 2026-27 adoption: Excel history + daily app logging + _AppExport guard + Export Pack provenance", async ({
+test("[QA-BROWSER-015] mid-year FY 2026-27 adoption: Excel history + daily app logging + _AppExport guard + Export Pack provenance", async ({
   page,
 }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-midyear-e2e-"));

@@ -128,7 +128,7 @@ class ExpenseTrackerImporter(RegisterImporter):
                     UPDATE expense_entries
                     SET source_row_no = ?, source_sheet = ?, category = ?,
                         subcategory = ?, receipt_no = ?, approved_by = ?
-                    WHERE content_key = ?
+                    WHERE content_key = ? AND source != 'APP_LOGGED'
                     """,
                     (
                         rec["source_row_no"],
