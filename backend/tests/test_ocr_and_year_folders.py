@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from rwa_audit.db import content_hash, init_db
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.parsers import bills_scanner
@@ -34,6 +36,19 @@ def test_folder_name_with_explicit_year_wins_over_fy_rule():
     # Plain names keep the Indian FY behaviour
     assert normalize_month_folder("February", 2026) == "2027-02"
     assert normalize_month_folder("April", 2026) == "2026-04"
+
+
+@pytest.mark.parametrize("words, paise", [
+    ("Amount in Words : Eighteen Thousand Rupees only/-", 1800000),
+    ("Rupees One Lakh Fifty only", 10005000),
+    ("Rupees Three Thousand and Eighty Only", 308000),
+    ("Rupees Ninety Thousnd only", 0),
+    ("Vegetarian food only, two hundred plates", 0),
+])
+def test_total_is_read_from_words_when_digits_are_unusable(words: str, paise: int):
+    # An upside-down photo is read bottom-up: serial numbers land next to the "Total" label
+    lines = ["Total", "22", "10", "SI NO", words, "Date:31/03/2026"]
+    assert parse_receipt_lines(lines).amount_paise == paise
 
 
 def test_parse_receipt_lines_extracts_total_date_vendor():

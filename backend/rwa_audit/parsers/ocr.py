@@ -303,11 +303,60 @@ def _spatial_amount(items: list[dict]) -> int:
     return best[3] if best else 0
 
 
+_NUMBER_WORDS = {
+    word: value
+    for value, word in enumerate(
+        "one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen".split(),
+        start=1,
+    )
+} | {
+    "twenty": 20, "thirty": 30, "forty": 40, "fourty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_NUMBER_SCALES = {
+    "thousand": 1_000, "lakh": 1_00_000, "lakhs": 1_00_000, "lac": 1_00_000, "lacs": 1_00_000,
+    "crore": 1_00_00_000, "crores": 1_00_00_000,
+}
+_WORDS_LINE_RE = re.compile(r"\b(?:rupees?|in\s*words?)\b.*\bonly\b|\bonly\b.*\brupees?\b", re.I)
+_WORDS_FILLER = {"rupees", "rupee", "rs", "inr", "and", "amount", "in", "words", "word", "sum", "of"}
+
+
+def _words_to_rupees(tokens: list[str]) -> int:
+    total = current = 0
+    for token in tokens:
+        if token in _NUMBER_WORDS:
+            current += _NUMBER_WORDS[token]
+        elif token == "hundred":
+            current = (current or 1) * 100
+        elif token in _NUMBER_SCALES:
+            total += (current or 1) * _NUMBER_SCALES[token]
+            current = 0
+        else:
+            return 0  # an unreadable word makes the whole figure unreliable
+    return total + current
+
+
+def _amount_in_words(lines: list[str]) -> int:
+    """Paise from a "Rupees ... only" line, or 0 unless every word is understood."""
+    values = set()
+    for line in lines:
+        if not _WORDS_LINE_RE.search(line):
+            continue
+        before_only = re.split(r"\bonly\b", line, flags=re.I)[0].lower()
+        tokens = [t for t in re.findall(r"[a-z]+", before_only) if t not in _WORDS_FILLER]
+        if tokens and (rupees := _words_to_rupees(tokens)):
+            values.add(rupees * 100)
+    return values.pop() if len(values) == 1 else 0
+
+
 def parse_receipt_lines(lines: list[str], items: list[dict] | None = None) -> OcrResult:
     """Parse OCR text. `items` (positioned boxes) enables the geometry fallback for amounts."""
     text = "\n".join(lines)
     inv = _INV_RE.search(text)
     amount, ambiguous = _extract_amount(lines)
+    if not amount:
+        amount = _amount_in_words(lines)
     if not amount and not ambiguous and items:
         amount = _spatial_amount(items)
     if amount > MAX_PLAUSIBLE_PAISE:
