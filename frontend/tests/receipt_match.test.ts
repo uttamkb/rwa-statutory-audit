@@ -168,6 +168,16 @@ describe("one bill behind a 5-row split payment", () => {
     expect(got[0].expenses.map((candidate) => candidate.id)).toEqual([1, 2]);
   });
 
+  it("does not suggest groups that would over-allocate a partly or fully linked bill", () => {
+    const bill = { id: 20, ocr_amount_paise: 10_000_000, ocr_vendor: "Acme Services", ocr_raw_text: "", file_name: "acme.pdf" };
+    const linked = { ...exp(1, "Acme Services", 4_000_000), linkedVoucherId: bill.id };
+    const remainder = exp(2, "Acme Services", 6_000_000);
+    const unrelated = exp(3, "Acme Services", 4_000_000);
+    const partial = { ...bill, linked_paise: 4_000_000 };
+    expect(suggestSplitGroups(partial, [linked, remainder, unrelated]).map((group) => group.expenses.map((row) => row.id))).toEqual([[1, 2]]);
+    expect(suggestSplitGroups({ ...bill, linked_paise: 10_000_000 }, [unrelated, remainder])).toEqual([]);
+  });
+
   it("suggests net-of-TDS and one-rupee-rounded totals, but not unrelated vendors", () => {
     const tdsBill = { id: 21, ocr_amount_paise: 6_000_000, ocr_vendor: "Acme Services", ocr_raw_text: "", file_name: "acme.pdf" };
     const tdsSuggestion = suggestSplitGroups(tdsBill, [

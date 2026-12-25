@@ -235,6 +235,12 @@ export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[],
       for (const combo of subsets(capped, size)) {
         const total = combo.reduce((a, c) => a + c.amountPaise, 0);
         if (![...targets].some((target) => Math.abs(target - total) <= 100)) continue;
+        const alreadyLinked = combo
+          .filter((candidate) => voucher.id != null && candidate.linkedVoucherId === voucher.id)
+          .reduce((sum, candidate) => sum + candidate.amountPaise, 0);
+        if (voucher.id != null && combo.every((candidate) => candidate.linkedVoucherId === voucher.id)) continue;
+        const linkedPaise = voucher.linked_paise ?? alreadyLinked;
+        if (billAmount > 0 && linkedPaise + total - alreadyLinked > billAmount + 100) continue;
         const difference = billAmount - total;
         const amountReason = billAmount <= 0
           ? `${size} payments match a figure in the bill text; review the total`
