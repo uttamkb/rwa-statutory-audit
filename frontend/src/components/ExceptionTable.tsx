@@ -88,6 +88,8 @@ export const ExceptionTable: React.FC<Props> = ({
   const [linkedExpId, setLinkedExpId] = useState<string>("");
   const [note, setNote] = useState("");
   const [formError, setFormError] = useState("");
+  // Register entry whose amount mismatch the auditor has already been warned about
+  const [mismatchConfirmed, setMismatchConfirmed] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const noteInputRef = useRef<HTMLInputElement>(null);
 
@@ -185,6 +187,17 @@ export const ExceptionTable: React.FC<Props> = ({
     if (resType === "MATCH_REGISTER" && !linkedExpId) {
       setFormError("Select the matching Expense Tracker entry to link.");
       return;
+    }
+    if (resType === "MATCH_REGISTER" && mismatchConfirmed !== linkedExpId) {
+      const entry = unmatchedExpensesPool.find((e) => String(e.id) === linkedExpId);
+      if (entry && entry.amount_paise !== resolvingRow.debit_paise) {
+        setMismatchConfirmed(linkedExpId);
+        setFormError(
+          `Amounts differ: register ${formatInrFromPaise(entry.amount_paise)} vs bank ` +
+            `${formatInrFromPaise(resolvingRow.debit_paise)}. Click Save Override again to link them anyway.`
+        );
+        return;
+      }
     }
     setFormError("");
     setSubmitting(true);
@@ -353,6 +366,9 @@ export const ExceptionTable: React.FC<Props> = ({
                           {r.fund_type || "BANK"}
                         </span>
                         <span className="text-slate-900 break-words">{r.narration}</span>
+                        {r.near_match_hint && (
+                          <div className="mt-1 text-amber-900 font-medium">{r.near_match_hint}</div>
+                        )}
                       </>
                     )}
                   </td>
@@ -529,6 +545,7 @@ export const ExceptionTable: React.FC<Props> = ({
                           onClick={() => {
                             setResolvingRow(r);
                             setFormError("");
+                            setMismatchConfirmed("");
                           }}
                           className="min-h-7 px-2.5 py-1 rounded-md bg-slate-900 text-white font-medium transition-colors duration-150 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                         >

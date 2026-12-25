@@ -20,6 +20,12 @@ describe("matchedRowAmountPaise", () => {
   it("falls back to bank debit when no register row is attached", () => {
     expect(matchedRowAmountPaise({ match_tier: "TIER3_SPLIT_CC", debit_paise: 700, amount_paise: 0 })).toBe(700);
   });
+
+  it("shows the bank payment for a grouped split row", () => {
+    expect(
+      matchedRowAmountPaise({ match_tier: "TIER3_SPLIT_CC", debit_paise: 31719300, amount_paise: 6343860, split_items: [{}, {}] })
+    ).toBe(31719300);
+  });
 });
 
 import { groupSplitMatches } from "../src/lib/findings";

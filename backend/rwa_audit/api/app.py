@@ -21,7 +21,7 @@ from rwa_audit.branding import COPYRIGHT_LINE, OWNER_NAME, PRODUCT_NAME, SUPPORT
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import refresh_shared_bill_findings, remediation_for, run_rwa_controls
 from rwa_audit.engine.income import CATEGORIES as INCOME_CATEGORIES, income_rows, set_income_category
-from rwa_audit.engine.reconciler import reconcile_month
+from rwa_audit.engine.reconciler import near_split_hint, reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher, unstitch
 from rwa_audit.expenses.logger import (
     DEFAULT_RWA_CATEGORIES,
@@ -1176,6 +1176,8 @@ def create_app(
                 )
                 if e["id"] not in matched_exp_ids
             ]
+            for debit in unrecorded_debits:
+                debit["near_match_hint"] = near_split_hint(debit, unmatched_expenses)
             card_items = [
                 dict(i)
                 for i in conn.execute(

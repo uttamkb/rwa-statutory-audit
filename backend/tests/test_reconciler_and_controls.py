@@ -5,7 +5,7 @@ import pytest
 from helpers import add_bank_txn, add_expense, seed_society
 from rwa_audit.db import init_db, content_hash
 from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
-from rwa_audit.engine.reconciler import reconcile_month
+from rwa_audit.engine.reconciler import near_split_hint, reconcile_month
 from rwa_audit.engine.controls import run_rwa_controls
 
 
@@ -248,6 +248,20 @@ def test_petty_cash_top_up_is_matched_to_its_register_row_without_needing_a_rece
     findings = run_rwa_controls(db, soc, "2026-04")
     assert not [f for f in findings if f["area"] == "Receipt Verification (Manual Approval)"]
     assert other != top_up
+
+
+def test_near_split_hint_names_same_vendor_rows_that_almost_add_up():
+    row = {"vendor_name": "Guard Co", "payment_method": "NEFT", "txn_date": "2026-04-10"}
+    rows = [
+        {**row, "source_row_no": 11, "amount_paise": 10000},
+        {**row, "source_row_no": 12, "amount_paise": 10100},
+        {**row, "source_row_no": 13, "amount_paise": 999, "vendor_name": "Other Trader"},
+    ]
+    debit = {"narration": "NEFT/GUARD CO/PAY", "txn_date": "2026-04-10", "debit_paise": 20000}
+    hint = near_split_hint(debit, rows)
+    assert "rows 11, 12" in hint and "₹1.00 more" in hint
+    assert near_split_hint({**debit, "debit_paise": 40000}, rows) is None
+    assert near_split_hint(debit, rows[:1]) is None
 
 
 def test_negative_petty_cash_closing_balance_is_a_finding(tmp_path: Path):

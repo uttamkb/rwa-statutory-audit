@@ -9,6 +9,7 @@ import sqlite3
 
 from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
 from rwa_audit.fiscal_year import FiscalYear
+from rwa_audit.money import format_inr
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
 _STOPWORDS = {
@@ -278,6 +279,31 @@ def _has_token_overlap(narration: str, vendor: str, desc: str) -> bool:
             if nt == et or (len(nt) >= 4 and len(et) >= 4 and (nt in et or et in nt)):
                 return True
     return False
+
+
+def near_split_hint(debit, rows) -> str | None:
+    """Describe same-vendor register rows that add up to within 2% of an unmatched debit.
+
+    Only a hint: the auditor decides, nothing is linked.
+    """
+    group = [
+        r for r in rows
+        if not _is_cc_method(r["payment_method"]) and not _is_cash_method(r["payment_method"])
+        and _days_between(debit["txn_date"], r["txn_date"]) <= 7
+        and _has_token_overlap(debit["narration"], r["vendor_name"], "")
+    ]
+    if len(group) < 2:
+        return None
+    total = sum(r["amount_paise"] for r in group)
+    difference = total - debit["debit_paise"]
+    if difference == 0 or abs(difference) * 50 > debit["debit_paise"]:
+        return None
+    numbers = ", ".join(str(r["source_row_no"]) for r in group)
+    direction = "more" if difference > 0 else "less"
+    return (
+        f"Possible split payment: register rows {numbers} total {format_inr(total)}, "
+        f"{format_inr(abs(difference))} {direction} than this debit."
+    )
 
 
 def _is_cc_method(method: str) -> bool:

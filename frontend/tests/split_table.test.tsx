@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
 import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ExceptionTable } from "../src/components/ExceptionTable";
 
@@ -8,6 +10,33 @@ const row = (i: number) => ({
   bank_date: "2026-04-05", narration: "NEFT/SKsecurities", fund_type: "OPERATING", expense_entry_id: 100 + i,
   source_row_no: 110 + i, vendor_name: "SK SECURITY SERVICES", category: "Housekeeping", description: "salary",
   voucher_code: i === 1 ? "VCH-1" : null, voucher_id: i === 1 ? 1 : null, status: "MATCHED", notes: "",
+});
+
+describe("Resolving a debit against a register row", () => {
+  it("warns about a different amount and saves only on the second Save", async () => {
+    const onResolve = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ExceptionTable
+        title="Unrecorded"
+        kind="unrecorded"
+        rows={[{ id: 5, txn_date: "2026-04-05", debit_paise: 31530000, narration: "NEFT/GUARD", near_match_hint: "Possible split payment" }]}
+        unmatchedExpensesPool={[{ id: 9, source_row_no: 4, txn_date: "2026-04-05", amount_paise: 100000, vendor_name: "Guard" }]}
+        selectedExpenseId={null}
+        onSelectExpense={() => {}}
+        onResolveBankDebit={onResolve}
+      />
+    );
+    expect(screen.getByText("Possible split payment")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+    fireEvent.change(screen.getByLabelText("Resolution type"), { target: { value: "MATCH_REGISTER" } });
+    fireEvent.change(screen.getByLabelText("Matching register entry"), { target: { value: "9" } });
+    fireEvent.change(screen.getByLabelText("Auditor note"), { target: { value: "checked" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Override" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/amounts differ/i);
+    expect(onResolve).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Override" }));
+    await waitFor(() => expect(onResolve).toHaveBeenCalledWith(5, "MATCHED", "checked", 9));
+  });
 });
 
 describe("Matched table with a split payment", () => {
