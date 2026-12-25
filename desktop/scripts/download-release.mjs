@@ -38,6 +38,14 @@ export function selectRelease(releases, platform, arch) {
   return candidates.length ? { release: candidates[0], installer } : null;
 }
 
+export async function nativeArchitecture(platform = process.platform, arch = process.arch, run = execute) {
+  if (platform !== "darwin" || arch !== "x64") return arch;
+  const { stdout } = await run("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"]);
+  if (stdout.trim() === "1") return "arm64";
+  if (stdout.trim() === "0") return "x64";
+  throw new Error("Cannot determine native Mac architecture");
+}
+
 async function verifyInstaller(directory, installer) {
   const manifest = await readFile(join(directory, "SHA256SUMS"), "utf8");
   const sums = new Map();
@@ -68,13 +76,13 @@ export function githubClient(gh) {
 }
 
 export async function downloadLatest({
-  outputDir = defaultOutput, platform = process.platform, arch = process.arch,
+  outputDir = defaultOutput, platform = process.platform, arch,
   runGh = githubClient("gh"),
 } = {}) {
   const pages = JSON.parse(await runGh([
     "api", `repos/${REPOSITORY}/releases?per_page=100`, "--paginate", "--slurp",
   ]));
-  const selected = selectRelease(pages.flat(), platform, arch);
+  const selected = selectRelease(pages.flat(), platform, arch ?? await nativeArchitecture(platform));
   if (!selected) return null;
   const { release, installer } = selected;
   await mkdir(outputDir, { recursive: true });
@@ -110,9 +118,12 @@ function xml(value) {
   })[character]);
 }
 
-export function launchAgentPlist({ node, script: scriptPath, gh, outputDir, logDir }) {
+export function launchAgentPlist({
+  node, script: scriptPath, gh, outputDir, logDir,
+  ghConfigDir = resolve(process.env.GH_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "gh")),
+}) {
   const args = [node, scriptPath, "--gh", gh, "--output-dir", outputDir];
-  if (![node, scriptPath, gh, outputDir, logDir].every(isAbsolute)) {
+  if (![node, scriptPath, gh, outputDir, logDir, ghConfigDir].every(isAbsolute)) {
     throw new Error("LaunchAgent requires absolute executable, script, output and log paths");
   }
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -120,6 +131,7 @@ export function launchAgentPlist({ node, script: scriptPath, gh, outputDir, logD
 <plist version="1.0"><dict>
 <key>Label</key><string>${label}</string>
 <key>ProgramArguments</key><array>${args.map((value) => `<string>${xml(value)}</string>`).join("")}</array>
+<key>EnvironmentVariables</key><dict><key>GH_CONFIG_DIR</key><string>${xml(ghConfigDir)}</string></dict>
 <key>RunAtLoad</key><true/>
 <key>StartInterval</key><integer>300</integer>
 <key>StandardOutPath</key><string>${xml(join(logDir, "download.log"))}</string>

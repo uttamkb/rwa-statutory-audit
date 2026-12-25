@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { INSTALLERS } from "./release.mjs";
-import { downloadLatest, launchAgentPlist, selectRelease } from "./download-release.mjs";
+import { downloadLatest, launchAgentPlist, nativeArchitecture, selectRelease } from "./download-release.mjs";
 
 const bytes = Buffer.from("synthetic native installer");
 const checksum = createHash("sha256").update(bytes).digest("hex");
@@ -49,6 +49,17 @@ test("release discovery skips stable, draft and incomplete releases and selects 
   assert.equal(selectRelease([release], "darwin", "x64").installer, INSTALLERS[1]);
   assert.equal(selectRelease([release], "win32", "x64").installer, INSTALLERS[2]);
   assert.throws(() => selectRelease([release], "linux", "x64"), /unsupported/i);
+});
+
+test("native detection selects Apple Silicon even when Node runs under Rosetta", async () => {
+  const arch = await nativeArchitecture("darwin", "x64", async (command, args) => {
+    assert.equal(command, "/usr/sbin/sysctl");
+    assert.deepEqual(args, ["-n", "hw.optional.arm64"]);
+    return { stdout: "1\n" };
+  });
+  assert.equal(selectRelease([release], "darwin", arch).installer, INSTALLERS[0]);
+  assert.equal(await nativeArchitecture("darwin", "x64", async () => ({ stdout: "0\n" })), "x64");
+  await assert.rejects(nativeArchitecture("darwin", "x64", async () => ({ stdout: "unknown\n" })), /architecture/i);
 });
 
 test("download verifies bytes, keeps release metadata and reuses an already verified installer", async (t) => {
@@ -104,11 +115,13 @@ test("LaunchAgent uses absolute argument paths, escaped XML, logs and a five-min
     gh: "/opt/gh",
     outputDir: "/Users/example/workspace/desktop/dist/downloads",
     logDir: "/Users/example/Library/Logs/RWA Installer",
+    ghConfigDir: "/Users/example/Custom & Config/gh",
   });
   assert.ok(plist.includes("Code &amp; Tools"));
   assert.ok(plist.includes("<integer>300</integer>"));
   assert.ok(plist.includes("<key>RunAtLoad</key><true/>"));
   assert.ok(plist.includes("<string>/opt/gh</string>"));
   assert.ok(plist.includes("<key>StandardErrorPath</key>"));
+  assert.ok(plist.includes("<key>GH_CONFIG_DIR</key><string>/Users/example/Custom &amp; Config/gh</string>"));
   assert.ok(!plist.includes("GH_TOKEN"));
 });
