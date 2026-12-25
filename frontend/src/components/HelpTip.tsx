@@ -88,10 +88,10 @@ export const HelpTip: React.FC<HelpTipProps> = ({
             return next;
           });
         }}
-        className={`inline-flex items-center justify-center rounded-full p-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+        className={`inline-flex h-6 w-6 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
           tone === "dark"
-            ? "text-slate-300 hover:text-white"
-            : "text-slate-500 hover:text-slate-900"
+            ? "text-slate-300 hover:bg-slate-800 hover:text-white"
+            : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
         }`}
       >
         <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />

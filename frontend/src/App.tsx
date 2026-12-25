@@ -80,8 +80,8 @@ export function App() {
                   title="Select your society folder, bank PDFs, expense tracker, and bills"
                   aria-current={screen === "home" ? "page" : undefined}
                   onClick={() => setScreen("home")}
-                  className={`px-3 py-1.5 rounded-lg font-medium ${
-                    screen === "home" ? "bg-white text-slate-900" : "text-slate-200 hover:bg-slate-800"
+                  className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                    screen === "home" ? "bg-white text-slate-900 shadow-sm" : "text-slate-200 hover:bg-slate-800 hover:text-white"
                   }`}
                 >
                   1. Workspace
@@ -93,10 +93,10 @@ export function App() {
                   title="Record daily society expenses, attach receipt photos/PDFs, and export to Excel"
                   aria-current={screen === "log" ? "page" : undefined}
                   onClick={() => setScreen("log")}
-                  className={`px-3 py-1.5 rounded-lg font-medium ${
+                  className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "log"
-                      ? "bg-white text-slate-900"
-                      : "text-slate-200 hover:bg-slate-800"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
                   }`}
                 >
                   2. Log Expense
@@ -106,10 +106,10 @@ export function App() {
                   title="Reconcile bank debits vs expense tracker, review RWA controls, and vouch receipts"
                   aria-current={screen === "monthly" ? "page" : undefined}
                   onClick={() => setScreen("monthly")}
-                  className={`px-3 py-1.5 rounded-lg font-medium ${
+                  className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "monthly"
-                      ? "bg-white text-slate-900"
-                      : "text-slate-200 hover:bg-slate-800"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
                   }`}
                 >
                   3. Monthly Audit
@@ -123,10 +123,10 @@ export function App() {
                     setExportMonths(res.months.map((m) => m.month_key));
                     setScreen("export");
                   }}
-                  className={`px-3 py-1.5 rounded-lg font-medium ${
+                  className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "export"
-                      ? "bg-white text-slate-900"
-                      : "text-slate-200 hover:bg-slate-800"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
                   }`}
                 >
                   4. Export Pack
@@ -136,10 +136,10 @@ export function App() {
                   title="Back up or restore your audit database, reports, and receipts to the Society's Google Drive"
                   aria-current={screen === "backup" ? "page" : undefined}
                   onClick={() => setScreen("backup")}
-                  className={`px-3 py-1.5 rounded-lg font-medium ${
+                  className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "backup"
-                      ? "bg-white text-slate-900"
-                      : "text-slate-200 hover:bg-slate-800"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
                   }`}
                 >
                   5. Drive Backup
@@ -149,7 +149,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setShowGuide((v) => !v)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-600 text-slate-200 hover:bg-slate-800 ml-1"
+              className="min-h-8 px-2.5 py-1.5 rounded-lg border border-slate-600 text-slate-200 transition-colors duration-150 hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ml-1"
             >
               ? Quick Guide
             </button>

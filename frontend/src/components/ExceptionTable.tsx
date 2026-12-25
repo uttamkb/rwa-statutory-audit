@@ -408,7 +408,7 @@ export const ExceptionTable: React.FC<Props> = ({
                                     type="button"
                                     aria-label={`Unlink receipt ${it.voucher_code}`}
                                     onClick={() => onUnlinkVoucher(it.expense_entry_id, it.voucher_id, it.month_key)}
-                                    className="p-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                                    className="inline-flex min-h-7 min-w-7 items-center justify-center rounded border border-slate-300 text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                                     title="Unlink receipt"
                                   >
                                     <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -530,7 +530,7 @@ export const ExceptionTable: React.FC<Props> = ({
                             setResolvingRow(r);
                             setFormError("");
                           }}
-                          className="px-2.5 py-1 rounded-md bg-slate-900 text-white font-medium hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                          className="min-h-7 px-2.5 py-1 rounded-md bg-slate-900 text-white font-medium transition-colors duration-150 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                         >
                           Resolve
                         </button>
@@ -539,7 +539,7 @@ export const ExceptionTable: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onRevertOverride(r.override_id)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-300 text-rose-800 hover:bg-rose-50"
+                          className="inline-flex min-h-7 items-center gap-1 px-2 py-1 rounded-md border border-rose-300 text-rose-800 transition-colors duration-150 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                           title="Revert manual override"
                         >
                           <RotateCcw className="w-3 h-3" aria-hidden="true" /> Undo
@@ -556,9 +556,9 @@ export const ExceptionTable: React.FC<Props> = ({
                               r.voucher_id
                             )
                           }
-                          className={`px-2.5 py-1 rounded-md border font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                          className={`min-h-7 px-2.5 py-1 rounded-md border font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                             isSelected
-                              ? "border-blue-700 bg-blue-600 text-white"
+                              ? "border-blue-700 bg-blue-700 text-white"
                               : "border-blue-600 text-blue-800 hover:bg-blue-50"
                           }`}
                         >
@@ -574,7 +574,7 @@ export const ExceptionTable: React.FC<Props> = ({
                           type="button"
                           aria-label={`Unlink receipt ${r.voucher_code}`}
                           onClick={() => onUnlinkVoucher(expId, r.voucher_id, r.month_key)}
-                          className="p-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-100"
+                          className="inline-flex min-h-7 min-w-7 items-center justify-center rounded border border-slate-300 text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                           title="Unlink receipt"
                         >
                           <Unlink className="w-3.5 h-3.5" aria-hidden="true" />

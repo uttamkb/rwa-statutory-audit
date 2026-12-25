@@ -24,7 +24,7 @@ export const Collapsible: React.FC<Props> = ({
       aria-label={`${collapsed ? "Expand" : "Collapse"} ${label}`}
       aria-expanded={!collapsed}
       onClick={onToggle}
-      className="flex min-h-11 w-full items-center gap-2 px-2 text-left text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
+      className="flex min-h-10 w-full items-center gap-2 rounded-t-xl px-3 text-left text-xs font-semibold text-slate-700 transition-colors duration-150 hover:bg-slate-100/80 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600"
     >
       {collapsed ? (
         <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />

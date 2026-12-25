@@ -401,7 +401,6 @@ export const ReceiptInspector: React.FC<Props> = ({
         </button>
       </header>
       {content}
-      <style>{`.inspector-button{display:inline-flex;align-items:center;justify-content:center;gap:.35rem;min-height:2rem;min-width:2rem;border:1px solid #cbd5e1;border-radius:.375rem;background:#fff;color:#334155;padding:.375rem .5rem}.inspector-button:hover:not(:disabled){background:#f1f5f9}.inspector-button:disabled{opacity:.45}`}</style>
     </section>
   );
 };

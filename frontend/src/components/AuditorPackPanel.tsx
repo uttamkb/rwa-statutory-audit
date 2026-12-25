@@ -103,7 +103,7 @@ export const AuditorPackPanel: React.FC<Props> = ({ api, societyId, months }) =>
             type="button"
             onClick={applyKey}
             disabled={!key.trim()}
-            className="px-4 py-2 rounded-lg bg-blue-800 text-white font-semibold hover:bg-blue-900 disabled:opacity-50"
+            className="min-h-8 px-4 py-2 rounded-lg bg-blue-700 text-white font-semibold transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
           >
             Apply key
           </button>

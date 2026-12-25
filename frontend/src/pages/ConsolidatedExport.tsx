@@ -82,7 +82,7 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
         <button
           type="button"
           onClick={onBack}
-          className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+          className="min-h-8 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
         >
           ← Back to Monthly Audit
         </button>
@@ -90,17 +90,40 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
 
       {/* Month Selection Checkboxes (F24) */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-        <div className="text-xs font-semibold text-slate-800">
-          Select Months to Include ({selectedMonths.length} selected)
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-slate-800">
+            Select Months to Include ({selectedMonths.length} selected)
+          </div>
+          {months.length > 1 && (
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setSelectedMonths([...months])}
+                disabled={selectedMonths.length === months.length}
+                className="font-semibold text-blue-700 hover:underline disabled:opacity-40"
+              >
+                Select all
+              </button>
+              <span className="text-slate-300" aria-hidden="true">|</span>
+              <button
+                type="button"
+                onClick={() => setSelectedMonths([])}
+                disabled={selectedMonths.length === 0}
+                className="font-semibold text-slate-600 hover:text-slate-900 hover:underline disabled:opacity-40"
+              >
+                Clear
+              </button>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {months.map((mk) => (
             <label
               key={mk}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs cursor-pointer ${
+              className={`inline-flex min-h-8 items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors duration-150 ${
                 selectedMonths.includes(mk)
                   ? "border-blue-600 bg-blue-50 text-blue-900 font-semibold"
-                  : "border-slate-200 bg-slate-50 text-slate-700"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
               }`}
             >
               <input

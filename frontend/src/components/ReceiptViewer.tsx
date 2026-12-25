@@ -867,13 +867,13 @@ export const ReceiptViewer: React.FC<Props> = ({
 
       {/* Filter + Voucher Pill Strip */}
       <div className="p-2.5 border-t border-slate-200 bg-white space-y-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Bill scope" className="flex shrink-0 rounded-lg border border-slate-300 overflow-hidden text-xs">
             <button
               type="button"
               aria-pressed={voucherScope === "month"}
               onClick={() => setVoucherScope("month")}
-              className={`px-2.5 py-1 ${voucherScope === "month" ? "bg-slate-900 text-white font-semibold" : "bg-white text-slate-700"}`}
+              className={`min-h-8 px-2.5 py-1 transition-colors duration-150 ${voucherScope === "month" ? "bg-slate-900 text-white font-semibold" : "bg-white text-slate-700 hover:bg-slate-50"}`}
             >
               This month
             </button>
@@ -881,7 +881,7 @@ export const ReceiptViewer: React.FC<Props> = ({
               type="button"
               aria-pressed={voucherScope === "fy"}
               onClick={() => setVoucherScope("fy")}
-              className={`border-l border-slate-300 px-2.5 py-1 ${voucherScope === "fy" ? "bg-slate-900 text-white font-semibold" : "bg-white text-slate-700"}`}
+              className={`min-h-8 border-l border-slate-300 px-2.5 py-1 transition-colors duration-150 ${voucherScope === "fy" ? "bg-slate-900 text-white font-semibold" : "bg-white text-slate-700 hover:bg-slate-50"}`}
             >
               All FY
             </button>
@@ -891,8 +891,8 @@ export const ReceiptViewer: React.FC<Props> = ({
               type="button"
               aria-pressed={filterMode === "all"}
               onClick={() => setFilterMode("all")}
-              className={`px-2.5 py-1 ${
-                filterMode === "all" ? "bg-slate-900 text-white font-semibold" : "bg-white text-slate-700"
+              className={`min-h-8 px-2.5 py-1 transition-colors duration-150 ${
+                filterMode === "all" ? "bg-slate-900 text-white font-semibold" : "bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
               All ({displayVouchers.length})
@@ -901,10 +901,10 @@ export const ReceiptViewer: React.FC<Props> = ({
               type="button"
               aria-pressed={filterMode === "unlinked"}
               onClick={() => setFilterMode("unlinked")}
-              className={`px-2.5 py-1 ${
+              className={`min-h-8 border-l border-slate-300 px-2.5 py-1 transition-colors duration-150 ${
                 filterMode === "unlinked"
                   ? "bg-slate-900 text-white font-semibold"
-                  : "bg-white text-slate-700"
+                  : "bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
               Unlinked ({displayVouchers.filter((v) => !v.is_linked).length})
@@ -914,10 +914,10 @@ export const ReceiptViewer: React.FC<Props> = ({
               aria-pressed={filterMode === "unparsed"}
               onClick={() => setFilterMode("unparsed")}
               title="Bills where OCR could not read an amount"
-              className={`px-2.5 py-1 border-l border-slate-300 ${
+              className={`min-h-8 px-2.5 py-1 border-l border-slate-300 transition-colors duration-150 ${
                 filterMode === "unparsed"
                   ? "bg-slate-900 text-white font-semibold"
-                  : "bg-white text-slate-700"
+                  : "bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
               Unparsed ({unparsedCount})
@@ -928,7 +928,7 @@ export const ReceiptViewer: React.FC<Props> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Find bill by name, vendor or text on it..."
-            className="flex-1 text-xs px-2.5 py-1 border border-slate-300 rounded-lg"
+            className="min-h-8 min-w-[160px] flex-1 text-xs px-2.5 py-1 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
 
@@ -957,7 +957,7 @@ export const ReceiptViewer: React.FC<Props> = ({
                   <BillThumb src={api.voucherFileUrl(societyId, v.id)} rootRef={stripRef} />
                 )}
                 {isUnparsed(v) && (
-                  <span className="absolute top-0.5 left-0.5 px-1 rounded bg-amber-200 text-[9px] font-semibold text-amber-900">
+                  <span className="absolute top-0.5 left-0.5 px-1 rounded bg-amber-200 text-[11px] leading-tight font-semibold text-amber-950">
                     Not read
                   </span>
                 )}
@@ -965,7 +965,7 @@ export const ReceiptViewer: React.FC<Props> = ({
                   <CheckCircle2 className="absolute top-0.5 right-0.5 w-3.5 h-3.5 text-emerald-700 bg-white rounded-full" aria-hidden="true" />
                 )}
               </div>
-              <div className="px-1 py-0.5 text-[10px] text-slate-700 truncate">
+              <div className="px-1.5 py-0.5 text-[11px] font-medium text-slate-700 truncate">
                 {v.voucher_code}
                 {v.linked_count > 1 ? ` ×${v.linked_count}` : ""}
               </div>

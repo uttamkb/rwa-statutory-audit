@@ -631,7 +631,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               type="button"
               onClick={() => handleRefreshAndReconcileMonth()}
               disabled={busy || !activeMonth}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="inline-flex min-h-8 items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
               <RefreshCw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
               {busy ? "Refreshing & reconciling..." : `Refresh & Reconcile ${formatMonthLabel(activeMonth)}`}

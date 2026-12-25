@@ -53,7 +53,7 @@ export const StagingTray: React.FC<Props> = ({
 
   return (
     <section aria-label="Staged expense payments" className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2">
-      <div className="text-xs font-semibold text-blue-950">
+      <div className="text-xs font-semibold tabular-nums text-blue-950">
         {rows.length} row{rows.length === 1 ? "" : "s"} · {formatInrFromPaise(totalPaise)}
       </div>
       <div className="text-xs text-blue-900">Review and confirm each receipt link after linking.</div>
@@ -72,7 +72,7 @@ export const StagingTray: React.FC<Props> = ({
         type="button"
         onClick={linkRows}
         disabled={linking || activeVoucherId === null || hasConflictingReceipt}
-        className="inline-flex items-center gap-1 rounded bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+        className="inline-flex min-h-8 items-center gap-1 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
       >
         <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
         {linking ? "Linking…" : "Link bill to all"}
@@ -82,7 +82,7 @@ export const StagingTray: React.FC<Props> = ({
         onClick={onClear}
         disabled={linking}
         aria-label="Clear staged payments"
-        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-700 disabled:opacity-50"
+        className="inline-flex min-h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors duration-150 hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
       >
         <X className="h-3.5 w-3.5" aria-hidden="true" /> Clear
       </button>
