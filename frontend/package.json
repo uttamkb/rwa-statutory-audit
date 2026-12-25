@@ -9,7 +9,9 @@
     "test": "vitest",
     "test:e2e": "playwright test",
     "test:desktop": "playwright test -c playwright.electron.config.ts",
-    "demo:record": "node e2e/record-demo.mjs"
+    "demo:record": "node e2e/record-demo.mjs",
+    "test:sanvi": "playwright test -c playwright.sanvi.config.ts",
+    "test:defects": "playwright test -c playwright.defects.config.ts"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",

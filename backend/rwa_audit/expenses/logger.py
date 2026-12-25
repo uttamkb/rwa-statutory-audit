@@ -13,6 +13,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from rwa_audit.db import content_hash
+from rwa_audit.exporters.safe_cells import store_formulas_as_text
 from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.money import from_paise, to_paise
 
@@ -655,5 +656,6 @@ def export_expense_register_xlsx(
                 r["payment_method"], r["vendor_name"], r["description"],
             ])
 
+    store_formulas_as_text(wb)
     wb.save(out_path)
     return out_path

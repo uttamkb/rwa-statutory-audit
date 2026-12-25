@@ -11,6 +11,7 @@ from typing import Any
 import openpyxl
 
 from rwa_audit.branding import COPYRIGHT_LINE
+from rwa_audit.exporters.safe_cells import store_formulas_as_text
 from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Alignment, Font, PatternFill
 
@@ -533,6 +534,7 @@ def export_agm_budget_workbook(analysis: dict[str, Any], out_path: Path) -> Path
 
     summary.append([])
     summary.append([COPYRIGHT_LINE])
+    store_formulas_as_text(workbook)
     workbook.save(out_path)
     return out_path
 

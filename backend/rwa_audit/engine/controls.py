@@ -6,6 +6,10 @@ import sqlite3
 
 from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.engine.receipt_reviews import reconciled_receipt_reviews
+from rwa_audit.money import format_inr
+
+# Matches the allocation tolerance shown in the receipt panel.
+_BILL_TOLERANCE_PAISE = 100
 
 _CORPUS_ALLOWED_KEYWORDS = (
     "capex",
@@ -50,6 +54,10 @@ _REMEDIATION: dict[str, tuple[str, str | None]] = {
         "Enter the PDF password when refreshing, or verify the card statement manually.",
         None,
     ),
+    "Shared Bill": (
+        "Check the split across these payments. Enter the bill total in the receipt panel, or unlink the payment the bill does not support.",
+        None,
+    ),
     "Receipt Verification (Manual Approval)": (
         "Inspect each suggested receipt and confirm it, or select the correct receipt for an unlinked expense.",
         "matched",
@@ -63,6 +71,72 @@ def remediation_for(area: str) -> dict:
     """Fix guidance and the audit tab where the fix is made, for a finding area."""
     text, tab = _REMEDIATION.get(area, (_GENERIC_REMEDIATION, None))
     return {"remediation": text, "target_tab": tab}
+
+
+def refresh_shared_bill_findings(conn: sqlite3.Connection, society_id: int) -> None:
+    """Re-check bills used by several payments. Spans months, so every month is recomputed."""
+    society = conn.execute(
+        "SELECT financial_year FROM societies WHERE id = ?", (society_id,)
+    ).fetchone()
+    if not society:
+        raise ValueError(f"Society id={society_id} not found")
+    fiscal_year = FiscalYear.from_label(society["financial_year"])
+    conn.execute(
+        "DELETE FROM audit_findings WHERE society_id = ? AND area = 'Shared Bill'",
+        (society_id,),
+    )
+
+    bills: dict[int, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        """
+        SELECT DISTINCT v.id AS voucher_id, v.voucher_code, v.ocr_amount_paise,
+               ee.id AS expense_id, ee.amount_paise, ee.month_key, ee.source_row_no
+        FROM reconciliation_matches rm
+        JOIN vouchers v ON v.id = rm.voucher_id AND v.society_id = rm.society_id
+        JOIN expense_entries ee ON ee.id = rm.expense_entry_id AND ee.society_id = rm.society_id
+        WHERE rm.society_id = ?
+        ORDER BY v.id, ee.txn_date, ee.id
+        """,
+        (society_id,),
+    ):
+        bills.setdefault(row["voucher_id"], []).append(row)
+
+    for payments in bills.values():
+        if len(payments) < 2:
+            continue
+        code = payments[0]["voucher_code"]
+        total = payments[0]["ocr_amount_paise"] or 0
+        claimed = sum(p["amount_paise"] for p in payments)
+        if total and claimed <= total + _BILL_TOLERANCE_PAISE:
+            continue
+        evidence = f"{code}: Register rows " + ", ".join(str(p["source_row_no"]) for p in payments)
+        for month_key in sorted({p["month_key"] for p in payments}):
+            if not fiscal_year.contains_month(month_key):
+                continue
+            in_month = sum(p["amount_paise"] for p in payments if p["month_key"] == month_key)
+            if total:
+                severity = "High"
+                finding = (
+                    f"Bill {code} is over-linked: {len(payments)} payments total "
+                    f"{format_inr(claimed)} against a bill of {format_inr(total)}"
+                )
+                impact = min(claimed - total, in_month)
+            else:
+                severity = "Medium"
+                finding = (
+                    f"Bill {code} supports {len(payments)} payments totalling {format_inr(claimed)}, "
+                    "but its total is unknown"
+                )
+                impact = in_month
+            conn.execute(
+                """
+                INSERT INTO audit_findings (
+                    society_id, month_key, severity, area, finding, impact_paise, evidence, status
+                ) VALUES (?, ?, ?, 'Shared Bill', ?, ?, ?, 'Open')
+                """,
+                (society_id, month_key, severity, finding, impact, evidence),
+            )
+    conn.commit()
 
 
 def run_rwa_controls(
@@ -239,4 +313,12 @@ def run_rwa_controls(
         )
 
     conn.commit()
-    return findings
+    refresh_shared_bill_findings(conn, society_id)
+    return [
+        dict(row)
+        for row in conn.execute(
+            "SELECT month_key, severity, area, finding, impact_paise, evidence, status "
+            "FROM audit_findings WHERE society_id = ? AND month_key = ? ORDER BY id",
+            (society_id, month_key),
+        )
+    ]

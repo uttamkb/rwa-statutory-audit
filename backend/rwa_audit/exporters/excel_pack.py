@@ -12,6 +12,7 @@ from rwa_audit.branding import COPYRIGHT_LINE
 from rwa_audit.engine.receipt_reviews import reconciled_receipt_reviews
 from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.period_balances import included_period_balances
+from rwa_audit.exporters.safe_cells import store_formulas_as_text
 from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import from_paise
 
@@ -352,6 +353,7 @@ def export_excel_audit_pack(
 
     _add_statement_sheets(wb, conn, society_id, months, draft)
 
+    store_formulas_as_text(wb)
     wb.save(out_path)
     return out_path
 

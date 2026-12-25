@@ -354,4 +354,34 @@ describe("LogExpense receipt preview", () => {
     const warn = await screen.findByRole("alert");
     expect(warn.textContent).toMatch(/outside FY 2026-27/i);
   });
+
+  it("warns when the saved bill is already attached to another payment", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    const tracker = { target_name: null, configured: false, pending_count: 0, last_error: "" };
+    vi.spyOn(api, "listExpenses").mockResolvedValue({
+      expenses: [
+        {
+          id: 1, source: "APP_LOGGED", txn_date: "2026-05-01", month_key: "2026-05",
+          category: "Utilities", amount_paise: 150_000, vendor_name: "First Vendor",
+          voucher_id: 3, voucher_code: "VCH-2026-05-001",
+        },
+      ],
+      categories: { Utilities: ["Power"] },
+      tracker_sync: tracker,
+    });
+    vi.spyOn(api, "logExpense").mockResolvedValue({
+      expense: { id: 2, amount_paise: 980_000 },
+      voucher: { id: 3, voucher_code: "VCH-2026-05-001" },
+      tracker_sync: tracker,
+    } as any);
+
+    render(<LogExpense api={api} societyId={17} />);
+    fireEvent.change(await screen.findByLabelText(/Amount \(₹\)/), { target: { value: "9800" } });
+    await screen.findByText("First Vendor");
+    fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+    const warning = await screen.findByText(/already attached to another payment/i);
+    expect(warning.textContent).toContain("First Vendor");
+    expect(warning.textContent).toContain("₹1,500.00");
+  });
 });

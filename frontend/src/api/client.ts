@@ -275,10 +275,11 @@ export class AuditApiClient {
 
   openWorkspace(payload: {
     workspace_dir: string;
-    society_name: string;
+    society_name?: string;
     financial_year: string;
-    opening_petty_cash_inr: number;
+    opening_petty_cash_inr?: number;
     approval_threshold_inr?: number;
+    from_source_files?: boolean;
   }) {
     return this.request<{
       society_id: number;

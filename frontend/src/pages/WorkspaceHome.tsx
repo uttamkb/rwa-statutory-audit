@@ -33,8 +33,9 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
   const [societyName, setSocietyName] = useState("");
   const [fy, setFy] = useState("FY 2026-27");
   const [showAdvancedPolicy, setShowAdvancedPolicy] = useState(false);
-  const [openingCash, setOpeningCash] = useState("0");
-  const [approvalThreshold, setApprovalThreshold] = useState("25000");
+  // null = not typed by the user, so the workspace's saved value is kept.
+  const [cashInput, setCashInput] = useState<string | null>(null);
+  const [limitInput, setLimitInput] = useState<string | null>(null);
 
   // Single-folder mode
   const [workspaceDir, setWorkspaceDir] = useState("");
@@ -47,6 +48,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
 
   const [detected, setDetected] = useState<{
     societyId: number;
+    societyName: string;
     bank_pdfs: string[];
     trackers: string[];
     bills_dir: string | null;
@@ -63,6 +65,10 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
   const [busyLabel, setBusyLabel] = useState("");
   const [error, setError] = useState("");
 
+  const savedWorkspace = recentWorkspaces.find((ws) => ws.workspace_dir === workspaceDir.trim());
+  const openingCash = cashInput ?? String((savedWorkspace?.opening_petty_cash_paise ?? 0) / 100);
+  const approvalThreshold =
+    limitInput ?? String((savedWorkspace?.approval_threshold_paise ?? 2500000) / 100);
   useEffect(() => {
     api
       .listWorkspaces()
@@ -134,15 +140,32 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
       setBusyLabel("Opening workspace & scanning files...");
       const opened = await api.openWorkspace({
         workspace_dir: activeWsDir,
-        society_name: societyName.trim() || "RWA Society",
+        society_name: societyName.trim() || undefined,
         financial_year: fy,
-        opening_petty_cash_inr: Number(openingCash) || 0,
+        opening_petty_cash_inr: cashInput === null ? undefined : Number(cashInput) || 0,
         approval_threshold_inr:
-          approvalThreshold.trim() === "" ? 25000 : Math.max(0, Number(approvalThreshold)),
+          limitInput === null
+            ? undefined
+            : limitInput.trim() === ""
+              ? 25000
+              : Math.max(0, Number(limitInput)),
+        from_source_files: setupMode === "slots",
       });
+      // In 3-step mode, picked files take precedence over what a folder scan found.
+      const found = opened.detected_files;
+      const sources =
+        setupMode === "slots"
+          ? {
+              ...found,
+              bank_pdfs: bankPdfPaths.length > 0 ? bankPdfPaths : found.bank_pdfs,
+              trackers: trackerPath ? [trackerPath] : found.trackers,
+              bills_dir: billsDirPath.trim() || found.bills_dir,
+            }
+          : found;
       setDetected({
         societyId: opened.society_id,
-        ...opened.detected_files,
+        societyName: opened.society.name || societyName.trim() || "RWA Society",
+        ...sources,
         created_folders: opened.created_folders,
       });
 
@@ -357,6 +380,8 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                       setFy(ws.financial_year);
                       setWorkspaceDir(ws.workspace_dir);
                       setSetupMode("folder");
+                      setCashInput(null);
+                      setLimitInput(null);
                     }}
                     className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50"
                   >
@@ -620,7 +645,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                   type="number"
                   min="0"
                   value={openingCash}
-                  onChange={(e) => setOpeningCash(e.target.value)}
+                  onChange={(e) => setCashInput(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white tabular-nums"
                 />
                 <p className="text-[11px] text-slate-600 mt-1">
@@ -636,7 +661,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                   type="number"
                   min="0"
                   value={approvalThreshold}
-                  onChange={(e) => setApprovalThreshold(e.target.value)}
+                  onChange={(e) => setLimitInput(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white tabular-nums"
                 />
                 <p className="text-[11px] text-slate-600 mt-1">
@@ -958,9 +983,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() =>
-                onWorkspaceReady(detected!.societyId, societyName.trim() || "RWA Society")
-              }
+              onClick={() => onWorkspaceReady(detected!.societyId, detected!.societyName)}
               className={
                 needsAttention
                   ? "px-4 py-2 rounded-lg border border-slate-400 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
@@ -974,9 +997,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
             {onGoLogExpense && (
               <button
                 type="button"
-                onClick={() =>
-                  onGoLogExpense(detected!.societyId, societyName.trim() || "RWA Society")
-                }
+                onClick={() => onGoLogExpense(detected!.societyId, detected!.societyName)}
                 className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 Log Daily Expenses →

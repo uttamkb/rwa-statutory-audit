@@ -147,6 +147,7 @@ export function LogExpense({ api, societyId }: Props) {
     output_dir: string;
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sharedBillWarning, setSharedBillWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const resetForm = (keepDate = true, nextFyStart = fyStartDate, nextFyEnd = fyEndDate) => {
@@ -237,6 +238,7 @@ export function LogExpense({ api, societyId }: Props) {
     resetForm(false, "", "");
     setExportResult(null);
     setNotice(null);
+    setSharedBillWarning(null);
     setError(null);
     setConfirmDeleteId(null);
     setPreviewVoucher(null);
@@ -392,10 +394,25 @@ export function LogExpense({ api, societyId }: Props) {
     if (dropped) handleFileSelect(dropped);
   };
 
+  const warnIfBillShared = (voucherId: number, expenseId: number) => {
+    const others = expenses.filter((r) => r.voucher_id === voucherId && r.id !== expenseId);
+    if (others.length === 0) return;
+    const list = others
+      .map(
+        (r) =>
+          `${r.vendor_name || r.description || "Expense"} (${formatInrFromPaise(r.amount_paise)}, ${formatDisplayDate(r.txn_date)})`
+      )
+      .join("; ");
+    setSharedBillWarning(
+      `This bill is already attached to another payment: ${list}. Keep it only if one bill covers these payments. It is listed under Audit Controls until the bill total covers them all.`
+    );
+  };
+
   const submitExpense = async (bypassDuplicateCheck = false) => {
     if (saving) return;
     setError(null);
     setNotice(null);
+    setSharedBillWarning(null);
     setExportResult(null);
 
     const cleanedAmt = amountInr.replace(/[₹,\s]/g, "").trim();
@@ -455,6 +472,7 @@ export function LogExpense({ api, societyId }: Props) {
           trackerStatus = attached.tracker_sync;
           setTrackerSync(trackerStatus);
           receiptNote = ` Receipt saved & linked as ${attached.voucher.voucher_code}.`;
+          warnIfBillShared(attached.voucher.id, editingId);
         }
         setNotice(
           `Expense updated (${formatInrFromPaise(res.expense.amount_paise)}).${receiptNote}${trackerWritebackNote(trackerStatus)} Monthly Audit controls refreshed.`
@@ -480,6 +498,7 @@ export function LogExpense({ api, societyId }: Props) {
         }
         const res = await api.logExpense(societyId, fd);
         setTrackerSync(res.tracker_sync);
+        if (res.voucher) warnIfBillShared(res.voucher.id, res.expense.id);
         const voucherNote = res.voucher
           ? ` Receipt saved & linked as ${res.voucher.voucher_code}.`
           : " No bill attached yet — flagged for manual receipt verification in Monthly Audit.";
@@ -516,6 +535,7 @@ export function LogExpense({ api, societyId }: Props) {
     setError(null);
     setNotice(null);
     setExportResult(null);
+    setSharedBillWarning(null);
     setDeletingId(expenseId);
     try {
       const deleted = await api.deleteExpense(societyId, expenseId);
@@ -732,6 +752,16 @@ export function LogExpense({ api, societyId }: Props) {
           </div>
         )}
       </div>
+
+      {sharedBillWarning && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{sharedBillWarning}</span>
+        </div>
+      )}
 
       {error && (
         <div

@@ -47,6 +47,7 @@ After import, check the result:
 - New PDF passwords stay in memory only for the current app session; you must enter them again after restarting. The receipt inspector can also prompt for a password to preview a PDF locally.
 - Older versions may have stored PDF passwords in plaintext. If the workbench reports saved passwords, you can explicitly remove the records for that audit. New Drive database backups omit them, but older local databases and backups may still contain them; removing records does not securely erase those copies.
 - Click **Open Monthly Audit Workbench** to continue. Later, choose **Resume Audit** under **Resume Recent Society Audit**.
+- Re-opening a folder keeps its saved society name, opening cash, and approval limit unless you type new values.
 
 ## 3. Use **3. Monthly Audit** to review a month
 
@@ -68,7 +69,7 @@ For example, the January screenshot shows **1 control**. Open **Audit Controls**
 - **Unmatched Register:** A tracker entry has no matching bank debit in this month. Cash or credit-card expenses and month-end timing can explain some entries; review them rather than assuming they are errors.
 - **Matched & Vouching:** The bank debit has been matched to a tracker entry. Receipt review is separate: **Suggested · Needs review** is an automatic link, **Verified** means a person confirmed that expense and receipt, and an unlinked expense still needs a receipt.
 - **Credit Card, Cash & TDS:** Review the card-payment/swipe, petty-cash, and TDS summaries.
-- **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, or missing receipts.
+- **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, missing receipts, or a **Shared Bill** whose total is unknown or smaller than the payments linked to it.
 
 Select a month, then click **Refresh & Reconcile [Month Year]** after adding or changing source files in the workspace folder. This re-imports detected files, then reconciles only the selected month; select the next month and repeat. **Reconcile Imported Data** reruns the selected month without re-importing files. If you use **Pick Files Directly**, refresh those sources from Workspace before using the month action. **Reconcile All** at the top of the month list reruns every month against the data already imported. Saved auditor overrides and bill links are preserved.
 
@@ -84,7 +85,7 @@ The bill step is manual when the app has not found a confident match. It does no
 
 OCR amounts are estimates. Use **Re-read OCR** to retry a receipt explicitly, or enter the printed amount, vendor, and date manually. A manual correction does not confirm the receipt link. If OCR is unavailable or the amount is uncertain, inspect the original and enter the details yourself.
 
-One receipt can cover multiple payments. Review each expense separately: confirming or unlinking one does not verify the others. A fully allocated receipt is not necessarily verified. The export remains available with pending receipt reviews disclosed.
+One receipt can cover multiple payments. Review each expense separately: confirming or unlinking one does not verify the others. A fully allocated receipt is not necessarily verified. The export remains available with pending receipt reviews disclosed. A **Shared Bill** finding stays in Audit Controls and the audit pack until the bill's total covers all its payments (enter the printed total if it was not read) or the unsupported payment is unlinked.
 
 To link several payments, select their **Stage** checkboxes in the matched or unmatched register, even across months in the same financial year. Select the bill in the Receipt Gallery and choose **Link bill to all**, or inspect a **One bill, several payments** suggestion and choose **Link all**. These links remain unconfirmed until you inspect and confirm each payment separately. Existing links to a different bill are not replaced in a group action; unlink or review them first. If only some links succeed, the message identifies the failure so you can review and retry. A possible TDS or other difference is a suggestion, not a recorded deduction.
 

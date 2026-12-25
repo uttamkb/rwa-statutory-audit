@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from rwa_audit import __version__
 from rwa_audit.branding import COPYRIGHT_LINE, OWNER_NAME, PRODUCT_NAME, SUPPORT_EMAIL
 from rwa_audit.db import init_db
-from rwa_audit.engine.controls import remediation_for, run_rwa_controls
+from rwa_audit.engine.controls import refresh_shared_bill_findings, remediation_for, run_rwa_controls
 from rwa_audit.engine.income import CATEGORIES as INCOME_CATEGORIES, income_rows, set_income_category
 from rwa_audit.engine.reconciler import reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
@@ -68,10 +68,13 @@ from rwa_audit.sync.url_parser import extract_drive_folder_id
 
 class WorkspaceOpenRequest(BaseModel):
     workspace_dir: str
-    society_name: str = "RWA Society"
     financial_year: str = "FY 2026-27"
-    opening_petty_cash_inr: float = 0.0
-    approval_threshold_inr: float = 25000.0
+    # Omitted settings keep their saved values when an existing workspace is re-opened.
+    society_name: str | None = None
+    opening_petty_cash_inr: float | None = None
+    approval_threshold_inr: float | None = None
+    # True when workspace_dir was inferred from individually picked source files.
+    from_source_files: bool = False
 
 
 class ImportRequest(BaseModel):
@@ -157,6 +160,19 @@ _APP_EXPORT_RE = re.compile(r"_appexport(?:\s*\(\d+\)|\s*-\s*copy)?\.xlsx$", re.
 
 def _is_app_export_tracker(name: str) -> bool:
     return bool(_APP_EXPORT_RE.search(name))
+
+
+def _workspace_root(source_dir: Path) -> Path:
+    """The society folder that owns a picked statements/ or register/ folder."""
+    parent = source_dir.parent
+    if (
+        source_dir.name.lower() not in {"statements", "register"}
+        or parent == parent.parent
+        or parent == Path.home().resolve()
+        or parent.name.lower() in {"downloads", "desktop", "documents"}
+    ):
+        return source_dir
+    return parent
 
 
 def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = None) -> dict[str, Any]:
@@ -384,6 +400,7 @@ def create_app(
         for row in months:
             if fiscal_year.contains_month(row["month_key"]):
                 run_rwa_controls(conn, soc["id"], row["month_key"], soc["approval_threshold_paise"])
+        refresh_shared_bill_findings(conn, soc["id"])
 
     def _voucher_rows(society_id: int, month_key: str | None = None) -> list[dict[str, Any]]:
         if month_key is None:
@@ -655,10 +672,26 @@ def create_app(
             ws_dir = Path(req.workspace_dir).expanduser().resolve()
             if not ws_dir.exists() or not ws_dir.is_dir():
                 raise HTTPException(status_code=400, detail=f"Workspace folder does not exist: {ws_dir}")
+
+            def _saved_workspace(path: Path) -> sqlite3.Row | None:
+                return conn.execute(
+                    "SELECT * FROM societies WHERE workspace_dir = ?", (str(path),)
+                ).fetchone()
+
+            if req.from_source_files and not _saved_workspace(ws_dir):
+                ws_dir = _workspace_root(ws_dir)
             created_folders = _ensure_workspace_folders(ws_dir, fiscal_year)
 
-            opening_pc = to_paise(req.opening_petty_cash_inr)
-            threshold = to_paise(req.approval_threshold_inr)
+            saved = _saved_workspace(ws_dir)
+            name = (req.society_name or "").strip() or (saved["name"] if saved else "RWA Society")
+            if req.opening_petty_cash_inr is not None:
+                opening_pc = to_paise(req.opening_petty_cash_inr)
+            else:
+                opening_pc = saved["opening_petty_cash_paise"] if saved else 0
+            if req.approval_threshold_inr is not None:
+                threshold = to_paise(req.approval_threshold_inr)
+            else:
+                threshold = saved["approval_threshold_paise"] if saved else 2500000
 
             conn.execute(
                 """
@@ -672,7 +705,7 @@ def create_app(
                     opening_petty_cash_paise = excluded.opening_petty_cash_paise,
                     approval_threshold_paise = excluded.approval_threshold_paise
                 """,
-                (req.society_name, req.financial_year, str(ws_dir), opening_pc, threshold),
+                (name, req.financial_year, str(ws_dir), opening_pc, threshold),
             )
             conn.commit()
             soc = conn.execute("SELECT * FROM societies WHERE workspace_dir = ?", (str(ws_dir),)).fetchone()
@@ -1459,6 +1492,7 @@ def create_app(
                 ),
             )
             conn.commit()
+            refresh_shared_bill_findings(conn, society_id)
             refreshed = conn.execute("SELECT * FROM vouchers WHERE id = ?", (voucher_id,)).fetchone()
             return {"outcome": "updated" if result.amount_paise else "ambiguous", "voucher": dict(refreshed)}
 
