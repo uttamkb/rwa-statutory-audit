@@ -6,7 +6,7 @@ from helpers import add_bank_txn, add_expense, seed_society
 from rwa_audit.db import init_db, content_hash
 from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
 from rwa_audit.engine.reconciler import near_split_hint, reconcile_month
-from rwa_audit.engine.controls import run_rwa_controls
+from rwa_audit.engine.controls import _is_corpus_eligible, run_rwa_controls
 
 
 def test_internal_transfers_and_reversals_are_paired(tmp_path: Path):
@@ -248,6 +248,19 @@ def test_petty_cash_top_up_is_matched_to_its_register_row_without_needing_a_rece
     findings = run_rwa_controls(db, soc, "2026-04")
     assert not [f for f in findings if f["area"] == "Receipt Verification (Manual Approval)"]
     assert other != top_up
+
+
+@pytest.mark.parametrize("description, eligible", [
+    ("5 Lifts Annual maintenance", False),
+    ("Lift AMC", False),
+    ("STP monthly maintenance", False),
+    ("Lift replacement", True),
+    ("Lift license renewal", True),
+    ("STP major repair", True),
+    ("Lift motor", True),
+])
+def test_routine_equipment_maintenance_is_not_capital_spending(description: str, eligible: bool):
+    assert _is_corpus_eligible("Maintenance & Repairs", "", description) is eligible
 
 
 def test_near_split_hint_names_same_vendor_rows_that_almost_add_up():

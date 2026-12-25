@@ -1,5 +1,6 @@
 from pathlib import Path
 import openpyxl
+import pytest
 from fastapi.testclient import TestClient
 
 from helpers import add_bank_txn, add_expense, findings_workspace, seed_society
@@ -7,6 +8,29 @@ from rwa_audit.api.app import create_app
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import run_rwa_controls
 from rwa_audit.parsers.ocr import OcrResult
+
+
+@pytest.mark.parametrize("rows, tab", [
+    (["matched"], "matched"),
+    (["unmatched"], "unmatched"),
+    (["matched", "unmatched"], "combined"),
+])
+def test_approval_finding_points_at_the_tab_holding_the_rows(tmp_path: Path, rows: list[str], tab: str):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    if "matched" in rows:
+        add_bank_txn(db, account, "2026-04-05", "B1", "NEFT/BIG VENDOR", debit_p=3000000)
+        add_expense(db, society, "2026-04-05", 3000000, "Big Vendor", "Repair")
+    if "unmatched" in rows:
+        add_expense(db, society, "2026-04-20", 4000000, "Other Vendor", "Paint")
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    month = f"/workspaces/{society}/months/2026-04"
+    assert client.post(f"{month}/reconcile").status_code == 200
+    findings = client.get(month).json()["findings"]
+    assert next(f for f in findings if f["area"] == "Approval Control")["target_tab"] == tab
 
 
 def test_cross_month_payment_is_paired_without_an_export(tmp_path: Path):

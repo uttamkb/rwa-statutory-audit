@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from rwa_audit.fiscal_year import FiscalYear
@@ -16,9 +17,6 @@ _CORPUS_ALLOWED_KEYWORDS = (
     "capital",
     "equipment replacement",
     "fixed asset",
-    "lift",
-    "stp",
-    "wtp",
     "cfo",
     "license",
     "major",
@@ -26,11 +24,16 @@ _CORPUS_ALLOWED_KEYWORDS = (
     "civil",
     "statutory",
 )
+# Capital assets whose routine upkeep is still an operating expense
+_CAPITAL_EQUIPMENT_KEYWORDS = ("lift", "stp", "wtp")
+_ROUTINE_UPKEEP_RE = re.compile(r"\b(amc|annual maintenance|monthly maintenance|maintenance contract|servicing)\b")
 
 
 def _is_corpus_eligible(category: str, subcategory: str, description: str, narration: str = "", vendor: str = "") -> bool:
     blob = f"{category} {subcategory} {description} {narration} {vendor}".lower()
-    return any(k in blob for k in _CORPUS_ALLOWED_KEYWORDS)
+    if any(k in blob for k in _CORPUS_ALLOWED_KEYWORDS):
+        return True
+    return any(k in blob for k in _CAPITAL_EQUIPMENT_KEYWORDS) and not _ROUTINE_UPKEEP_RE.search(blob)
 
 
 _REMEDIATION: dict[str, tuple[str, str | None]] = {

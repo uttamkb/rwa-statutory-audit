@@ -1081,10 +1081,17 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                         {f.target_tab && (
                           <button
                             type="button"
-                            onClick={() => setTab(f.target_tab)}
+                            onClick={() => {
+                              if (f.target_tab === "combined") {
+                                setShowCombinedExpenses(true);
+                                setTab("unmatched");
+                              } else {
+                                setTab(f.target_tab);
+                              }
+                            }}
                             className="mt-1 px-2 py-1 rounded border border-slate-300 bg-white text-slate-800 font-semibold hover:bg-slate-100"
                           >
-                            Go to {f.target_tab} tab
+                            {f.target_tab === "combined" ? "Show matched and unmatched rows" : `Go to ${f.target_tab} tab`}
                           </button>
                         )}
                       </div>

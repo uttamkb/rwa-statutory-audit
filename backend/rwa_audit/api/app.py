@@ -404,6 +404,23 @@ def create_app(
                 run_rwa_controls(conn, soc["id"], row["month_key"], soc["approval_threshold_paise"])
         refresh_shared_bill_findings(conn, soc["id"])
 
+    def _approval_tab(soc: sqlite3.Row, month_key: str, unmatched_ids: set[int]) -> str:
+        """The audit tab(s) holding the rows the Approval Control finding is about."""
+        flagged = {
+            r[0]
+            for r in conn.execute(
+                """
+                SELECT id FROM expense_entries
+                WHERE society_id = ? AND month_key = ? AND is_non_expense_transfer = 0
+                  AND amount_paise >= ? AND TRIM(COALESCE(approved_by, '')) = ''
+                """,
+                (soc["id"], month_key, soc["approval_threshold_paise"]),
+            )
+        }
+        if not flagged & unmatched_ids:
+            return "matched"
+        return "combined" if flagged - unmatched_ids else "unmatched"
+
     def _voucher_rows(society_id: int, month_key: str | None = None) -> list[dict[str, Any]]:
         if month_key is None:
             fiscal_year = _fiscal_year_for(_get_society(society_id))
@@ -1226,6 +1243,8 @@ def create_app(
             ]
             for f in findings:
                 f.update(remediation_for(f["area"]))
+                if f["area"] == "Approval Control":
+                    f["target_tab"] = _approval_tab(soc, month_key, {e["id"] for e in unmatched_expenses})
 
             # Build Indian RWA Bridges summary (Credit Card, Petty Cash, TDS)
             cc_bank = conn.execute(
