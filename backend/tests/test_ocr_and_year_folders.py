@@ -51,6 +51,11 @@ def test_total_is_read_from_words_when_digits_are_unusable(words: str, paise: in
     assert parse_receipt_lines(lines).amount_paise == paise
 
 
+def test_a_total_wrapped_over_two_lines_is_not_guessed_from_half_of_it():
+    lines = ["Total", "22", "10", "Rupees One Lakh Twenty", "Five Thousand Rupees Only"]
+    assert parse_receipt_lines(lines).amount_paise == 0
+
+
 def test_parse_receipt_lines_extracts_total_date_vendor():
     sv = parse_receipt_lines(SV_SERVICES_LINES)
     assert sv.amount_paise == 43_000_00

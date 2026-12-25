@@ -31,11 +31,14 @@ def test_classify_credit(narration, fund, bank_cls, expected):
 @pytest.mark.parametrize("narration, expected", [
     ("INF/INFT/0123456789/A101/COLLECTOR", "MAINTENANCE"),
     ("INF/INFT/0012 from corpus", "TRANSFER"),
+    ("INF/INFT/0012/CorpusFund", "TRANSFER"),
+    ("NEFT/SBIN0001/A101 maintenance", "MAINTENANCE"),
     ("INF/INFT/0012/000111222333", "TRANSFER"),
     ("SELF TRF sweep", "TRANSFER"),
 ])
 def test_inft_credit_is_transfer_only_with_own_account_evidence(narration, expected):
-    assert classify_credit(narration, "OPERATING", own_accounts=("000111222333",)) == expected
+    # A statement with no readable account number is named after its file, e.g. "SBI"
+    assert classify_credit(narration, "OPERATING", own_accounts=("000111222333", "SBI")) == expected
 
 
 def test_income_rows_treats_credit_naming_another_own_account_as_transfer(tmp_path: Path):

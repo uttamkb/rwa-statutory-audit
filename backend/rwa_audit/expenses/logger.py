@@ -141,7 +141,7 @@ _PLAIN_AMOUNT_RE = re.compile(r"-?(\d+(\.\d*)?|\.\d+)")
 _MAX_ENTRY_PAISE = 100_00_00_000 * 100  # ₹100 crore
 
 
-def _entered_paise(value: Any) -> int:
+def entered_paise(value: Any) -> int:
     """Paise for an amount a person typed: plain digits only, within a plausible size."""
     if isinstance(value, str):
         cleaned = re.sub(r"[₹,\s]", "", value)
@@ -173,7 +173,7 @@ def log_expense(
     if not fiscal_year.contains_date(txn_date):
         raise ValueError(f"Expense date {txn_date} is outside {soc['financial_year']}.")
 
-    amount_paise = _entered_paise(payload.get("amount_inr"))
+    amount_paise = entered_paise(payload.get("amount_inr"))
     if amount_paise <= 0:
         raise ValueError("amount_inr must be greater than 0")
 
@@ -182,7 +182,7 @@ def log_expense(
         agreed_raw = payload.get("agreed_total_inr")
         if agreed_raw in (None, ""):
             raise ValueError("An advance requires an agreed total.")
-        agreed_total_paise = _entered_paise(agreed_raw)
+        agreed_total_paise = entered_paise(agreed_raw)
         if agreed_total_paise < amount_paise:
             raise ValueError("Agreed total cannot be less than the advance.")
 
@@ -338,7 +338,7 @@ def update_logged_expense(
         "approved_by": str(payload.get("approved_by", existing["approved_by"])).strip(),
     }
     amount_paise = (
-        _entered_paise(payload["amount_inr"])
+        entered_paise(payload["amount_inr"])
         if "amount_inr" in payload and payload["amount_inr"] not in (None, "")
         else existing["amount_paise"]
     )
@@ -355,7 +355,7 @@ def update_logged_expense(
             agreed_raw = payload.get("agreed_total_inr")
             if agreed_raw in (None, ""):
                 raise ValueError("An advance requires an agreed total.")
-            agreed_total_paise = _entered_paise(agreed_raw)
+            agreed_total_paise = entered_paise(agreed_raw)
         else:
             agreed_total_paise = None
     elif "agreed_total_inr" in payload:

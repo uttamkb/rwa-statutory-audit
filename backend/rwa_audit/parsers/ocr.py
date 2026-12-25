@@ -340,9 +340,13 @@ def _words_to_rupees(tokens: list[str]) -> int:
 def _amount_in_words(lines: list[str]) -> int:
     """Paise from a "Rupees ... only" line, or 0 unless every word is understood."""
     values = set()
-    for line in lines:
+    continues = _NUMBER_WORDS.keys() | _NUMBER_SCALES.keys() | {"hundred", "and"}
+    for previous, line in zip(["", *lines], lines):
         if not _WORDS_LINE_RE.search(line):
             continue
+        tail = re.findall(r"[a-z]+", previous.lower())[-1:]
+        if tail and tail[0] in continues:
+            return 0  # the figure started on the line above: half of it would be wrong
         before_only = re.split(r"\bonly\b", line, flags=re.I)[0].lower()
         tokens = [t for t in re.findall(r"[a-z]+", before_only) if t not in _WORDS_FILLER]
         if tokens and (rupees := _words_to_rupees(tokens)):

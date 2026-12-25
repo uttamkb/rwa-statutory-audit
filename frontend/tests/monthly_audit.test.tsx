@@ -228,6 +228,37 @@ describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tab
     expect(await screen.findByText(/Linked 1 of 2.*Second payment could not be saved/i)).toBeTruthy();
   });
 
+  it("relinks a staged payment whose saved link was removed", async () => {
+    const detail = makeMonthDetail();
+    detail.matched = [
+      detail.matched[0],
+      { ...detail.matched[0], match_id: 103, expense_entry_id: 203, amount_paise: 6_000_000, debit_paise: 6_000_000 },
+    ];
+    const api = setupApi(() => ({ ...detail, matched: detail.matched.map((row) => ({ ...row })) }));
+    vi.spyOn(api, "unlinkVoucher").mockImplementation(async () => {
+      Object.assign(detail.matched[0], { voucher_id: null, voucher_code: null });
+      return { status: "unlinked" } as any;
+    });
+    const save = vi.mocked(api.saveOverride)
+      .mockImplementationOnce(async () => {
+        Object.assign(detail.matched[0], { voucher_id: 11, voucher_code: "VCH-2026-04-002" });
+        return { override_id: 1, status: "saved" };
+      })
+      .mockRejectedValueOnce(new Error("Second payment could not be saved"))
+      .mockResolvedValue({ override_id: 2, status: "saved" });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Stage Apex Painting.*40,000/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Stage Apex Painting.*60,000/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Link bill to all/i }));
+    expect(await screen.findByText(/Linked 1 of 2/i)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Unlink receipt VCH-2026-04-002" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Unlink receipt VCH-2026-04-002" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /Link bill to all/i }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Staged expense payments" })).toBeNull());
+    expect(save.mock.calls.map(([, request]) => request.target_id)).toEqual([201, 203, 201, 203]);
+  });
+
   it("does not relink an already saved payment when retrying a partially failed staged group", async () => {
     const detail = makeMonthDetail();
     detail.matched = [

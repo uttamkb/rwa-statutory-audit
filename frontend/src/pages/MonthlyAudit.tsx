@@ -425,6 +425,12 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     );
     try {
       await api.unlinkVoucher(societyId, expenseEntryId);
+      // A staged copy must be linked again, not skipped as already saved
+      setSelectedRows((current) => {
+        const staged = current.get(expenseEntryId);
+        if (!staged) return current;
+        return new Map(current).set(expenseEntryId, { ...staged, linkedVoucherId: undefined, linkSaved: false });
+      });
       await loadMonths();
       if (monthKey) await loadDetail(monthKey);
       setSelectedExp((current) => current?.id === expenseEntryId ? { ...current, voucherId: null } : current);

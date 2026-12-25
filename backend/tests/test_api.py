@@ -33,6 +33,132 @@ def test_approval_finding_points_at_the_tab_holding_the_rows(tmp_path: Path, row
     assert next(f for f in findings if f["area"] == "Approval Control")["target_tab"] == tab
 
 
+def _bare_bill(db, society: int, month_key: str) -> int:
+    return db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'scan', ?, '/scan', 'scan.pdf', 'scan')",
+        (society, month_key),
+    ).lastrowid
+
+
+def test_bill_linked_on_a_cross_month_pair_survives_reconciling_the_bank_month(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    add_bank_txn(db, account, "2026-04-30", "T1", "PAYMENT TO ABC", debit_p=250000)
+    may_row = add_expense(db, society, "2026-05-01", 250000, "ABC Services", "Service")
+    voucher = _bare_bill(db, society, "2026-05")
+    db.commit()
+    client = TestClient(create_app(data_dir=data))
+    april = f"/workspaces/{society}/months/2026-04"
+
+    def paired() -> tuple:
+        rows = client.get(april).json()["matched"]
+        row = next(m for m in rows if m["match_tier"] == "CROSS_MONTH_TIMING")
+        return row["voucher_id"], row["receipt_review_status"]
+
+    assert client.post(f"/workspaces/{society}/reconcile-all").status_code == 200
+    assert client.post(f"/workspaces/{society}/overrides", json={
+        "month_key": "2026-05", "target_type": "EXPENSE_VOUCHER", "target_id": may_row,
+        "resolution_type": "VOUCHED", "linked_id": voucher,
+    }).status_code == 200
+    assert paired() == (voucher, "verified")
+    assert client.post(f"{april}/reconcile").status_code == 200
+    assert paired() == (voucher, "verified")
+
+    other = add_expense(db, society, "2026-04-10", 250000, "ABC Services", "Other job")
+    db.execute("UPDATE vouchers SET ocr_amount_paise = 250000 WHERE id = ?", (voucher,))
+    db.commit()
+    assert client.post(f"{april}/reconcile").status_code == 200
+    unmatched = client.get(april).json()["unmatched_expenses"]
+    assert [(row["id"], row["voucher_id"]) for row in unmatched] == [(other, None)]
+    assert paired() == (voucher, "verified")
+
+
+def test_petty_cash_top_up_across_a_month_end_does_not_absorb_another_debit(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    top_up = add_expense(db, society, "2026-04-30", 500000, "Caretaker", "Imprest", cat="Petty Cash")
+    add_bank_txn(db, account, "2026-05-01", "P1", "NEFT/pettycash/CARETAKER", debit_p=500000)
+    other = add_bank_txn(db, account, "2026-05-03", "X1", "NEFT/SOMEONE ELSE", debit_p=500000)
+    db.commit()
+    client = TestClient(create_app(data_dir=data))
+    assert client.post(f"/workspaces/{society}/reconcile-all").status_code == 200
+    may = client.get(f"/workspaces/{society}/months/2026-05").json()
+    assert [row["id"] for row in may["unrecorded_debits"]] == [other]
+    assert [m["expense_entry_id"] for m in may["matched"] if m["match_tier"] == "PETTY_CASH"] == [top_up]
+
+
+def _cash_overspend(tmp_path: Path):
+    """A cash expense ₹1,234.56 above the opening imprest, carried into a cash-only May."""
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    add_expense(db, society, "2026-04-07", 623456, "Corner Shop", "Tea", method="Cash")
+    add_expense(db, society, "2026-05-07", 100, "Corner Shop", "Milk", method="Cash")
+    db.commit()
+    client = TestClient(create_app(data_dir=data))
+    assert client.post(f"/workspaces/{society}/reconcile-all").status_code == 200
+    return client, db, society, account
+
+
+def test_a_carried_petty_cash_shortfall_is_not_added_up_month_by_month(tmp_path: Path):
+    client, _, society, _ = _cash_overspend(tmp_path)
+    areas = client.get(f"/workspaces/{society}/findings/summary").json()["areas"]
+    petty = next(a for a in areas if a["area"] == "Petty Cash Imprest")
+    assert (petty["months"], petty["total_impact_paise"]) == (2, 123556)
+
+
+def test_fixing_an_earlier_month_refreshes_a_cash_only_month(tmp_path: Path):
+    client, db, society, account = _cash_overspend(tmp_path)
+    add_bank_txn(db, account, "2026-04-06", "P1", "NEFT/pettycash/CARETAKER", debit_p=900000)
+    db.commit()
+    assert client.post(f"/workspaces/{society}/months/2026-04/reconcile").status_code == 200
+    may = client.get(f"/workspaces/{society}/months/2026-05").json()
+    assert not [f for f in may["findings"] if f["area"] == "Petty Cash Imprest"]
+
+
+def test_a_later_register_row_pairs_with_an_earlier_unmatched_debit(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    add_bank_txn(db, account, "2026-04-30", "T1", "PAYMENT TO ABC", debit_p=250000)
+    db.commit()
+    client = TestClient(create_app(data_dir=data))
+    assert client.post(f"/workspaces/{society}/reconcile-all").status_code == 200
+    assert client.post(f"/workspaces/{society}/expenses", data={
+        "txn_date": "2026-05-01", "category": "Utilities", "amount_inr": "2500",
+        "payment_method": "NEFT", "vendor_name": "ABC Services",
+    }).status_code == 200
+    assert client.get(f"/workspaces/{society}/months/2026-04").json()["unrecorded_debits"] == []
+
+
+def test_approval_button_is_hidden_when_the_row_sits_in_another_month(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    add_bank_txn(db, account, "2026-04-30", "T1", "PAYMENT TO ABC", debit_p=3000000)
+    add_expense(db, society, "2026-05-01", 3000000, "ABC Services", "Service")
+    db.commit()
+    client = TestClient(create_app(data_dir=data))
+    assert client.post(f"/workspaces/{society}/reconcile-all").status_code == 200
+    findings = client.get(f"/workspaces/{society}/months/2026-05").json()["findings"]
+    assert next(f for f in findings if f["area"] == "Approval Control")["target_tab"] is None
+
+
+def test_voucher_correction_rejects_scientific_notation(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, *_ = seed_society(db, tmp_path)
+    voucher = _bare_bill(db, society, "2026-04")
+    db.commit()
+    client = TestClient(create_app(data_dir=data))
+    url = f"/workspaces/{society}/vouchers/{voucher}"
+    assert client.patch(url, json={"amount_inr": "1e5"}).status_code == 400
+    assert client.patch(url, json={"amount_inr": "1,000.50"}).status_code == 200
+
+
 def test_cross_month_payment_is_paired_without_an_export(tmp_path: Path):
     data = tmp_path / "appdata"
     db = init_db(data / "rwa_audit.db")

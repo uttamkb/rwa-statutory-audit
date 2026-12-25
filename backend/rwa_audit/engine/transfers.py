@@ -18,7 +18,7 @@ _OWN_TRF_NARRATION_RE = re.compile(r"(internal\s*trf|self\s*trf|own\s*account)",
 # ICICI writes INF/INFT for every intra-bank credit, including collector settlements,
 # so on its own it says nothing about who the sender was.
 _INTRA_BANK_RE = re.compile(r"inf/inft", re.I)
-_CORPUS_RE = re.compile(r"\bcorpus\b", re.I)
+_CORPUS_RE = re.compile(r"corpus", re.I)  # banks squash words: "CorpusFund", "corpus_trf"
 
 
 def looks_like_internal_transfer(narration: str, own_accounts: Iterable[str] = ()) -> bool:
@@ -26,7 +26,10 @@ def looks_like_internal_transfer(narration: str, own_accounts: Iterable[str] = (
     text = narration or ""
     if _EXTERNAL_UPI_RE.search(text):
         return False
-    if _OWN_TRF_NARRATION_RE.search(text) or any(a and a in text for a in own_accounts):
+    # Accounts without a readable number are named after their file ("SBI"), which would match anything
+    if _OWN_TRF_NARRATION_RE.search(text) or any(
+        len(re.sub(r"\D", "", number)) >= 6 and number in text for number in own_accounts
+    ):
         return True
     return bool(_INTRA_BANK_RE.search(text) and _CORPUS_RE.search(text))
 

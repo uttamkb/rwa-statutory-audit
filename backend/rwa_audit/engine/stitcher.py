@@ -6,6 +6,7 @@ from datetime import datetime
 import sqlite3
 
 from rwa_audit.engine.controls import run_rwa_controls
+from rwa_audit.engine.reconciler import is_petty_row
 from rwa_audit.fiscal_year import FiscalYear
 
 
@@ -227,6 +228,26 @@ def unstitch(conn: sqlite3.Connection, society_id: int) -> set[str]:
             (society_id,),
         )
     }
+    # A receipt linked while paired may sit only on the pair row: keep it, so it is neither lost
+    # nor offered to another payment before the register month is reconciled again.
+    conn.execute(
+        """
+        INSERT INTO reconciliation_matches (
+            society_id, month_key, expense_entry_id, voucher_id, match_tier, status, notes
+        )
+        SELECT rm.society_id, ee.month_key, rm.expense_entry_id, rm.voucher_id,
+               'AUTO_VOUCHER', 'VOUCHED', 'Receipt held while re-pairing cross-month timing'
+        FROM reconciliation_matches rm
+        JOIN expense_entries ee ON ee.id = rm.expense_entry_id
+        WHERE rm.society_id = ? AND rm.match_tier = 'CROSS_MONTH_TIMING' AND rm.voucher_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM reconciliation_matches held
+              WHERE held.society_id = rm.society_id AND held.expense_entry_id = rm.expense_entry_id
+                AND held.voucher_id IS NOT NULL AND held.match_tier != 'CROSS_MONTH_TIMING'
+          )
+        """,
+        (society_id,),
+    )
     conn.execute(
         """
         UPDATE bank_transactions SET classification = 'UNMATCHED'
@@ -250,12 +271,23 @@ def _fiscal_year(conn: sqlite3.Connection, society_id: int) -> FiscalYear:
 
 
 def _reconciled_months(conn: sqlite3.Connection, society_id: int) -> set[str]:
+    """Months whose controls can be refreshed: reconciled before, or with no debits to reconcile."""
     fiscal_year = _fiscal_year(conn, society_id)
     return {
         r[0]
         for r in conn.execute(
-            "SELECT DISTINCT month_key FROM reconciliation_matches "
-            "WHERE society_id = ? AND (bank_txn_id IS NOT NULL OR match_tier != 'MANUAL_OVERRIDE')",
+            """
+            SELECT month_key FROM reconciliation_matches
+            WHERE society_id = ?1 AND (bank_txn_id IS NOT NULL OR match_tier != 'MANUAL_OVERRIDE')
+            UNION
+            SELECT month_key FROM audit_findings WHERE society_id = ?1
+            UNION
+            SELECT month_key FROM expense_entries WHERE society_id = ?1 AND month_key NOT IN (
+                SELECT bt.month_key FROM bank_transactions bt
+                JOIN bank_accounts ba ON ba.id = bt.account_id
+                WHERE ba.society_id = ?1 AND bt.debit_paise > 0
+            )
+            """,
             (society_id,),
         )
         if fiscal_year.contains_month(r[0])
@@ -312,6 +344,8 @@ def stitch_period(
             (society_id, fiscal_year.start_month_key, fiscal_year.end_month_key),
         ).fetchall()
         if r["id"] not in matched_exp_ids
+        # Imprest top-ups are paired with petty-cash withdrawals only, never with another debit
+        and not is_petty_row(r)
     ]
 
     used_exp: set[int] = set()

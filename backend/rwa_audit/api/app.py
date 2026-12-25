@@ -28,6 +28,7 @@ from rwa_audit.expenses.logger import (
     DEFAULT_RWA_CATEGORIES,
     attach_logged_expense_receipt,
     delete_logged_expense,
+    entered_paise,
     log_expense,
     update_logged_expense,
 )
@@ -433,8 +434,13 @@ def create_app(
                 run_rwa_controls(conn, soc["id"], row["month_key"], soc["approval_threshold_paise"])
         refresh_shared_bill_findings(conn, soc["id"])
 
-    def _approval_tab(soc: sqlite3.Row, month_key: str, unmatched_ids: set[int]) -> str:
-        """The audit tab(s) holding the rows the Approval Control finding is about."""
+    def _approval_tab(
+        soc: sqlite3.Row, month_key: str, unmatched_ids: set[int], matched_ids: set[int]
+    ) -> str | None:
+        """The audit tab(s) holding the rows the Approval Control finding is about.
+
+        None when none of them is on this month's screen (paired with a debit in another month).
+        """
         flagged = {
             r[0]
             for r in conn.execute(
@@ -446,9 +452,9 @@ def create_app(
                 (soc["id"], month_key, soc["approval_threshold_paise"]),
             )
         }
-        if not flagged & unmatched_ids:
-            return "matched"
-        return "combined" if flagged - unmatched_ids else "unmatched"
+        if flagged & unmatched_ids:
+            return "combined" if flagged & matched_ids else "unmatched"
+        return "matched" if flagged & matched_ids else None
 
     def _voucher_rows(society_id: int, month_key: str | None = None) -> list[dict[str, Any]]:
         if month_key is None:
@@ -1018,7 +1024,11 @@ def create_app(
                     a["severity"] = r["severity"]
                 if r["month_key"] not in a["month_keys"]:
                     a["month_keys"].append(r["month_key"])
-                a["total_impact_paise"] += int(r["impact_paise"])
+                if r["area"] == "Petty Cash Imprest":
+                    # A carried balance: the same shortfall is reported every month until fixed
+                    a["total_impact_paise"] = max(a["total_impact_paise"], int(r["impact_paise"]))
+                else:
+                    a["total_impact_paise"] += int(r["impact_paise"])
             items = []
             for a in areas.values():
                 a["months"] = len(a["month_keys"])
@@ -1273,7 +1283,12 @@ def create_app(
             for f in findings:
                 f.update(remediation_for(f["area"]))
                 if f["area"] == "Approval Control":
-                    f["target_tab"] = _approval_tab(soc, month_key, {e["id"] for e in unmatched_expenses})
+                    f["target_tab"] = _approval_tab(
+                        soc,
+                        month_key,
+                        {e["id"] for e in unmatched_expenses},
+                        {r["expense_entry_id"] for r in matched_rows},
+                    )
 
             # Build Indian RWA Bridges summary (Credit Card, Petty Cash, TDS)
             cc_bank = conn.execute(
@@ -1597,7 +1612,7 @@ def create_app(
             params: list[Any] = []
             if req.amount_inr is not None:
                 try:
-                    paise = to_paise(req.amount_inr)
+                    paise = entered_paise(req.amount_inr)
                 except (ValueError, ArithmeticError) as exc:
                     raise HTTPException(status_code=400, detail="Amount is not a valid number.") from exc
                 if paise < 0 or paise > MAX_PLAUSIBLE_PAISE:

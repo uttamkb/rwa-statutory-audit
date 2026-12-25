@@ -282,6 +282,12 @@ def _has_token_overlap(narration: str, vendor: str, desc: str) -> bool:
     return False
 
 
+def is_petty_row(entry) -> bool:
+    """A register row recording a petty-cash imprest top-up."""
+    text = f"{entry['category']} {entry['subcategory']} {entry['description']} {entry['vendor_name']}"
+    return "petty" in text.lower()
+
+
 def _names_payee(narration: str, vendor: str) -> bool:
     if _has_token_overlap(narration, vendor, ""):
         return True
@@ -547,13 +553,20 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
                 "UPDATE bank_transactions SET classification = 'PETTY_CASH_WITHDRAWAL' WHERE id = ?",
                 (b["id"],),
             )
-            # The register often records the same top-up; pair it so it does not linger as unmatched
+            # The register often records the same top-up; pair it so it does not linger as unmatched.
+            # The row may be dated across the month end, so look beyond this month.
             top_ups = [
-                e for e in bank_eligible_expenses
-                if e["id"] not in matched_exp_ids
-                and e["amount_paise"] == b["debit_paise"]
-                and _days_between(b["txn_date"], e["txn_date"]) <= 3
-                and "petty" in f"{e['category']} {e['subcategory']} {e['description']} {e['vendor_name']}".lower()
+                e for e in conn.execute(
+                    """
+                    SELECT * FROM expense_entries
+                    WHERE society_id = ? AND amount_paise = ? AND is_non_expense_transfer = 0
+                      AND txn_date BETWEEN date(?, '-3 days') AND date(?, '+3 days')
+                    ORDER BY id
+                    """,
+                    (society_id, b["debit_paise"], b["txn_date"], b["txn_date"]),
+                )
+                if e["id"] not in matched_exp_ids and is_petty_row(e)
+                and not _is_cc_method(e["payment_method"]) and not _is_cash_method(e["payment_method"])
             ]
             top_up_id = None
             if top_ups:
