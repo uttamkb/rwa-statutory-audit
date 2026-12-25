@@ -61,6 +61,13 @@ describe("buildExpenseCandidates", () => {
     expect(candidates.find((c) => c.id === 4)?.linkedVoucherId).toBe(5);
     expect(buildExpenseCandidates(null, () => "")).toEqual([]);
   });
+
+  it("does not ask for a bill for a petty-cash top-up", () => {
+    const matched = [
+      { expense_entry_id: 3, vendor_name: "Caretaker", amount_paise: 500_00, match_tier: "PETTY_CASH", voucher_id: null },
+    ];
+    expect(buildExpenseCandidates({ matched }, () => "")).toEqual([]);
+  });
 });
 
 describe("suggestSplitGroups", () => {

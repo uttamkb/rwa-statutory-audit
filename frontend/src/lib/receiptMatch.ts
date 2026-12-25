@@ -287,7 +287,7 @@ export function buildExpenseCandidates(
     out.push(candidate);
   }
   for (const r of detail.matched || []) {
-    if (r.expense_entry_id) {
+    if (r.expense_entry_id && r.match_tier !== "PETTY_CASH") {
       const candidate = make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.expense_date || r.bank_date);
       candidate.monthKey = r.expense_month_key || detail.month_key;
       if (r.voucher_id) candidate.linkedVoucherId = r.voucher_id;

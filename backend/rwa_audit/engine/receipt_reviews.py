@@ -20,6 +20,7 @@ def reconciled_receipt_reviews(
             JOIN expense_entries ee ON ee.id = rm.expense_entry_id AND ee.society_id = rm.society_id
             WHERE rm.society_id = ? AND rm.month_key IN ({placeholders})
               AND rm.bank_txn_id IS NOT NULL AND ee.is_non_expense_transfer = 0
+              AND rm.match_tier != 'PETTY_CASH'  -- an imprest top-up has no vendor bill
         )
         SELECT e.*, v.voucher_code,
                CASE WHEN v.id IS NULL THEN 'unlinked'

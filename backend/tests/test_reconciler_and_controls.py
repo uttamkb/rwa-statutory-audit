@@ -228,3 +228,34 @@ def test_equal_bills_prefer_the_one_dated_nearest_before_the_payment(tmp_path: P
     reconcile_month(db, soc, "2026-04")
     linked = db.execute("SELECT voucher_id FROM reconciliation_matches WHERE voucher_id IS NOT NULL").fetchall()
     assert [r[0] for r in linked] == [nearest]
+
+
+def test_petty_cash_top_up_is_matched_to_its_register_row_without_needing_a_receipt(tmp_path: Path):
+    db = init_db(tmp_path / "pc.db")
+    soc, _, account = seed_society(db, tmp_path)
+    bank = add_bank_txn(db, account, "2026-04-19", "P1", "NEFT/pettycash/CARETAKER", debit_p=500000)
+    other = add_expense(db, soc, "2026-04-19", 500000, "Painter", "Wall work", cat="Repairs")
+    top_up = add_expense(db, soc, "2026-04-18", 500000, "Caretaker", "Imprest", cat="Petty Cash")
+    db.commit()
+    summary = reconcile_month(db, soc, "2026-04")
+    matches = db.execute(
+        "SELECT expense_entry_id FROM reconciliation_matches WHERE bank_txn_id = ? AND match_tier = 'PETTY_CASH'",
+        (bank,),
+    ).fetchall()
+    assert [r[0] for r in matches] == [top_up]
+    assert summary["unmatched_register_count"] == 1  # only the painter row
+    assert summary["petty_cash"]["withdrawals_paise"] == 500000
+    findings = run_rwa_controls(db, soc, "2026-04")
+    assert not [f for f in findings if f["area"] == "Receipt Verification (Manual Approval)"]
+    assert other != top_up
+
+
+def test_negative_petty_cash_closing_balance_is_a_finding(tmp_path: Path):
+    db = init_db(tmp_path / "neg.db")
+    soc, *_ = seed_society(db, tmp_path)  # opening imprest ₹5,000
+    add_expense(db, soc, "2026-04-07", 623456, "Corner Shop", "Tea", method="Cash")
+    db.commit()
+    for month in ("2026-04", "2026-05"):
+        reconcile_month(db, soc, month)
+        finding = next(f for f in run_rwa_controls(db, soc, month) if f["area"] == "Petty Cash Imprest")
+        assert (finding["severity"], finding["impact_paise"]) == ("High", 123456)

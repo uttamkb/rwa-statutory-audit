@@ -512,13 +512,25 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
                 "UPDATE bank_transactions SET classification = 'PETTY_CASH_WITHDRAWAL' WHERE id = ?",
                 (b["id"],),
             )
+            # The register often records the same top-up; pair it so it does not linger as unmatched
+            top_ups = [
+                e for e in bank_eligible_expenses
+                if e["id"] not in matched_exp_ids
+                and e["amount_paise"] == b["debit_paise"]
+                and _days_between(b["txn_date"], e["txn_date"]) <= 3
+                and "petty" in f"{e['category']} {e['subcategory']} {e['description']} {e['vendor_name']}".lower()
+            ]
+            top_up_id = None
+            if top_ups:
+                top_up_id = min(top_ups, key=lambda e: _days_between(b["txn_date"], e["txn_date"]))["id"]
+                matched_exp_ids.add(top_up_id)
             conn.execute(
                 """
                 INSERT INTO reconciliation_matches (
-                    society_id, month_key, bank_txn_id, match_tier, status, notes
-                ) VALUES (?, ?, ?, 'PETTY_CASH', 'MATCHED', 'Bank cash withdrawal to Petty Cash imprest')
+                    society_id, month_key, bank_txn_id, expense_entry_id, match_tier, status, notes
+                ) VALUES (?, ?, ?, ?, 'PETTY_CASH', 'MATCHED', 'Bank cash withdrawal to Petty Cash imprest')
                 """,
-                (society_id, month_key, b["id"]),
+                (society_id, month_key, b["id"], top_up_id),
             )
 
     tier_counts = {"TIER1_EXACT": 0, "TIER2_WINDOW": 0, "TIER3_TDS_NET": 0, "TIER3_SPLIT_CC": 0}

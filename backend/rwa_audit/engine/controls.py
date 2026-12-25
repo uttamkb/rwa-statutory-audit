@@ -58,6 +58,10 @@ _REMEDIATION: dict[str, tuple[str, str | None]] = {
         "Check the split across these payments. Enter the bill total in the receipt panel, or unlink the payment the bill does not support.",
         None,
     ),
+    "Petty Cash Imprest": (
+        "Record the missing cash withdrawal, or correct the payment method or opening petty cash.",
+        "bridges",
+    ),
     "Receipt Verification (Manual Approval)": (
         "Inspect each suggested receipt and confirm it, or select the correct receipt for an unlinked expense.",
         "matched",
@@ -147,7 +151,7 @@ def run_rwa_controls(
 ) -> list[dict]:
     """Run Indian RWA statutory controls for a month and persist into audit_findings."""
     society = conn.execute(
-        "SELECT financial_year FROM societies WHERE id = ?",
+        "SELECT financial_year, opening_petty_cash_paise FROM societies WHERE id = ?",
         (society_id,),
     ).fetchone()
     if not society:
@@ -294,7 +298,38 @@ def run_rwa_controls(
             names,
         )
 
-    # 6. Receipt review is separate from matching a bank transaction.
+    # 6. Petty cash imprest cannot go below zero
+    withdrawals = conn.execute(
+        """
+        SELECT COALESCE(SUM(bt.debit_paise), 0)
+        FROM bank_transactions bt
+        JOIN bank_accounts ba ON ba.id = bt.account_id
+        WHERE ba.society_id = ? AND bt.month_key >= ? AND bt.month_key <= ?
+          AND bt.classification = 'PETTY_CASH_WITHDRAWAL'
+        """,
+        (society_id, fiscal_year.start_month_key, month_key),
+    ).fetchone()[0]
+    cash_spent = conn.execute(
+        """
+        SELECT COALESCE(SUM(amount_paise), 0) FROM expense_entries
+        WHERE society_id = ? AND month_key >= ? AND month_key <= ? AND is_non_expense_transfer = 0
+          AND LOWER(payment_method) LIKE '%cash%'
+        """,
+        (society_id, fiscal_year.start_month_key, month_key),
+    ).fetchone()[0]
+    opening = int(society["opening_petty_cash_paise"])
+    closing = opening + withdrawals - cash_spent
+    if closing < 0:
+        _add(
+            "High",
+            "Petty Cash Imprest",
+            f"Petty cash closing balance is {format_inr(closing)}: cash expenses exceed the imprest",
+            -closing,
+            f"Opening {format_inr(opening)} + withdrawals {format_inr(withdrawals)} "
+            f"- cash expenses {format_inr(cash_spent)}",
+        )
+
+    # 7. Receipt review is separate from matching a bank transaction.
     unvouched = [
         row for row in reconciled_receipt_reviews(conn, society_id, [month_key])
         if row["receipt_review_status"] != "verified"
