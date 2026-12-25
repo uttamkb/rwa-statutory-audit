@@ -97,3 +97,19 @@ def test_post_licence_rejects_bad_key_400(tmp_path: Path):
     res = client.post(f"/workspaces/{soc_id}/licence", json={"key": "nonsense"})
     assert res.status_code == 400 and res.json()["detail"]
     assert client.get(f"/workspaces/{soc_id}/licence").json()["licensed"] is False
+
+
+def test_env_public_key_override_works_unfrozen_and_ignored_when_frozen(keypair, monkeypatch):
+    import sys
+
+    pem, pub = keypair
+    raw_b64 = base64.b64encode(pub.public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)).decode()
+    key = issue_licence(pem, "Sanvi", FY)
+    monkeypatch.setenv("RWA_LICENCE_PUBLIC_KEY_B64", raw_b64)
+
+    assert verify_licence(key, "Sanvi", FY) == (True, "Licensed")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    ok, reason = verify_licence(key, "Sanvi", FY)
+    assert ok is False and "signature" in reason.lower()
+

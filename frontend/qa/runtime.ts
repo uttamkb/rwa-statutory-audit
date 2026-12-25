@@ -14,14 +14,14 @@ export function qaPython(): string {
   return fs.existsSync(local) ? local : process.platform === "win32" ? "python" : "python3";
 }
 
-export async function startQaServer(options: { python?: string } = {}) {
+export async function startQaServer(options: { python?: string; env?: Record<string, string> } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-qa-appdata-"));
   const child = spawn(options.python ?? qaPython(), [
     path.join(root, "frontend", "qa", "server.py"), "--data-dir", dataDir,
     "--static-dir", path.join(root, "frontend", "dist"),
   ], {
     cwd: root,
-    env: { ...process.env, PYTHONPATH: path.join(root, "backend") },
+    env: { ...process.env, ...(options.env ?? {}), PYTHONPATH: path.join(root, "backend") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";

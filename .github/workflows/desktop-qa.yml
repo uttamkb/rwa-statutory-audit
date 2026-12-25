@@ -44,14 +44,19 @@ jobs:
         include:
           - os: macos-15
             platform: mac
-            build_args: --mac --arm64
+            dist_cmd: dist:mac
+            arch_flag: --arm64
+            installer_glob: desktop/dist/*.dmg
           - os: windows-2022
             platform: windows
-            build_args: --win --x64
+            dist_cmd: dist:win
+            arch_flag: --x64
+            installer_glob: desktop/dist/*.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       RWA_QA_REQUIRE_PACKAGED: "1"
+      RWA_QA_REQUIRE_OCR: "1"
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
@@ -65,14 +70,24 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             desktop/package-lock.json
-      - run: python -m pip install -e "backend[dev]"
+      - run: python -m pip install -e "backend[dev,ocr]"
       - run: npm --prefix frontend ci
       - run: npm --prefix desktop ci
       - run: npm --prefix frontend run build
-      - run: python desktop/scripts/build_sidecar.py --allow-no-ocr
-      - run: npm exec -- electron-builder --dir ${{ matrix.build_args }}
-        working-directory: desktop
-      - run: npm --prefix frontend run test:desktop
+      - run: python desktop/scripts/build_sidecar.py
+      - run: npm --prefix desktop run ${{ matrix.dist_cmd }} -- ${{ matrix.arch_flag }} --publish never
+      - name: Verify macOS DMG installer
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          dmg_file="$(ls -1 ${{ matrix.installer_glob }} | head -n 1)"
+          python desktop/scripts/verify_dmg.py --dmg "$dmg_file"
+      - name: Verify Windows NSIS installer
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem ${{ matrix.installer_glob }} | Select-Object -First 1).FullName
+          pwsh desktop/scripts/verify_win_installer.ps1 -InstallerPath $exe
       - name: Upload synthetic failure screenshots
         if: failure()
         uses: actions/upload-artifact@v4

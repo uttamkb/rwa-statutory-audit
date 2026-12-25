@@ -136,6 +136,26 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
     expect(bridgeInfo.methods).toEqual(["getApiBaseUrl", "openPath", "pickFiles", "pickFolder"]);
     apiBaseUrl = bridgeInfo.apiBaseUrl;
 
+    if (process.env.RWA_QA_REQUIRE_OCR === "1") {
+      const healthResp = await fetch(`${apiBaseUrl}/health`);
+      expect(healthResp.status).toBe(200);
+      const healthBody = (await healthResp.json()) as { status?: string; ocr?: string };
+      expect(healthBody.status).toBe("ok");
+      expect(healthBody.ocr).toBe("installed");
+    }
+
+    // 1b. Verify pickFiles IPC round-trip with stubbed OS dialog
+    await electronApp.evaluate(({ dialog }, targetFile) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [targetFile] });
+    }, csvPath);
+    const pickedFiles = await page.evaluate(() =>
+      (window as any).desktopBridge.pickFiles({
+        multi: true,
+        filters: [{ name: "Spreadsheets", extensions: ["csv", "xlsx"] }],
+      })
+    );
+    expect(pickedFiles).toEqual([csvPath]);
+
     // 2. Stub native OS folder dialog via Electron main process and test the real Browse button IPC
     await electronApp.evaluate(({ dialog }, targetDir) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [targetDir] });
@@ -183,6 +203,38 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
     const outDir = path.join(wsDir, "audit_output", "consolidated");
     expect(fs.existsSync(path.join(outDir, "Statutory_Audit_Pack_FY_2026-27.xlsx"))).toBe(true);
     expect(fs.existsSync(path.join(outDir, "Statutory_Audit_Report_FY_2026-27.md"))).toBe(true);
+
+    // 5b. Verify Electron openPath IPC passes the real consolidated output folder to shell.openPath
+    await electronApp.evaluate(({ shell }) => {
+      (globalThis as any).__openedPaths = [];
+      shell.openPath = async (target: string) => {
+        (globalThis as any).__openedPaths.push(target);
+        return "";
+      };
+    });
+    await page.getByRole("button", { name: /Open Output Folder/i }).click();
+    await expect
+      .poll(async () => {
+        const paths = await electronApp!.evaluate(() => (globalThis as any).__openedPaths as string[]);
+        return paths.map((p) => (fs.existsSync(p) ? fs.realpathSync(p) : p));
+      })
+      .toEqual([fs.realpathSync(outDir)]);
+
+    // 5c. Verify Electron real will-download save flow writes a non-empty .xlsx file
+    const downloadTarget = path.join(wsDir, "downloaded-pack.xlsx");
+    await electronApp.evaluate(({ session }, savePath) => {
+      (globalThis as any).__downloadDone = new Promise<string>((resolve) => {
+        session.defaultSession.once("will-download", (_event, item) => {
+          item.setSavePath(savePath);
+          item.once("done", (_e, state) => resolve(state));
+        });
+      });
+    }, downloadTarget);
+    await page.getByRole("link", { name: /Download Excel Pack/i }).click();
+    const dlState = await electronApp.evaluate(() => (globalThis as any).__downloadDone as Promise<string>);
+    expect(dlState).toBe("completed");
+    expect(fs.existsSync(downloadTarget)).toBe(true);
+    expect(fs.statSync(downloadTarget).size).toBeGreaterThan(2000);
 
     // Verify original user CSV was strictly read-only (bit-for-bit unchanged)
     const afterSha256 = crypto.createHash("sha256").update(fs.readFileSync(csvPath)).digest("hex");

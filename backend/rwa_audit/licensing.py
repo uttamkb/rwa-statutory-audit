@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import sys
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -60,6 +62,14 @@ def issue_licence(private_key_pem: bytes, society_name: str, fy: str) -> str:
     return f"{_b64e(payload)}.{_b64e(key.sign(payload))}"
 
 
+def _active_public_key_b64() -> str:
+    if not getattr(sys, "frozen", False):
+        override = os.environ.get("RWA_LICENCE_PUBLIC_KEY_B64", "").strip()
+        if override:
+            return override
+    return PUBLIC_KEY_B64
+
+
 def verify_licence(
     key: str, society_name: str, fy: str, public_key: Ed25519PublicKey | None = None
 ) -> tuple[bool, str]:
@@ -70,7 +80,7 @@ def verify_licence(
     try:
         payload_b64, sig_b64 = compact.split(".")
         payload, signature = _b64d(payload_b64), _b64d(sig_b64)
-        pub = public_key or Ed25519PublicKey.from_public_bytes(base64.b64decode(PUBLIC_KEY_B64))
+        pub = public_key or Ed25519PublicKey.from_public_bytes(base64.b64decode(_active_public_key_b64()))
         pub.verify(signature, payload)
     except (ValueError, InvalidSignature):
         return False, "Not a valid licence key (signature check failed)"
