@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import re
 import sqlite3
+from typing import Iterable
 
 _REVERSAL_HINT_RE = re.compile(r"\b(rev|reversal|refund|return|bounce|failed|reject)\b", re.I)
 _FD_HINT_RE = re.compile(r"\b(fd|fixed\s*deposit|term\s*deposit|tdr)\b", re.I)
@@ -13,13 +14,21 @@ _INTERNAL_TRF_HINT_RE = re.compile(
     re.I,
 )
 _EXTERNAL_UPI_RE = re.compile(r"^upi/", re.I)
-_OWN_TRF_NARRATION_RE = re.compile(r"(inf/inft|internal\s*trf|self\s*trf|own\s*account)", re.I)
+_OWN_TRF_NARRATION_RE = re.compile(r"(internal\s*trf|self\s*trf|own\s*account)", re.I)
+# ICICI writes INF/INFT for every intra-bank credit, including collector settlements,
+# so on its own it says nothing about who the sender was.
+_INTRA_BANK_RE = re.compile(r"inf/inft", re.I)
+_CORPUS_RE = re.compile(r"\bcorpus\b", re.I)
 
 
-def looks_like_internal_transfer(narration: str) -> bool:
+def looks_like_internal_transfer(narration: str, own_accounts: Iterable[str] = ()) -> bool:
     """Narration-only test for an own-account transfer the reconciler could not pair (non-UPI)."""
     text = narration or ""
-    return not _EXTERNAL_UPI_RE.search(text) and bool(_OWN_TRF_NARRATION_RE.search(text))
+    if _EXTERNAL_UPI_RE.search(text):
+        return False
+    if _OWN_TRF_NARRATION_RE.search(text) or any(a and a in text for a in own_accounts):
+        return True
+    return bool(_INTRA_BANK_RE.search(text) and _CORPUS_RE.search(text))
 
 
 def _days_between(d1: str, d2: str) -> int:

@@ -28,6 +28,26 @@ def test_classify_credit(narration, fund, bank_cls, expected):
     assert expected in CATEGORIES
 
 
+@pytest.mark.parametrize("narration, expected", [
+    ("INF/INFT/0123456789/A101/COLLECTOR", "MAINTENANCE"),
+    ("INF/INFT/0012 from corpus", "TRANSFER"),
+    ("INF/INFT/0012/000111222333", "TRANSFER"),
+    ("SELF TRF sweep", "TRANSFER"),
+])
+def test_inft_credit_is_transfer_only_with_own_account_evidence(narration, expected):
+    assert classify_credit(narration, "OPERATING", own_accounts=("000111222333",)) == expected
+
+
+def test_income_rows_treats_credit_naming_another_own_account_as_transfer(tmp_path: Path):
+    db = init_db(tmp_path / "i.db")
+    soc, _, oper = seed_society(db, tmp_path)
+    own = add_bank_txn(db, oper, "2026-05-01", "C1", "INF/INFT/9/743001000468", credit_p=300000)
+    flat = add_bank_txn(db, oper, "2026-05-02", "C2", "INF/INFT/10/A101/743001000469", credit_p=200000)
+    db.commit()
+    categories = {r["txn_id"]: r["category"] for r in income_rows(db, soc, ["2026-05"])}
+    assert categories == {own: "TRANSFER", flat: "MAINTENANCE"}
+
+
 def _db_with_credits(tmp_path):
     db = init_db(tmp_path / "i.db")
     soc, corp, oper = seed_society(db, tmp_path)

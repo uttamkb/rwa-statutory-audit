@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from typing import Any
+from typing import Any, Iterable
 
 from rwa_audit.engine.transfers import looks_like_internal_transfer
 
@@ -15,13 +15,18 @@ _REFUND_RE = re.compile(r"\b(refund|reversal|reversed)\b", re.I)
 _FD_RE = re.compile(r"\b(fd|fixed\s*deposit|term\s*deposit|tdr)\b", re.I)
 
 
-def classify_credit(narration: str, fund_type: str, bank_classification: str = "UNMATCHED") -> str:
+def classify_credit(
+    narration: str,
+    fund_type: str,
+    bank_classification: str = "UNMATCHED",
+    own_accounts: Iterable[str] = (),
+) -> str:
     """Best-guess category for one credit. The reconciler's pairing wins over narration text."""
     if bank_classification in ("INTERNAL_TRANSFER", "REVERSAL"):
         # A bounced payment nets against its own debit, so neither leg is income.
         return "TRANSFER"
     text = narration or ""
-    if looks_like_internal_transfer(text):
+    if looks_like_internal_transfer(text, own_accounts):
         return "TRANSFER"
     if _INTEREST_RE.search(text):
         return "INTEREST"
@@ -37,9 +42,13 @@ def income_rows(conn: sqlite3.Connection, society_id: int, months: list[str]) ->
     if not months:
         return []
     marks = ",".join("?" for _ in months)
+    accounts = {
+        r["id"]: r["account_no"]
+        for r in conn.execute("SELECT id, account_no FROM bank_accounts WHERE society_id = ?", (society_id,))
+    }
     rows = conn.execute(
         f"""
-        SELECT bt.id, bt.content_key, bt.txn_date, bt.month_key, bt.narration,
+        SELECT bt.id, bt.account_id, bt.content_key, bt.txn_date, bt.month_key, bt.narration,
                bt.credit_paise, bt.classification, ba.fund_type, io.category AS override
         FROM bank_transactions bt
         JOIN bank_accounts ba ON ba.id = bt.account_id
@@ -59,7 +68,12 @@ def income_rows(conn: sqlite3.Connection, society_id: int, months: list[str]) ->
             "narration": r["narration"],
             "amount_paise": int(r["credit_paise"]),
             "category": r["override"]
-            or classify_credit(r["narration"], r["fund_type"], r["classification"]),
+            or classify_credit(
+                r["narration"],
+                r["fund_type"],
+                r["classification"],
+                [number for account_id, number in accounts.items() if account_id != r["account_id"]],
+            ),
             "source": "MANUAL" if r["override"] else "AUTO",
         }
         for r in rows

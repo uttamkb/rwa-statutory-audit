@@ -5,7 +5,7 @@ export default defineConfig({
   base: "./",
   plugins: [react()],
   test: {
-    exclude: ["e2e/**", "e2e-real/**", "node_modules/**"],
+    exclude: ["e2e/**", "e2e-real/**", "e2e-defects/**", "node_modules/**"],
   },
   build: {
     outDir: "dist",
