@@ -19,14 +19,20 @@ export const StagingTray: React.FC<Props> = ({
   const [linking, setLinking] = useState(false);
   const [error, setError] = useState("");
   const totalPaise = rows.reduce((total, row) => total + row.amountPaise, 0);
+  const hasConflictingReceipt = activeVoucherId !== null &&
+    rows.some((row) => row.linkedVoucherId && row.linkedVoucherId !== activeVoucherId);
 
   async function linkRows() {
-    if (activeVoucherId === null || rows.length === 0) return;
+    if (activeVoucherId === null || rows.length === 0 || hasConflictingReceipt) return;
     setLinking(true);
     setError("");
     let linkedCount = 0;
     try {
       for (const row of rows) {
+        if (row.linkedVoucherId === activeVoucherId) {
+          linkedCount += 1;
+          continue;
+        }
         try {
           await onLinkVoucher(activeVoucherId, row);
           linkedCount += 1;
@@ -50,11 +56,22 @@ export const StagingTray: React.FC<Props> = ({
       <div className="text-xs font-semibold text-blue-950">
         {rows.length} row{rows.length === 1 ? "" : "s"} · {formatInrFromPaise(totalPaise)}
       </div>
+      <div className="text-xs text-blue-900">Review and confirm each receipt link after linking.</div>
+      <ul className="basis-full text-xs text-blue-950" aria-label="Payments to link">
+        {rows.map((row) => (
+          <li key={row.id}>{row.label} · {row.date || row.monthKey || "Date unavailable"}</li>
+        ))}
+      </ul>
+      {hasConflictingReceipt && (
+        <p role="alert" className="basis-full text-xs text-rose-800">
+          A payment is already linked to another receipt. Unlink it before linking this group.
+        </p>
+      )}
       {error && <div role="alert" className="basis-full text-xs text-rose-800">{error}</div>}
       <button
         type="button"
         onClick={linkRows}
-        disabled={linking || activeVoucherId === null}
+        disabled={linking || activeVoucherId === null || hasConflictingReceipt}
         className="inline-flex items-center gap-1 rounded bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
       >
         <Link2 className="h-3.5 w-3.5" aria-hidden="true" />

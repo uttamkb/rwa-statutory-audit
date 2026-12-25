@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.error import URLError
@@ -23,8 +26,10 @@ def smoke_sidecar(command: list[str], static_dir: Path, timeout: float = 120) ->
                 [*command, "--port", "0", "--data-dir", str(data_dir), "--static-dir", str(static_dir)],
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                start_new_session=sys.platform != "win32",
             )
             deadline = time.monotonic() + timeout
+            last_health_error: Exception | None = None
             try:
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
@@ -35,7 +40,8 @@ def smoke_sidecar(command: list[str], static_dir: Path, timeout: float = 120) ->
                         try:
                             with opener.open(f"{base_url}/health", timeout=2) as response:
                                 health = json.load(response)
-                        except (URLError, TimeoutError):
+                        except (URLError, TimeoutError) as exc:
+                            last_health_error = exc
                             time.sleep(0.1)
                             continue
                         if not isinstance(health, dict) or health.get("status") != "ok":
@@ -51,15 +57,37 @@ def smoke_sidecar(command: list[str], static_dir: Path, timeout: float = 120) ->
                             raise RuntimeError("Frozen sidecar did not serve the built frontend")
                         return
                     time.sleep(0.1)
-                raise RuntimeError(f"Timed out after {timeout:g}s waiting for the frozen sidecar")
+                output = log_path.read_text(errors="replace")[-2000:]
+                health_detail = f"; last health error: {last_health_error}" if last_health_error else ""
+                raise RuntimeError(
+                    f"Timed out after {timeout:g}s waiting for the frozen sidecar{health_detail}; "
+                    f"startup output: {output or '(empty)'}"
+                )
             finally:
                 if process.poll() is None:
-                    process.terminate()
-                    try:
+                    if sys.platform == "win32":
+                        result = subprocess.run(
+                            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                            capture_output=True, text=True, timeout=10,
+                        )
+                        if result.returncode and process.poll() is None:
+                            raise RuntimeError(f"Could not stop sidecar process tree: {result.stderr.strip()}")
                         process.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=10)
+                    else:
+                        try:
+                            os.killpg(process.pid, signal.SIGTERM)
+                        except ProcessLookupError:
+                            if process.poll() is None:
+                                raise
+                        try:
+                            process.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.wait(timeout=10)
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
 
 
 def main() -> None:

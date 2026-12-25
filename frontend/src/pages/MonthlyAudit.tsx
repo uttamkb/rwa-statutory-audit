@@ -31,9 +31,12 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   const [months, setMonths] = useState<any[]>([]);
   const [activeMonth, setActiveMonth] = useState<string>("");
   const [detail, setDetail] = useState<any>(null);
+  const [fyExpenses, setFyExpenses] = useState<Array<Record<string, any>>>([]);
+  const [fyExpensesError, setFyExpensesError] = useState("");
   const [recurring, setRecurring] = useState<FindingAreaSummary[]>([]);
   const societyRef = useRef(societyId);
   societyRef.current = societyId;
+  const detailRequestSequence = useRef(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [tab, setTab] = useState<AuditTab>("unrecorded");
   const [showCombinedExpenses, setShowCombinedExpenses] = useState(false);
@@ -119,34 +122,38 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   async function loadMonths(resetActive = false) {
     try {
       const res = await api.listMonths(societyId);
+      if (societyRef.current !== societyId) return;
       setMonths(res.months);
       if (resetActive || !activeMonth || !res.months.some((m) => m.month_key === activeMonth)) {
         setActiveMonth(res.months[0]?.month_key || "");
       }
     } catch (err: any) {
-      setError(err.message || "Failed to load audit months.");
+      if (societyRef.current === societyId) setError(err.message || "Failed to load audit months.");
     }
   }
 
   async function loadDetail(mk: string) {
     if (!mk) return;
+    const requestSequence = ++detailRequestSequence.current;
+    const isCurrent = () => societyRef.current === societyId && detailRequestSequence.current === requestSequence;
     setLoadingDetail(true);
     setError("");
     try {
       const d = await api.getMonthDetail(societyId, mk);
+      if (!isCurrent()) return;
       setDetail(d);
       api
         .getFindingsSummary(societyId)
         .then((r) => {
-          if (societyRef.current === societyId) setRecurring(r.areas.filter((a) => a.months >= 2));
+          if (isCurrent()) setRecurring(r.areas.filter((a) => a.months >= 2));
         })
         .catch(() => {
-          if (societyRef.current === societyId) setRecurring([]);
+          if (isCurrent()) setRecurring([]);
         });
     } catch (err: any) {
-      setError(err.message || `Failed to load data for ${formatMonthLabel(mk)}.`);
+      if (isCurrent()) setError(err.message || `Failed to load data for ${formatMonthLabel(mk)}.`);
     } finally {
-      setLoadingDetail(false);
+      if (isCurrent()) setLoadingDetail(false);
     }
   }
 
@@ -155,14 +162,33 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     setDetail(null);
     setRecurring([]);
     setSelectedExp(null);
+    setSelectedRows(new Map());
+    setFyExpenses([]);
+    setFyExpensesError("");
     setActiveMonth("");
     loadMonths(true);
   }, [societyId]);
 
+  useEffect(() => {
+    if (!detail || detail.month_key !== activeMonth) return;
+    let active = true;
+    api.listExpenses(societyId).then(({ expenses }) => {
+      if (active) {
+        setFyExpenses(expenses.filter((expense) => !expense.is_non_expense_transfer));
+        setFyExpensesError("");
+      }
+    }).catch((err: unknown) => {
+      if (active) {
+        setFyExpenses([]);
+        setFyExpensesError(err instanceof Error ? err.message : "Could not load payments from other months.");
+      }
+    });
+    return () => { active = false; };
+  }, [api, societyId, activeMonth, detail]);
+
   // Reset selectedExp when switching months (Fixes F1 cross-month override bug!)
   useEffect(() => {
     setSelectedExp(null);
-    setSelectedRows(new Map());
     setActiveVoucherId(null);
     if (activeMonth) loadDetail(activeMonth);
   }, [activeMonth, societyId]);
@@ -239,26 +265,39 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
 
   async function handleLinkVoucher(
     voucherId: number,
-    target: { id: number; label: string } | null = selectedExp
+    target: { id: number; label: string; monthKey?: string } | null = selectedExp,
+    verifyReceipt = true
   ) {
     if (!target || !activeMonth || (target === selectedExp && selectedExp?.month_key !== activeMonth)) {
-      setError("Selected expense does not belong to the active month. Please re-select.");
-      return;
+      const message = "Selected expense does not belong to the active month. Please re-select.";
+      setError(message);
+      throw new Error(message);
     }
     setError("");
     try {
       await api.saveOverride(societyId, {
-        month_key: activeMonth,
+        month_key: target.monthKey || expenseCandidatesById.get(target.id)?.monthKey || activeMonth,
         target_type: "EXPENSE_VOUCHER",
         target_id: target.id,
         resolution_type: "VOUCHED",
         linked_id: voucherId,
         note: "Linked via Side-by-Side Receipt Viewer",
+        verify_receipt: verifyReceipt,
+        preserve_existing_receipt: !verifyReceipt,
       });
+      if (societyRef.current === societyId) {
+        setSelectedRows((current) => {
+          const staged = current.get(target.id);
+          if (!staged) return current;
+          const next = new Map(current);
+          next.set(target.id, { ...staged, linkedVoucherId: voucherId });
+          return next;
+        });
+      }
       await loadMonths();
       await loadDetail(activeMonth);
       setSelectedExp((current) => current?.id === target.id ? { ...current, voucherId } : current);
-      showToast(`Linked receipt to ${target.label}.`);
+      showToast(verifyReceipt ? `Linked receipt to ${target.label}.` : `Linked receipt to ${target.label}; review required.`);
     } catch (err: any) {
       setError(err.message || "Failed to link receipt.");
       throw err; // lets the viewer stay on this bill instead of advancing
@@ -266,12 +305,22 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   }
 
   async function handleLinkSuggestion(voucherId: number, expense: ExpenseCandidate) {
-    await handleLinkVoucher(voucherId, { id: expense.id, label: expense.label });
+    await handleLinkVoucher(voucherId, { id: expense.id, label: expense.label, monthKey: expense.monthKey });
   }
 
   async function handleLinkGroup(voucherId: number, expenses: ExpenseCandidate[]) {
+    let linkedCount = 0;
     for (const exp of expenses) {
-      await handleLinkVoucher(voucherId, { id: exp.id, label: exp.label });
+      if (exp.linkedVoucherId !== voucherId) {
+        try {
+          await handleLinkVoucher(voucherId, { id: exp.id, label: exp.label, monthKey: exp.monthKey }, false);
+        } catch (linkError: unknown) {
+          const reason = linkError instanceof Error ? linkError.message : "The link request failed.";
+          setError(`Linked ${linkedCount} of ${expenses.length}. Failed on ${exp.label}: ${reason}`);
+          return;
+        }
+      }
+      linkedCount += 1;
     }
   }
 
@@ -426,6 +475,13 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     ? buildExpenseCandidates(detail, formatInrFromPaise)
     : [];
   const expenseCandidatesById = new Map(expenseCandidates.map((candidate) => [candidate.id, candidate]));
+  const fyExpenseCandidates = buildExpenseCandidates(
+    { unmatched_expenses: fyExpenses },
+    formatInrFromPaise
+  );
+  const suggestionCandidates = [...new Map(
+    [...fyExpenseCandidates, ...expenseCandidates].map((candidate) => [candidate.id, candidate])
+  ).values()];
   const selectedExpenseIds = new Set(selectedRows.keys());
   const stagedRows = [...selectedRows.values()];
   const unrecordedPaise = detail
@@ -865,13 +921,18 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
           </div>
         )}
 
+        {fyExpensesError && (
+          <div role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            Could not load payments from other months: {fyExpensesError}
+          </div>
+        )}
         {detailCurrent && stagedRows.length > 0 && (
           <StagingTray
             rows={stagedRows}
             activeVoucherId={activeVoucherId}
             onClear={clearStagedExpenses}
             onLinkVoucher={(voucherId, candidate) =>
-              handleLinkVoucher(voucherId, { id: candidate.id, label: candidate.label })
+              handleLinkVoucher(voucherId, { id: candidate.id, label: candidate.label, monthKey: candidate.monthKey }, false)
             }
           />
         )}
@@ -1102,7 +1163,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                   onConfirmReceipt={handleConfirmReceipt}
                   onUnlinkVoucher={handleUnlinkVoucher}
                   onActiveVoucherChange={setActiveVoucherId}
-                  expenseCandidates={expenseCandidates}
+                  expenseCandidates={suggestionCandidates}
                   onLinkSuggestion={handleLinkSuggestion}
                   onLinkGroup={handleLinkGroup}
                   onCorrectVoucher={handleCorrectVoucher}

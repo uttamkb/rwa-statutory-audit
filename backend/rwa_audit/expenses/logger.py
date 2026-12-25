@@ -150,6 +150,15 @@ def log_expense(
     if amount_paise <= 0:
         raise ValueError("amount_inr must be greater than 0")
 
+    agreed_total_paise = None
+    if payload.get("is_advance"):
+        agreed_raw = payload.get("agreed_total_inr")
+        if agreed_raw in (None, ""):
+            raise ValueError("An advance requires an agreed total.")
+        agreed_total_paise = to_paise(agreed_raw)
+        if agreed_total_paise < amount_paise:
+            raise ValueError("Agreed total cannot be less than the advance.")
+
     month_key = txn_date[:7]
     month_name, quarter = _month_name_and_quarter(txn_date)
     category = str(payload.get("category", "")).strip() or "Maintenance & Repairs"
@@ -186,6 +195,12 @@ def log_expense(
             payment_method, vendor_name, receipt_no, approved_by, is_nt,
         ),
     ).lastrowid
+
+    if agreed_total_paise is not None:
+        conn.execute(
+            "INSERT INTO expense_advances (expense_entry_id, agreed_total_paise) VALUES (?, ?)",
+            (exp_id, agreed_total_paise),
+        )
 
     voucher_dict = None
     if receipt_bytes:
@@ -302,6 +317,24 @@ def update_logged_expense(
     if amount_paise <= 0:
         raise ValueError("amount_inr must be greater than 0")
 
+    advance = conn.execute(
+        "SELECT agreed_total_paise FROM expense_advances WHERE expense_entry_id = ?",
+        (expense_id,),
+    ).fetchone()
+    agreed_total_paise = advance["agreed_total_paise"] if advance else None
+    if "is_advance" in payload:
+        if payload["is_advance"]:
+            agreed_raw = payload.get("agreed_total_inr")
+            if agreed_raw in (None, ""):
+                raise ValueError("An advance requires an agreed total.")
+            agreed_total_paise = to_paise(agreed_raw)
+        else:
+            agreed_total_paise = None
+    elif "agreed_total_inr" in payload:
+        raise ValueError("Specify whether this payment is an advance.")
+    if agreed_total_paise is not None and amount_paise > agreed_total_paise:
+        raise ValueError("Advance cannot exceed its agreed total.")
+
     base_sig = content_hash(
         society_id,
         txn_date,
@@ -348,6 +381,15 @@ def update_logged_expense(
             society_id,
         ),
     )
+    if "is_advance" in payload:
+        if agreed_total_paise is None:
+            conn.execute("DELETE FROM expense_advances WHERE expense_entry_id = ?", (expense_id,))
+        else:
+            conn.execute(
+                """INSERT INTO expense_advances (expense_entry_id, agreed_total_paise) VALUES (?, ?)
+                   ON CONFLICT(expense_entry_id) DO UPDATE SET agreed_total_paise = excluded.agreed_total_paise""",
+                (expense_id, agreed_total_paise),
+            )
     if new_ckey != old_ckey or month_key != existing["month_key"]:
         conn.execute(
             """

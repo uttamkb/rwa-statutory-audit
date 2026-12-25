@@ -29,8 +29,8 @@ describe("bill allocation", () => {
     ).toContain("Over-linked by");
   });
 
-  it("does not label an unparsed but linked bill as partially allocated", () => {
-    expect(allocationOf({ ocr_amount_paise: 0, linked_paise: 4_000_000 }).status).toBe("complete");
+  it("does not mark an unparsed but linked bill as fully allocated", () => {
+    expect(allocationOf({ ocr_amount_paise: 0, linked_paise: 4_000_000 }).status).toBe("unknown");
     expect(allocationOf({ ocr_amount_paise: 0, linked_paise: 0 }).status).toBe("unlinked");
   });
 

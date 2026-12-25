@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AuditApiClient } from "../src/api/client";
 import { MonthlyAudit } from "../src/pages/MonthlyAudit";
 
@@ -67,6 +67,7 @@ function makeMonthDetail(overrides: Record<string, any> = {}) {
         debit_paise: 4_000_000,
         fund_type: "OPERATING",
         expense_entry_id: 201,
+        expense_month_key: "2026-04",
         source_row_no: 2,
         vendor_name: "Apex Painting",
         category: "Maintenance",
@@ -103,6 +104,7 @@ function makeMonthDetail(overrides: Record<string, any> = {}) {
         debit_paise: 4_000_000,
         fund_type: "OPERATING",
         expense_entry_id: 202,
+        expense_month_key: "2026-04",
         source_row_no: 3,
         vendor_name: "BESCOM",
         category: "Utilities",
@@ -170,6 +172,11 @@ function setupApi(detailProvider: () => any) {
     ],
   });
   vi.spyOn(api, "getMonthDetail").mockImplementation(async () => detailProvider());
+  vi.spyOn(api, "listExpenses").mockResolvedValue({
+    expenses: [],
+    categories: {},
+    tracker_sync: { target_name: null, configured: false, pending_count: 0, last_error: "" },
+  });
   vi.spyOn(api, "getFindingsSummary").mockResolvedValue({ areas: [] });
   vi.spyOn(api, "saveOverride").mockResolvedValue({ override_id: 1, status: "saved" });
   vi.spyOn(api, "voucherFileUrl").mockImplementation((_sid, vid) => `/vouchers/${vid}`);
@@ -177,6 +184,105 @@ function setupApi(detailProvider: () => any) {
 }
 
 describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tabs", () => {
+  it("does not display an old society's late month response after switching societies", async () => {
+    const oldDetail = makeMonthDetail();
+    oldDetail.matched[0].vendor_name = "Old Society Vendor";
+    const newDetail = makeMonthDetail();
+    newDetail.matched[0].vendor_name = "New Society Vendor";
+    let resolveOld!: (value: Awaited<ReturnType<AuditApiClient["getMonthDetail"]>>) => void;
+    const oldRequest = new Promise<Awaited<ReturnType<AuditApiClient["getMonthDetail"]>>>((resolve) => { resolveOld = resolve; });
+    const api = setupApi(() => newDetail);
+    vi.mocked(api.getMonthDetail).mockImplementation((society) =>
+      society === 1 ? oldRequest : Promise.resolve(newDetail)
+    );
+    const view = render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    await waitFor(() => expect(api.getMonthDetail).toHaveBeenCalledWith(1, "2026-04"));
+    view.rerender(<MonthlyAudit api={api} societyId={2} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    expect((await screen.findAllByText("New Society Vendor")).length).toBeGreaterThan(0);
+    await act(async () => { resolveOld(oldDetail); await oldRequest; });
+    expect(screen.queryAllByText("Old Society Vendor")).toHaveLength(0);
+    expect(screen.getAllByText("New Society Vendor").length).toBeGreaterThan(0);
+  });
+
+  it("reports a partial group-link failure without claiming all payments were linked", async () => {
+    const detail = makeMonthDetail();
+    detail.matched = [detail.matched[0]];
+    detail.vouchers[0].ocr_amount_paise = 10_000_000;
+    detail.vouchers[0].ocr_raw_text = "Apex Painting Total 100,000";
+    const api = setupApi(() => detail);
+    vi.mocked(api.listExpenses).mockResolvedValue({
+      expenses: [{
+        id: 203, vendor_name: "Apex Painting", description: "Second payment",
+        amount_paise: 6_000_000, txn_date: "2026-05-05", month_key: "2026-05",
+      }],
+      categories: {},
+      tracker_sync: { target_name: null, configured: false, pending_count: 0, last_error: "" },
+    });
+    vi.mocked(api.saveOverride)
+      .mockResolvedValueOnce({ override_id: 1, status: "saved" })
+      .mockRejectedValueOnce(new Error("Second payment could not be saved"));
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Link this bill to all 2 payments" }));
+    expect(await screen.findByText(/Linked 1 of 2.*Second payment could not be saved/i)).toBeTruthy();
+  });
+
+  it("does not relink an already saved payment when retrying a partially failed staged group", async () => {
+    const detail = makeMonthDetail();
+    detail.matched = [
+      detail.matched[0],
+      { ...detail.matched[0], match_id: 103, expense_entry_id: 203, amount_paise: 6_000_000, debit_paise: 6_000_000 },
+    ];
+    const api = setupApi(() => detail);
+    const save = vi.mocked(api.saveOverride)
+      .mockResolvedValueOnce({ override_id: 1, status: "saved" })
+      .mockRejectedValueOnce(new Error("Second payment could not be saved"))
+      .mockResolvedValue({ override_id: 2, status: "saved" });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Stage Apex Painting.*40,000/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Stage Apex Painting.*60,000/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Link bill to all/i }));
+    expect(await screen.findByText(/Linked 1 of 2.*Second payment could not be saved/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Link bill to all/i }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Staged expense payments" })).toBeNull());
+    expect(save.mock.calls.map(([, request]) => request.target_id)).toEqual([201, 203, 203]);
+  });
+
+  it("keeps staged payments across months and links each using its own month", async () => {
+    const april = makeMonthDetail();
+    april.matched = [{ ...april.matched[0], expense_month_key: "2026-04" }];
+    const may = makeMonthDetail({ month_key: "2026-05" });
+    may.matched = [{
+      ...april.matched[0],
+      expense_entry_id: 203,
+      expense_month_key: "2026-05",
+      bank_date: "2026-05-05",
+      amount_paise: 6_000_000,
+      debit_paise: 6_000_000,
+    }];
+    const api = setupApi(() => april);
+    const originalMonths = await api.listMonths(1);
+    vi.mocked(api.listMonths).mockResolvedValue({
+      months: [...originalMonths.months, { ...originalMonths.months[0], month_key: "2026-05" }],
+    });
+    vi.mocked(api.getMonthDetail).mockImplementation(async (_society, month) =>
+      month === "2026-05" ? may : april
+    );
+    const save = vi.mocked(api.saveOverride);
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Stage Apex Painting.*40,000/i }));
+    fireEvent.click(screen.getByRole("button", { name: /May 2026/ }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Stage Apex Painting.*60,000/i }));
+    expect(await screen.findByText("2 rows · ₹1,00,000.00")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Link bill to all/i }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save).toHaveBeenCalledWith(1, expect.objectContaining({ target_id: 201, month_key: "2026-04", linked_id: 11, verify_receipt: false, preserve_existing_receipt: true }));
+    expect(save).toHaveBeenCalledWith(1, expect.objectContaining({ target_id: 203, month_key: "2026-05", linked_id: 11, verify_receipt: false, preserve_existing_receipt: true }));
+  });
+
   it("warns about legacy passwords and removes them only after confirmation", async () => {
     const api = Object.assign(setupApi(() => makeMonthDetail()), {
       getLegacyPdfPasswords: vi.fn().mockResolvedValue({ legacy_count: 2 }),

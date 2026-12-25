@@ -103,6 +103,7 @@ class OverrideRequest(BaseModel):
     note: str = ""
     resolved_by: str = "Auditor"
     verify_receipt: bool = True
+    preserve_existing_receipt: bool = False
 
 
 class ExportRequest(BaseModel):
@@ -137,6 +138,8 @@ class ExpenseUpdateRequest(BaseModel):
     receipt_no: str | None = None
     approved_by: str | None = None
     notes: str | None = None
+    is_advance: bool | None = None
+    agreed_total_inr: str | None = None
 
 
 class GDriveConfigRequest(BaseModel):
@@ -1030,7 +1033,8 @@ def create_app(
                            rm.voucher_id, v.voucher_code, v.file_name as voucher_file_name,
                            bt.id as bank_txn_id, bt.txn_date as bank_date, bt.txn_id,
                            bt.narration, bt.debit_paise, ba.fund_type,
-                           ee.id as expense_entry_id, ee.source_row_no, ee.vendor_name,
+                           ee.id as expense_entry_id, ee.month_key as expense_month_key,
+                           ee.txn_date as expense_date, ee.source_row_no, ee.vendor_name,
                            ee.category, ee.description, ee.amount_paise, ee.approved_by,
                            ov.id as override_id
                     FROM reconciliation_matches rm
@@ -1273,6 +1277,17 @@ def create_app(
                     raise HTTPException(
                         status_code=400,
                         detail="Override link is outside the selected financial year.",
+                    )
+            if req.target_type == "EXPENSE_VOUCHER" and req.linked_id is not None and req.preserve_existing_receipt:
+                existing = conn.execute(
+                    "SELECT 1 FROM reconciliation_matches "
+                    "WHERE society_id = ? AND expense_entry_id = ? AND voucher_id IS NOT NULL LIMIT 1",
+                    (society_id, req.target_id),
+                ).fetchone()
+                if existing:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This payment already has a receipt. Refresh and review it before linking.",
                     )
             try:
                 ov_id = apply_override(
@@ -1613,6 +1628,8 @@ def create_app(
                 for r in conn.execute(
                     f"""
                     SELECT ee.*,
+                           (SELECT ea.agreed_total_paise FROM expense_advances ea
+                            WHERE ea.expense_entry_id = ee.id) AS agreed_total_paise,
                            (SELECT rm.voucher_id FROM reconciliation_matches rm
                             WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
                             ORDER BY rm.id DESC LIMIT 1) AS voucher_id,
@@ -1662,6 +1679,8 @@ def create_app(
         receipt_no: str = Form(""),
         approved_by: str = Form(""),
         notes: str = Form(""),
+        is_advance: bool = Form(False),
+        agreed_total_inr: str = Form(""),
         receipt: UploadFile | None = File(default=None),
     ):
         with db_lock:
@@ -1686,6 +1705,8 @@ def create_app(
                         "receipt_no": receipt_no,
                         "approved_by": approved_by,
                         "notes": notes,
+                        "is_advance": is_advance,
+                        "agreed_total_inr": agreed_total_inr,
                     },
                     receipt_bytes=receipt_bytes,
                     receipt_filename=receipt_filename,

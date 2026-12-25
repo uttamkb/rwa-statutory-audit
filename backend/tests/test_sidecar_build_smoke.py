@@ -1,6 +1,10 @@
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import os
+import signal
 import sys
+from urllib.error import URLError
+from urllib.request import build_opener, ProxyHandler
 
 import pytest
 
@@ -86,3 +90,50 @@ def test_smoke_times_out_and_stops_unresponsive_process(tmp_path: Path):
 
         with pytest.raises(ProcessLookupError):
             os.kill(int(pid_file.read_text()), 0)
+
+
+def test_smoke_timeout_reports_sidecar_startup_output(tmp_path: Path):
+    command = [sys.executable, "-c", "import time; print('starting synthetic sidecar', flush=True); time.sleep(60)"]
+    with pytest.raises(RuntimeError, match="starting synthetic sidecar"):
+        _smoke(command, tmp_path, timeout=1)
+
+
+def test_smoke_stops_sidecar_descendants(tmp_path: Path):
+    child_script = tmp_path / "child.py"
+    child_pid = tmp_path / "child.pid"
+    child_port = tmp_path / "child.port"
+    child_script.write_text(
+        "import os, signal\nfrom pathlib import Path\nfrom http.server import HTTPServer, BaseHTTPRequestHandler\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"Path({str(child_pid)!r}).write_text(str(os.getpid()))\n"
+        "class Handler(BaseHTTPRequestHandler):\n"
+        "    def do_GET(self): self.send_response(200); self.end_headers()\n"
+        "server = HTTPServer(('127.0.0.1', 0), Handler)\n"
+        f"Path({str(child_port)!r}).write_text(str(server.server_port))\n"
+        "server.serve_forever()\n",
+        encoding="utf-8",
+    )
+    command = _server(tmp_path)
+    parent_script = Path(command[1])
+    source = parent_script.read_text(encoding="utf-8")
+    source = source.replace(
+        'server = HTTPServer(("127.0.0.1", 0), Handler)',
+        f"import subprocess\nfrom pathlib import Path\n"
+        f"subprocess.Popen([{sys.executable!r}, {str(child_script)!r}])\n"
+        f"while not Path({str(child_port)!r}).exists(): time.sleep(0.01)\n"
+        'server = HTTPServer(("127.0.0.1", 0), Handler)',
+    )
+    parent_script.write_text(source, encoding="utf-8")
+    child_stopped = False
+    try:
+        _smoke(command, tmp_path)
+        port = int(child_port.read_text())
+        with pytest.raises((URLError, ConnectionResetError, TimeoutError)):
+            build_opener(ProxyHandler({})).open(f"http://127.0.0.1:{port}/", timeout=1)
+        child_stopped = True
+    finally:
+        if not child_stopped and child_pid.exists():
+            try:
+                os.kill(int(child_pid.read_text()), signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
+            except ProcessLookupError:
+                pass

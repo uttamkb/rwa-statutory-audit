@@ -9,6 +9,7 @@ export interface ExpenseCandidate {
   date: string; // ISO yyyy-mm-dd, "" when unknown
   description: string;
   label: string;
+  monthKey?: string;
   /** Whole bank payment this row is one share of (split match); a single bill may cover it. */
   groupTotalPaise?: number;
   linkedVoucherId?: number;
@@ -234,10 +235,18 @@ export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[],
       for (const combo of subsets(capped, size)) {
         const total = combo.reduce((a, c) => a + c.amountPaise, 0);
         if (![...targets].some((target) => Math.abs(target - total) <= 100)) continue;
+        const difference = billAmount - total;
+        const amountReason = billAmount <= 0
+          ? `${size} payments match a figure in the bill text; review the total`
+          : difference === 0
+            ? `${size} payments add up to the bill total`
+            : Math.abs(difference) <= 100
+              ? `Payments differ from the bill total by ${formatInrFromPaise(Math.abs(difference))}; review rounding`
+              : `Payments differ from the bill total by ${formatInrFromPaise(Math.abs(difference))}; possible TDS or other difference, review`;
         out.push({
           expenses: combo,
           totalPaise: total,
-          reasons: [`${size} payments add up to the bill total`, "Vendor name on bill"],
+          reasons: [amountReason, "Vendor name on bill"],
         });
       }
     }
@@ -248,7 +257,7 @@ export function suggestSplitGroups(voucher: any, candidates: ExpenseCandidate[],
 
 /** Expense rows that still lack a receipt, from the month-detail payload. */
 export function buildExpenseCandidates(
-  detail: { unmatched_expenses?: any[]; matched?: any[] } | null,
+  detail: { month_key?: string; unmatched_expenses?: any[]; matched?: any[] } | null,
   formatInr: (paise: number) => string
 ): ExpenseCandidate[] {
   if (!detail) return [];
@@ -265,12 +274,14 @@ export function buildExpenseCandidates(
   const out: ExpenseCandidate[] = [];
   for (const e of detail.unmatched_expenses || []) {
     const candidate = make(e.id, e.vendor_name, e.description, e.amount_paise, e.txn_date);
+    candidate.monthKey = e.month_key || detail.month_key;
     if (e.voucher_id) candidate.linkedVoucherId = e.voucher_id;
     out.push(candidate);
   }
   for (const r of detail.matched || []) {
     if (r.expense_entry_id) {
-      const candidate = make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.bank_date);
+      const candidate = make(r.expense_entry_id, r.vendor_name, r.description, r.amount_paise, r.expense_date || r.bank_date);
+      candidate.monthKey = r.expense_month_key || detail.month_key;
       if (r.voucher_id) candidate.linkedVoucherId = r.voucher_id;
       if (r.tds_paise > 0) {
         candidate.bankAmountPaise = r.debit_paise;

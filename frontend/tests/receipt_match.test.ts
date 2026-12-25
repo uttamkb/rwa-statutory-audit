@@ -170,12 +170,13 @@ describe("one bill behind a 5-row split payment", () => {
 
   it("suggests net-of-TDS and one-rupee-rounded totals, but not unrelated vendors", () => {
     const tdsBill = { id: 21, ocr_amount_paise: 6_000_000, ocr_vendor: "Acme Services", ocr_raw_text: "", file_name: "acme.pdf" };
-    expect(
-      suggestSplitGroups(tdsBill, [
+    const tdsSuggestion = suggestSplitGroups(tdsBill, [
         exp(1, "Acme Services", 2_000_000),
         exp(2, "Acme Services", 3_880_000),
-      ])
-    ).toHaveLength(1);
+      ]);
+    expect(tdsSuggestion).toHaveLength(1);
+    expect(tdsSuggestion[0].reasons.join(" ")).toMatch(/possible TDS.*review/i);
+    expect(tdsSuggestion[0].reasons.join(" ")).not.toMatch(/add up to the bill total/i);
     const roundedBill = { id: 22, ocr_amount_paise: 10_000_000, ocr_vendor: "Acme Services", ocr_raw_text: "", file_name: "acme.pdf" };
     expect(
       suggestSplitGroups(roundedBill, [

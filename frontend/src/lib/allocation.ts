@@ -1,4 +1,4 @@
-export type AllocStatus = "unlinked" | "partial" | "complete" | "over";
+export type AllocStatus = "unlinked" | "partial" | "complete" | "over" | "unknown";
 
 export interface AllocationInput {
   ocr_amount_paise: number;
@@ -12,7 +12,7 @@ export function allocationOf(
   const totalPaise = Math.max(0, voucher.ocr_amount_paise || 0);
   const linkedPaise = Math.max(0, voucher.linked_paise || 0);
   if (linkedPaise === 0) return { status: "unlinked", remainingPaise: totalPaise };
-  if (totalPaise === 0) return { status: "complete", remainingPaise: 0 };
+  if (totalPaise === 0) return { status: "unknown", remainingPaise: 0 };
 
   const difference = totalPaise - linkedPaise;
   if (difference < -tolerancePaise) return { status: "over", remainingPaise: 0 };
@@ -25,7 +25,8 @@ export function allocationLabel(voucher: AllocationInput, fmt: (paise: number) =
   const linkedPaise = Math.max(0, voucher.linked_paise || 0);
   const totalPaise = Math.max(0, voucher.ocr_amount_paise || 0);
   if (allocation.status === "unlinked") return "Not linked";
-  if (allocation.status === "complete") return totalPaise === 0 ? "Linked · total unknown" : "Fully allocated";
+  if (allocation.status === "unknown") return "Linked · total unknown";
+  if (allocation.status === "complete") return "Fully allocated";
   if (allocation.status === "over") return `Over-linked by ${fmt(linkedPaise - totalPaise)}`;
   return `Partly linked · ${fmt(linkedPaise)} of ${fmt(totalPaise)} (${fmt(allocation.remainingPaise)} remaining)`;
 }

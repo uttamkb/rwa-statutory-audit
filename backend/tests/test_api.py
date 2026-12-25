@@ -102,6 +102,40 @@ def test_restoring_suggested_receipt_does_not_confirm_it(tmp_path: Path):
     assert expense_row["receipt_review_status"] == "suggested"
 
 
+def test_group_link_rejects_stale_links_without_changing_verified_receipt(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, *_ = seed_society(db, tmp_path / "one")
+    expense = add_expense(db, society, "2026-04-05", 50000, "Shop", "Repair")
+    first = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'first', '2026-04', '/first', 'first.jpg', 'first')",
+        (society,),
+    ).lastrowid
+    second = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash) "
+        "VALUES (?, 'second', '2026-04', '/second', 'second.jpg', 'second')",
+        (society,),
+    ).lastrowid
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    url = f"/workspaces/{society}/overrides"
+    payload = {
+        "month_key": "2026-04", "target_type": "EXPENSE_VOUCHER", "target_id": expense,
+        "resolution_type": "VOUCHED", "linked_id": first,
+    }
+    assert client.post(url, json=payload).status_code == 200
+    for voucher in (first, second):
+        response = client.post(url, json={
+            **payload, "linked_id": voucher, "verify_receipt": False, "preserve_existing_receipt": True,
+        })
+        assert response.status_code == 409
+        expense_row = client.get(f"/workspaces/{society}/months/2026-04").json()["unmatched_expenses"][0]
+        assert expense_row["voucher_id"] == first
+        assert expense_row["receipt_review_status"] == "verified"
+
+
 def test_confirming_receipt_refreshes_pending_control(tmp_path: Path):
     data = tmp_path / "appdata"
     db = init_db(data / "rwa_audit.db")

@@ -86,6 +86,8 @@ OCR amounts are estimates. Use **Re-read OCR** to retry a receipt explicitly, or
 
 One receipt can cover multiple payments. Review each expense separately: confirming or unlinking one does not verify the others. A fully allocated receipt is not necessarily verified. The export remains available with pending receipt reviews disclosed.
 
+To link several payments, select their **Stage** checkboxes in the matched or unmatched register, even across months in the same financial year. Select the bill in the Receipt Gallery and choose **Link bill to all**, or inspect a **One bill, several payments** suggestion and choose **Link all**. These links remain unconfirmed until you inspect and confirm each payment separately. Existing links to a different bill are not replaced in a group action; unlink or review them first. If only some links succeed, the message identifies the failure so you can review and retry. A possible TDS or other difference is a suggestion, not a recorded deduction.
+
 ![Matched expenses beside the receipt gallery, with manual linking controls](user-guide-screenshots/03-match-and-link.png)
 
 If no amount appears in the receipt search, OCR may not have read that file. Switch between **All** and **Unlinked**, browse the bill tiles, and inspect the previews. You make the final choice.
@@ -93,6 +95,8 @@ If no amount appears in the receipt search, OCR may not have read that file. Swi
 ## 5. Optional: record a new expense in **2. Log Expense**
 
 Use this screen to record an expense. Enter the date, amount, vendor, category, and payment details; attach its receipt if available; then click **Save Expense**. The app commits the entry to its local SQLite database first, then refreshes an app-managed Excel register at `audit_output/consolidated/Expense_tracker_<FY>_AppExport.xlsx`. The original imported tracker remains unchanged. If the workbook cannot be refreshed, the expense remains saved in SQLite; fix the file or folder issue and click **Retry tracker update**.
+
+For an advance, select **Advance payment** and enter the **Agreed total (₹)**. The amount is the payment actually made; the agreed total is the contract amount and cannot be less than that payment. You can correct the agreed total or remove the advance designation when editing the expense.
 
 **Download App-Managed Excel Register (.xlsx)** downloads the current app-managed workbook. Daily saves refresh this workbook automatically.
 

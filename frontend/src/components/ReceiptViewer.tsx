@@ -186,7 +186,10 @@ export const ReceiptViewer: React.FC<Props> = ({
   const suggestions = useMemo(
     () => {
       if (!active || !onLinkSuggestion) return [];
-      const all = suggestExpenses(active, expenseCandidates);
+      const all = suggestExpenses(
+        active,
+        expenseCandidates.filter((candidate) => !candidate.linkedVoucherId || candidate.linkedVoucherId === active.id)
+      );
       // a bill that is already linked may still cover another payment to the same vendor
       return active.is_linked ? all.filter((sg) => sg.reasons.includes("Vendor name on bill")) : all;
     },
@@ -603,12 +606,12 @@ export const ReceiptViewer: React.FC<Props> = ({
             {active.is_linked && (
               <span
                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold ${
-                  activeAllocation?.status === "partial" || activeAllocation?.status === "over"
+                  activeAllocation?.status === "partial" || activeAllocation?.status === "over" || activeAllocation?.status === "unknown"
                     ? "bg-amber-100 text-amber-900"
                     : "bg-emerald-100 text-emerald-800"
                 }`}
               >
-                {activeAllocation?.status === "partial" || activeAllocation?.status === "over" ? (
+                {activeAllocation?.status === "partial" || activeAllocation?.status === "over" || activeAllocation?.status === "unknown" ? (
                   <AlertTriangle className="w-3 h-3" aria-hidden="true" />
                 ) : (
                   <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
@@ -665,6 +668,7 @@ export const ReceiptViewer: React.FC<Props> = ({
           <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-900">
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> One bill, several payments
           </div>
+          <p className="text-xs text-sky-900">Group links need review and confirmation for each payment.</p>
           <ul className="space-y-1.5">
             {splitGroups.map((g) => (
               <li
@@ -675,7 +679,7 @@ export const ReceiptViewer: React.FC<Props> = ({
                   <div className="text-xs text-slate-900 truncate">
                     <strong>{g.expenses[0].vendor || "Expense"}</strong>
                     <span className="tabular-nums text-slate-700">
-                      {" "}· {g.expenses.map((e) => formatInrFromPaise(e.amountPaise)).join(" + ")} ={" "}
+                      {" "}· {g.expenses.map((e) => `${formatInrFromPaise(e.amountPaise)} (${e.date || e.monthKey || "date unknown"})`).join(" + ")} ={" "}
                       {formatInrFromPaise(g.totalPaise)}
                     </span>
                   </div>

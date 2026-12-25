@@ -57,4 +57,20 @@ describe("StagingTray", () => {
     );
     expect(onLinkVoucher).toHaveBeenCalledTimes(2);
   });
+
+  it("shows staged payments and blocks replacing a different existing receipt", () => {
+    const onLinkVoucher = vi.fn();
+    render(
+      <StagingTray
+        rows={[{ ...row(1, 100), linkedVoucherId: 99 }, row(2, 200)]}
+        activeVoucherId={7}
+        onClear={() => {}}
+        onLinkVoucher={onLinkVoucher}
+      />
+    );
+    expect(screen.getByText(/Vendor 1.*2026-04-01/)).toBeTruthy();
+    expect(screen.getByText(/already linked to another receipt/i)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Link bill to all/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(onLinkVoucher).not.toHaveBeenCalled();
+  });
 });

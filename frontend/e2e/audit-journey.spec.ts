@@ -228,6 +228,37 @@ test("[QA-BROWSER-005] locked PDF inside All Bills/ does not skip auto-reconcile
   await expect(unlockBtn).toBeDisabled();
 });
 
+test("[QA-BROWSER-013] record and correct an advance without changing the amount paid", async ({ page }) => {
+  const wsDir = createTempWorkspace();
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Advance Payment Test");
+  await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("button", { name: /2\. Log Expense/i }).click();
+  await page.getByLabel("Expense Date *").fill("2026-12-20");
+  await page.getByLabel("Amount (₹) *").fill("30000");
+  await page.getByLabel("Vendor / Payee").fill("Apex Civil Works");
+  await page.getByRole("checkbox", { name: "Advance payment" }).check();
+  await page.getByLabel("Agreed total (₹)").fill("75000");
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  const row = page.getByRole("row", { name: /Apex Civil Works/i });
+  await expect(row).toContainText("₹30,000.00");
+  await expect(row).toContainText("Advance · ₹75,000.00 agreed");
+  await row.getByRole("button", { name: /Edit Apex Civil Works/i }).click();
+  await page.getByLabel("Agreed total (₹)").fill("29999");
+  await page.getByRole("button", { name: "Update Expense" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: /Advance cannot exceed its agreed total/i })).toBeVisible();
+  await page.getByLabel("Agreed total (₹)").fill("80000");
+  await page.getByRole("button", { name: "Update Expense" }).click();
+  await expect(row).toContainText("Advance · ₹80,000.00 agreed");
+  await expect(row).toContainText("₹30,000.00");
+  await page.reload();
+  await page.getByRole("button", { name: /2\. Log Expense/i }).click();
+  await expect(row).toContainText("Advance · ₹80,000.00 agreed");
+});
+
 test("[QA-BROWSER-006] manager daily expense logger: ₹25k guardrail, duplicate check, Edit, receipt preview, search/totals, and 2-step Delete confirm", async ({
   page,
 }) => {

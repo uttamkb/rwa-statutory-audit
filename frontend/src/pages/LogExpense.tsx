@@ -63,6 +63,8 @@ export function LogExpense({ api, societyId }: Props) {
   const [category, setCategory] = useState("Utilities");
   const [subcategory, setSubcategory] = useState("");
   const [amountInr, setAmountInr] = useState("");
+  const [isAdvance, setIsAdvance] = useState(false);
+  const [agreedTotalInr, setAgreedTotalInr] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("UPI");
   const [vendorName, setVendorName] = useState("");
   const [receiptNo, setReceiptNo] = useState("");
@@ -120,6 +122,8 @@ export function LogExpense({ api, societyId }: Props) {
     setEditingId(null);
     if (!keepDate) setTxnDate(todayIso());
     setAmountInr("");
+    setIsAdvance(false);
+    setAgreedTotalInr("");
     setVendorName("");
     setReceiptNo("");
     setApprovedBy("");
@@ -279,6 +283,8 @@ export function LogExpense({ api, societyId }: Props) {
     setCategory(row.category || "Utilities");
     setSubcategory(row.subcategory || "");
     setAmountInr((Number(row.amount_paise || 0) / 100).toFixed(2));
+    setIsAdvance(row.agreed_total_paise != null);
+    setAgreedTotalInr(row.agreed_total_paise != null ? (Number(row.agreed_total_paise) / 100).toFixed(2) : "");
     setPaymentMethod(row.payment_method || "UPI");
     setVendorName(row.vendor_name || "");
     setReceiptNo(row.receipt_no || "");
@@ -361,6 +367,8 @@ export function LogExpense({ api, societyId }: Props) {
           vendor_name: vendorName.trim(),
           receipt_no: receiptNo.trim(),
           approved_by: approvedBy.trim(),
+          is_advance: isAdvance,
+          agreed_total_inr: isAdvance ? agreedTotalInr.replace(/[₹,\s]/g, "") : "",
         });
         expenseDetailsSaved = true;
         let trackerStatus = res.tracker_sync;
@@ -389,6 +397,10 @@ export function LogExpense({ api, societyId }: Props) {
         fd.append("vendor_name", vendorName.trim());
         fd.append("receipt_no", receiptNo.trim());
         fd.append("approved_by", approvedBy.trim());
+        if (isAdvance) {
+          fd.append("is_advance", "true");
+          fd.append("agreed_total_inr", agreedTotalInr.replace(/[₹,\s]/g, ""));
+        }
         if (receiptFile) {
           fd.append("receipt", receiptFile);
         }
@@ -643,6 +655,29 @@ export function LogExpense({ api, societyId }: Props) {
                   </span>
                 )}
               </label>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <input type="checkbox" checked={isAdvance} onChange={(e) => setIsAdvance(e.target.checked)} />
+                Advance payment
+              </label>
+              {isAdvance && (
+                <label className="block text-xs font-semibold text-slate-700">
+                  Agreed total (₹)
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={agreedTotalInr}
+                    onChange={(e) => setAgreedTotalInr(e.target.value)}
+                    className={`${INPUT_CLS} tabular-nums`}
+                  />
+                  <span className="mt-1 block font-normal text-slate-600">
+                    The expense amount remains the payment made, not the agreed total.
+                  </span>
+                </label>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1049,6 +1084,11 @@ export function LogExpense({ api, societyId }: Props) {
                                 title={row.description}
                               >
                                 {row.description}
+                              </div>
+                            )}
+                            {row.agreed_total_paise != null && (
+                              <div className="text-[11px] text-blue-800">
+                                Advance · {formatInrFromPaise(Number(row.agreed_total_paise))} agreed
                               </div>
                             )}
                             <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5 mt-0.5">

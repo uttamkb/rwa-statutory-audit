@@ -426,6 +426,7 @@ export class AuditApiClient {
       linked_id?: number;
       note: string;
       verify_receipt?: boolean;
+      preserve_existing_receipt?: boolean;
     }
   ) {
     return this.request<{ override_id: number; status: string }>(
