@@ -152,6 +152,10 @@ class GDriveSyncRequest(BaseModel):
     include_source_files: bool = True
 
 
+def _is_app_export_tracker(name: str) -> bool:
+    return name.lower().endswith("_appexport.xlsx")
+
+
 def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = None) -> dict[str, Any]:
     bank_pdfs: list[str] = []
     trackers: list[str] = []
@@ -178,7 +182,11 @@ def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = No
             if ext == ".pdf" and can_parse_bank_pdf(p):
                 bank_pdfs.append(str(p))
             elif ext in {".xlsx", ".xlsm", ".csv"} and not p.name.startswith("~$") and not p.name.startswith("Statutory_Audit_Pack_"):
-                if is_bank_statement_spreadsheet(p, saved_signatures=saved_signatures):
+                if _is_app_export_tracker(p.name):
+                    warnings.append(
+                        f"Skipped '{p.name}' (app-generated combined export). Keep it in audit_output/consolidated/ — do not place it in register/."
+                    )
+                elif is_bank_statement_spreadsheet(p, saved_signatures=saved_signatures):
                     bank_pdfs.append(str(p))
                 else:
                     trackers.append(str(p))
@@ -206,6 +214,11 @@ def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = No
                 and not p.name.startswith("~$")
                 and str(p) not in trackers
             ):
+                if _is_app_export_tracker(p.name):
+                    warnings.append(
+                        f"Skipped '{p.name}' (app-generated combined export). Keep it in audit_output/consolidated/ — do not place it in register/."
+                    )
+                    continue
                 trackers.append(str(p))
 
     if len(trackers) > 1:

@@ -451,3 +451,50 @@ def test_expense_api_returns_approval_threshold_and_auto_reconciles_on_mutations
     del_resp = client.delete(f"/workspaces/{soc_id}/expenses/{exp_id}")
     assert del_resp.status_code == 200
 
+
+def test_excel_reimport_never_overwrites_app_logged_row(tmp_path: Path):
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    db = init_db(tmp_path / "reimport_guard.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi RWA", "FY 2026-27", str(ws_dir)),
+    ).lastrowid
+    db.commit()
+
+    created = log_expense(
+        db,
+        soc_id,
+        {
+            "txn_date": "2027-01-10",
+            "category": "Utilities",
+            "subcategory": "Power",
+            "description": "January power bill",
+            "amount_inr": "12500.00",
+            "payment_method": "NEFT",
+            "vendor_name": "BESCOM",
+            "receipt_no": "INV-101",
+            "approved_by": "Secretary",
+        },
+    )
+    exp_id = created["expense"]["id"]
+
+    # Re-import a CSV containing a row with the exact same content_key fields
+    # (txn_date, amount_paise, payment_method, vendor_name, description, is_non_expense_transfer)
+    # but different mutable fields (category, approved_by, receipt_no).
+    csv_path = ws_dir / "Expense_tracker_2026.csv"
+    csv_path.write_text(
+        "Date,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt No,Approved By\n"
+        "2027-01-10,Other,Misc,January power bill,12500.00,NEFT,BESCOM,OLD-999,\n",
+        encoding="utf-8",
+    )
+
+    import_expense_tracker(db, soc_id, csv_path)
+
+    row = dict(db.execute("SELECT * FROM expense_entries WHERE id = ?", (exp_id,)).fetchone())
+    assert row["source"] == "APP_LOGGED"
+    assert row["category"] == "Utilities"
+    assert row["approved_by"] == "Secretary"
+    assert row["receipt_no"] == "INV-101"
+
+

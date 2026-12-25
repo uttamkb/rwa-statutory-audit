@@ -611,3 +611,42 @@ def test_findings_summary_empty(tmp_path: Path):
     r = client.get(f"/workspaces/{soc_id}/findings/summary")
     assert r.status_code == 200
     assert r.json() == {"areas": []}
+
+
+def test_detect_workspace_skips_app_export_xlsx_in_register_and_root(tmp_path: Path):
+    import openpyxl
+
+    ws_dir = tmp_path / "app_export_ws"
+    reg_dir = ws_dir / "register"
+    reg_dir.mkdir(parents=True)
+
+    def _make_xlsx(path: Path) -> None:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Date", "Category", "Description", "Amount", "Payment Method", "Vendor Name"])
+        ws.append(["2026-04-05", "Utilities", "Power bill", 1000, "NEFT", "BESCOM"])
+        wb.save(path)
+
+    real_tracker = reg_dir / "Expense_tracker_2026.xlsx"
+    reg_app_export = reg_dir / "Expense_tracker_FY_2026-27_AppExport.xlsx"
+    root_app_export = ws_dir / "Sanvi_FY_2026-27_AppExport.xlsx"
+    _make_xlsx(real_tracker)
+    _make_xlsx(reg_app_export)
+    _make_xlsx(root_app_export)
+
+    client = TestClient(create_app(data_dir=tmp_path / "appdata"))
+    opened = client.post(
+        "/workspaces/open",
+        json={
+            "workspace_dir": str(ws_dir),
+            "society_name": "Sanvi RWA",
+            "financial_year": "FY 2026-27",
+        },
+    )
+    assert opened.status_code == 200
+    body = opened.json()
+    assert body["detected_files"]["trackers"] == [str(real_tracker)]
+    joined_warnings = " ".join(body["detected_files"]["warnings"])
+    assert "Expense_tracker_FY_2026-27_AppExport.xlsx" in joined_warnings
+    assert "Sanvi_FY_2026-27_AppExport.xlsx" in joined_warnings
+
