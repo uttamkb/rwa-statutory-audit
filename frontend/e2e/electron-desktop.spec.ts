@@ -216,9 +216,10 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
     await expect
       .poll(async () => {
         const paths = await electronApp!.evaluate(() => (globalThis as any).__openedPaths as string[]);
-        return paths.map((p) => (fs.existsSync(p) ? fs.realpathSync(p) : p));
+        // .native expands Windows short names (RUNNER~1), which the plain form leaves in place
+        return paths.map((p) => (fs.existsSync(p) ? fs.realpathSync.native(p) : p));
       })
-      .toEqual([fs.realpathSync(outDir)]);
+      .toEqual([fs.realpathSync.native(outDir)]);
 
     // 5c. Verify Electron real will-download save flow writes a non-empty .xlsx file
     const downloadTarget = path.join(wsDir, "downloaded-pack.xlsx");
