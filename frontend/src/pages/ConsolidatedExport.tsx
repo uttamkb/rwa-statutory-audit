@@ -122,8 +122,8 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
       </div>
 
       {provenance && (
-        <div
-          role="status"
+        <section
+          aria-label="Expense register provenance"
           className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2"
         >
           <span>
@@ -141,7 +141,7 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
           <span className="text-[11px] text-slate-600">
             Both sources are automatically included in the Statutory Audit Pack &amp; AGM Insights.
           </span>
-        </div>
+        </section>
       )}
 
       {/* Month Selection Checkboxes (F24) */}

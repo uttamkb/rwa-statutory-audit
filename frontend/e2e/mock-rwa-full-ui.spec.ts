@@ -313,7 +313,7 @@ test("[QA-BROWSER-003] comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match,
     .setInputFiles(path.join(wsDir, "aqua_tanker_june_receipt.jpg"));
 
   await page.getByRole("button", { name: "Save Expense" }).click();
-  await expect(page.getByText(/Expense saved to SQLite \(₹4,250\.50\)/i)).toBeVisible();
+  await expect(page.getByText(/Expense saved \(₹4,250\.50\)/i)).toBeVisible();
   await expect(page.getByText("VCH-2026-06-001", { exact: true })).toBeVisible();
 
   // Export Updated Excel Register and verify HTTP 200 binary download

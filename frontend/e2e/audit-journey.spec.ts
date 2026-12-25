@@ -117,7 +117,7 @@ test("[QA-BROWSER-001] full user journey: 1-click setup, rupee search, cross-mon
     .getByLabel(/Attach Receipt Photo or PDF/i)
     .setInputFiles(path.join(wsDir, "All Bills", "April", "bescom_april.jpg"));
   await page.getByRole("button", { name: "Save Expense" }).click();
-  await expect(page.getByText(/Expense saved to SQLite \(₹4,250\.50\)/i)).toBeVisible();
+  await expect(page.getByText(/Expense saved \(₹4,250\.50\)/i)).toBeVisible();
   const loggedExpense = page.getByRole("row", { name: /Aqua Water Tankers/ });
   await expect(loggedExpense).toBeVisible();
   await loggedExpense.getByRole("button", { name: /VCH-/ }).click();
@@ -292,8 +292,10 @@ test("[QA-BROWSER-006] manager daily expense logger: ₹25k guardrail, duplicate
   await page.getByLabel(/Attach Receipt Photo or PDF/i).setInputFiles(julyBillPath);
   await expect(page.getByRole("button", { name: /Remove/i })).toBeVisible();
   await page.getByRole("button", { name: "Save Expense" }).click();
-  await expect(page.getByText(/Expense saved to SQLite \(₹30,000\.00\)/i)).toBeVisible();
-  await expect(page.getByText("Approval needed")).toBeVisible();
+  await expect(page.getByText(/Expense saved \(₹30,000\.00\)/i)).toBeVisible();
+  await expect(
+    page.getByRole("row", { name: /Kone Elevators/ }).getByText("Approval needed")
+  ).toBeVisible();
 
   // 2. Duplicate-entry guard triggers when logging identical date + amount + vendor
   await page.getByLabel("Expense Date *").fill("2026-07-10");
@@ -315,7 +317,9 @@ test("[QA-BROWSER-006] manager daily expense logger: ₹25k guardrail, duplicate
   await page.getByLabel("Amount (₹) *").fill("31500");
   await page.getByRole("button", { name: "Update Expense" }).click();
   await expect(page.getByText(/Expense updated \(₹31,500\.00\)/i)).toBeVisible();
-  await expect(page.getByText("✓ Treasurer")).toBeVisible();
+  await expect(
+    page.getByRole("row", { name: /Kone Elevators/ }).getByText("✓ Treasurer")
+  ).toBeVisible();
 
   // 5. Search filter & running total
   await page.getByLabel("Search recorded expenses").fill("Kone");
