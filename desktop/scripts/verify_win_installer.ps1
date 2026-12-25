@@ -15,9 +15,12 @@ param(
 $ErrorActionPreference = "Stop"
 
 $resolvedInstaller = (Resolve-Path $InstallerPath).Path
-$installDir = Join-Path $env:LOCALAPPDATA "Programs\RWA Statutory Audit"
-$appExe = Join-Path $installDir "RWA Statutory Audit.exe"
-$uninstaller = Join-Path $installDir "Uninstall RWA Statutory Audit.exe"
+# The one-click installer may name its folder after the package rather than the product
+$installDirs = "rwa-statutory-audit-desktop", "RWA Statutory Audit" |
+    ForEach-Object { Join-Path $env:LOCALAPPDATA "Programs\$_" }
+function Find-InstallDir {
+    $installDirs | Where-Object { Test-Path (Join-Path $_ "RWA Statutory Audit.exe") } | Select-Object -First 1
+}
 
 Write-Host "Installing silently: $resolvedInstaller"
 $proc = Start-Process -FilePath $resolvedInstaller -ArgumentList "/S" -Wait -PassThru
@@ -27,12 +30,14 @@ if ($proc.ExitCode -ne 0) {
 
 # Wait up to 30s for NSIS child installer to finish extracting
 $deadline = (Get-Date).AddSeconds(30)
-while (-not (Test-Path $appExe) -and (Get-Date) -lt $deadline) {
+while (-not ($installDir = Find-InstallDir) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
 }
-if (-not (Test-Path $appExe)) {
-    throw "Installed executable not found at $appExe"
+if (-not $installDir) {
+    throw "Installed executable not found under any of: $($installDirs -join ', ')"
 }
+$appExe = Join-Path $installDir "RWA Statutory Audit.exe"
+$uninstaller = Join-Path $installDir "Uninstall RWA Statutory Audit.exe"
 
 try {
     $env:RWA_QA_PACKAGED_APP = $appExe
