@@ -1,14 +1,15 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./qa-fixture";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { execFileSync } from "child_process";
+import { qaPython } from "../qa/runtime";
 
-test("protected PDF: retry a wrong password and preview with the correct password", async ({ page }) => {
+test("[QA-BROWSER-004] protected PDF: retry a wrong password and preview with the correct password", async ({ page }) => {
   const wsDir = createWorkspaceWithUnreadableBill();
   const pdfPath = path.join(wsDir, "All Bills", "April", "protected.pdf");
   const backend = path.resolve(process.cwd(), "..", "backend");
-  execFileSync(path.join(backend, ".venv", "bin", "python"), [
+  execFileSync(qaPython(), [
     path.join(backend, "tests", "pdf_fixture.py"), pdfPath,
   ]);
   await page.goto("/");
@@ -62,7 +63,7 @@ function createWorkspaceWithUnreadableBill(secondPhoto = false): string {
   return dir;
 }
 
-test("re-reading a receipt reports unavailable OCR", async ({ page }) => {
+test("[QA-BROWSER-007] re-reading a receipt reports unavailable OCR", async ({ page }) => {
   const wsDir = createWorkspaceWithUnreadableBill();
   await page.goto("/");
   await page.getByLabel("Society / RWA Name").fill("OCR Unavailable Test");
@@ -79,7 +80,7 @@ test("re-reading a receipt reports unavailable OCR", async ({ page }) => {
   await expect(page.getByText("OCR is unavailable. The saved receipt details have not changed.")).toBeVisible();
 });
 
-test("unreadable bill: enter what is printed on it, pick the suggested expense, link and move on", async ({ page }) => {
+test("[QA-BROWSER-008] unreadable bill: enter what is printed on it, pick the suggested expense, link and move on", async ({ page }) => {
   const wsDir = createWorkspaceWithUnreadableBill();
   await page.goto("/");
   await page.getByLabel("Society / RWA Name").fill("Receipt Correction RWA");
@@ -128,7 +129,7 @@ test("unreadable bill: enter what is printed on it, pick the suggested expense, 
   await expect(after.getByLabel("Amount (₹)")).toHaveValue("92557.00");
 });
 
-test("selecting an expense shortlists its likely bill and shows every bill as a thumbnail", async ({ page }) => {
+test("[QA-BROWSER-009] selecting an expense shortlists its likely bill and shows every bill as a thumbnail", async ({ page }) => {
   await page.setViewportSize({ width: 1360, height: 860 });
   const wsDir = createWorkspaceWithUnreadableBill();
   await page.goto("/");
@@ -188,7 +189,7 @@ test("selecting an expense shortlists its likely bill and shows every bill as a 
   await expect.poll(() => inspector.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(500);
 });
 
-test("switching to an expense with no likely bill leaves the previous bill and shows the first unlinked one", async ({ page }) => {
+test("[QA-BROWSER-010] switching to an expense with no likely bill leaves the previous bill and shows the first unlinked one", async ({ page }) => {
   const wsDir = createWorkspaceWithUnreadableBill(true);
   await page.goto("/");
   await page.getByLabel("Society / RWA Name").fill("Switch RWA");
@@ -273,7 +274,7 @@ function createCrossMonthPdfWorkspace(): string {
   return dir;
 }
 
-test("cross-month PDF bill: inspect PDF with magnifier & full window, link Apr ₹40k + May ₹60k to one ₹1L invoice", async ({ page }) => {
+test("[QA-BROWSER-011] cross-month PDF bill: inspect PDF with magnifier & full window, link Apr ₹40k + May ₹60k to one ₹1L invoice", async ({ page }) => {
   await page.setViewportSize({ width: 1360, height: 860 });
   const wsDir = createCrossMonthPdfWorkspace();
   await page.goto("/");

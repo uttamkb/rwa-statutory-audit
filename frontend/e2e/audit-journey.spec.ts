@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./qa-fixture";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -30,7 +30,7 @@ function createTempWorkspace(): string {
   return dir;
 }
 
-test("full user journey: 1-click setup, rupee search, cross-month isolation, receipt vouching, and export", async ({
+test("[QA-BROWSER-001] full user journey: 1-click setup, rupee search, cross-month isolation, receipt vouching, and export", async ({
   page,
 }) => {
   const wsDir = createTempWorkspace();
@@ -168,7 +168,7 @@ test("full user journey: 1-click setup, rupee search, cross-month isolation, rec
   ).toBeVisible();
 });
 
-test("locked PDF inside All Bills/ does not skip auto-reconcile, keeps green verified banner, and shows All Bills relative path", async ({
+test("[QA-BROWSER-005] locked PDF inside All Bills/ does not skip auto-reconcile, keeps green verified banner, and shows All Bills relative path", async ({
   page,
 }) => {
   const wsDir = createTempWorkspace();
@@ -228,7 +228,7 @@ test("locked PDF inside All Bills/ does not skip auto-reconcile, keeps green ver
   await expect(unlockBtn).toBeDisabled();
 });
 
-test("manager daily expense logger: ₹25k guardrail, duplicate check, Edit, receipt preview, search/totals, and 2-step Delete confirm", async ({
+test("[QA-BROWSER-006] manager daily expense logger: ₹25k guardrail, duplicate check, Edit, receipt preview, search/totals, and 2-step Delete confirm", async ({
   page,
 }) => {
   const wsDir = createTempWorkspace();

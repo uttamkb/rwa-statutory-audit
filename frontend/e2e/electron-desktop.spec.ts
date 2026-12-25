@@ -1,19 +1,20 @@
-import { test, expect, _electron as electron } from "@playwright/test";
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from "@playwright/test";
 import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
+import { resolveElectronLaunch } from "../qa/desktop";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(currentDir, "..", "..");
 const desktopDir = path.join(repoRoot, "desktop");
-const packagedAppBin =
+const packagedAppBin = process.env.RWA_QA_PACKAGED_APP || (
   process.platform === "darwin"
     ? path.join(
         desktopDir,
         "dist",
-        "mac-arm64",
+        process.arch === "arm64" ? "mac-arm64" : "mac",
         "RWA Statutory Audit.app",
         "Contents",
         "MacOS",
@@ -21,7 +22,7 @@ const packagedAppBin =
       )
     : process.platform === "win32"
       ? path.join(desktopDir, "dist", "win-unpacked", "RWA Statutory Audit.exe")
-      : "";
+      : "");
 
 const devElectronBin =
   process.platform === "darwin"
@@ -29,13 +30,6 @@ const devElectronBin =
     : process.platform === "win32"
       ? path.join(desktopDir, "node_modules", "electron", "dist", "electron.exe")
       : path.join(desktopDir, "node_modules", "electron", "dist", "electron");
-
-function resolveElectronLaunch(isolatedUserData: string): { executablePath: string; args: string[] } {
-  if (packagedAppBin && fs.existsSync(packagedAppBin)) {
-    return { executablePath: packagedAppBin, args: [`--user-data-dir=${isolatedUserData}`] };
-  }
-  return { executablePath: devElectronBin, args: [desktopDir, `--user-data-dir=${isolatedUserData}`] };
-}
 
 function createDesktopTestWorkspace(): { wsDir: string; csvPath: string; csvSha256: string } {
   const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-electron-e2e-"));
@@ -63,27 +57,50 @@ function createDesktopTestWorkspace(): { wsDir: string; csvPath: string; csvSha2
   return { wsDir, csvPath, csvSha256 };
 }
 
-test("Electron desktop app functional suite: sidecar launch, IPC folder picker, audit controls, read-only safety, export, and clean shutdown", async () => {
+test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IPC folder picker, audit controls, read-only safety, export, and clean shutdown", async ({}, testInfo) => {
   const { wsDir, csvPath, csvSha256 } = createDesktopTestWorkspace();
   const isolatedUserData = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-electron-userdata-"));
-
-  const launchOpts = resolveElectronLaunch(isolatedUserData);
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-
-  const electronApp = await electron.launch({
-    executablePath: launchOpts.executablePath,
-    args: launchOpts.args,
-    env,
-  });
-
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   let apiBaseUrl = "";
+  let electronApp: ElectronApplication | undefined;
+  let page: Page | undefined;
+  let tracing = false;
+  let completed = false;
 
   try {
+    const launchOpts = resolveElectronLaunch({
+      packagedPath: packagedAppBin,
+      devPath: devElectronBin,
+      desktopDir,
+      userData: isolatedUserData,
+      requirePackaged: process.env.RWA_QA_REQUIRE_PACKAGED === "1",
+    });
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    electronApp = await electron.launch({
+      executablePath: launchOpts.executablePath,
+      args: launchOpts.args,
+      env,
+    });
+    const identity = await electronApp.evaluate(({ app }) => ({
+      packaged: app.isPackaged,
+      executable: app.getPath("exe"),
+      userData: app.getPath("userData"),
+      version: app.getVersion(),
+    }));
+    expect(identity.packaged).toBe(launchOpts.packaged);
+    expect(fs.realpathSync(identity.executable)).toBe(fs.realpathSync(launchOpts.executablePath));
+    expect(fs.realpathSync(identity.userData)).toBe(fs.realpathSync(isolatedUserData));
+    await testInfo.attach("electron-identity", {
+      body: JSON.stringify(identity, null, 2),
+      contentType: "application/json",
+    });
+    await electronApp.context().tracing.start({ screenshots: true, snapshots: true, sources: true });
+    tracing = true;
+
     // Wait for main BrowserWindow (skip splash data:text/html window once main http://127.0.0.1 window loads)
-    let page = await electronApp.firstWindow();
+    page = await electronApp.firstWindow();
     const deadline = Date.now() + 30_000;
     while (!page.url().startsWith("http://127.0.0.1:") && Date.now() < deadline) {
       const wins = electronApp.windows();
@@ -159,10 +176,36 @@ test("Electron desktop app functional suite: sidecar launch, IPC folder picker, 
     // Assert zero console or uncaught page errors throughout the session
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
+    completed = true;
+  } catch (error) {
+    if (page && !page.isClosed()) {
+      try {
+        const screenshotPath = testInfo.outputPath("electron-failure.png");
+        await page.screenshot({ path: screenshotPath });
+        await testInfo.attach("electron-failure", { path: screenshotPath, contentType: "image/png" });
+      } catch (screenshotError) {
+        console.error("Could not capture desktop failure screenshot:", screenshotError);
+      }
+    }
+    throw error;
   } finally {
-    await electronApp.close();
-    fs.rmSync(wsDir, { recursive: true, force: true });
-    fs.rmSync(isolatedUserData, { recursive: true, force: true });
+    try {
+      if (electronApp && tracing) {
+        if (completed) await electronApp.context().tracing.stop();
+        else {
+          const tracePath = testInfo.outputPath("electron-trace.zip");
+          await electronApp.context().tracing.stop({ path: tracePath });
+          await testInfo.attach("electron-trace", { path: tracePath, contentType: "application/zip" });
+        }
+      }
+    } finally {
+      try {
+        if (electronApp) await electronApp.close();
+      } finally {
+        fs.rmSync(wsDir, { recursive: true, force: true });
+        fs.rmSync(isolatedUserData, { recursive: true, force: true });
+      }
+    }
   }
 
   // 6. Verify bundled sidecar shut down cleanly after Electron closed (no orphan process)

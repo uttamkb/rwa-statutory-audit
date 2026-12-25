@@ -59,7 +59,7 @@ This guide covers the architecture, local development workflow, testing, cross-p
 
 ### Prerequisites
 - **Python 3.11+** (tested on 3.12 & 3.15)
-- **Node.js 20+** and `npm`
+- **Node.js 24.15 or later in the 24.x line** and `npm`
 
 ### 1. Backend Setup
 ```bash
@@ -107,6 +107,12 @@ Run all three test layers before opening a PR or releasing a build:
 
 *(First time running Playwright on a new machine: `npx --prefix frontend playwright install chromium`.)*
 
+Browser cases use separate synthetic app data and temporary workspaces, with an ephemeral loopback port per test. The Python executable defaults to the platform's backend virtual environment, or `python3` / `python` on PATH; set `RWA_QA_PYTHON` to select another executable. Failure traces and screenshots are retained under `frontend/test-results`. Select a case by ID, for example `npm --prefix frontend run test:e2e -- --grep QA-BROWSER-001`.
+
+The repository's **Desktop QA** Copilot agent runs on request. For packaged-app verification, build the current desktop app and run `RWA_QA_REQUIRE_PACKAGED=1 npm --prefix frontend run test:desktop` on macOS/Linux, or set `$env:RWA_QA_REQUIRE_PACKAGED="1"` before the command in PowerShell. This mode fails rather than falling back to development Electron and records the launched executable identity. `RWA_QA_PACKAGED_APP` can specify the packaged executable path. Without strict mode, the existing development fallback remains available.
+
+The **Desktop QA** GitHub Actions workflow runs only via manual dispatch. It tests synthetic browser cases and packaged macOS/Windows desktop builds, retaining synthetic failure screenshots for seven days. Traces are retained locally but are not uploaded by CI. The workflow builds the test sidecar without requiring OCR, so it is not an OCR accuracy or release-packaging gate. The April private-data replay is excluded; do not use it autonomously until verified-copy/path safeguards are implemented and the user opts in.
+
 ---
 
 ## 5. Building Installers (macOS `.dmg` & Windows `.exe`)
@@ -119,14 +125,23 @@ npm --prefix frontend run build
 # 2. Compile standalone Python sidecar (outputs desktop/resources/backend/rwa-audit-backend)
 backend/.venv/bin/python desktop/scripts/build_sidecar.py
 
+# Verify the frozen executable, bundled OCR presence and served UI using isolated temporary app data
+backend/.venv/bin/python desktop/scripts/smoke_sidecar.py --binary desktop/resources/backend/rwa-audit-backend --static-dir frontend/dist
+
 # 3. Package macOS .dmg (outputs desktop/dist/RWA Statutory Audit-1.0.0-arm64.dmg)
 npm --prefix desktop run dist:mac
 ```
 
 ### Windows `.exe` Build
 PyInstaller cannot cross-compile Windows executables from macOS. Push to `main` (or trigger **Actions → Build Cross-Platform Desktop Installers → Run workflow** in GitHub) to build both:
-- `rwa-audit-installer-macos-latest` (`.dmg`)
-- `rwa-audit-installer-windows-latest` (one-click NSIS `.exe`)
+- `rwa-audit-installer-macos-x64` (`.dmg`, Intel; Apple Silicon requires Rosetta)
+- `rwa-audit-installer-windows-x64` (one-click NSIS `.exe`)
+
+CI defaults to `macos-15-intel` and `windows-2022`, rather than architecture-changing `-latest` labels. For a native Apple Silicon installer, manually dispatch the workflow with `macos_runner=macos-15`; its artifact is `rwa-audit-installer-macos-arm64`. The Python sidecar and Electron package are built for the same runner architecture.
+
+Builds use committed npm lockfiles with `npm ci`; a stale lockfile fails instead of silently resolving new dependencies. Jobs have a 45-minute execution limit, and artifact upload fails if no installer exists. PR jobs test without packaging; push/manual jobs also launch the frozen sidecar and require its `READY` signal, healthy API, bundled OCR presence and served frontend. This check verifies OCR packaging, not OCR recognition accuracy or an installed Electron app.
+
+If a macOS job is cancelled with no steps and "not acquired by Runner", this is a hosted-runner capacity failure, not a successful build or a code failure. Retry or manually select the other architecture; do not relabel an Intel installer as arm64. Execution timeouts do not bound GitHub's runner queue. Publish only installer assets from successful jobs, and disclose any missing platform.
 
 ---
 

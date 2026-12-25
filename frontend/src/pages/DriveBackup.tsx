@@ -1,19 +1,22 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AuditApiClient } from "../api/client";
 import { HelpTip } from "../components/HelpTip";
 
 interface Props {
   api: AuditApiClient;
   societyId: number;
+  societyName?: string;
 }
 
-export function DriveBackup({ api, societyId }: Props) {
+export function DriveBackup({ api, societyId, societyName }: Props) {
   const [status, setStatus] = useState<{
     client_configured: boolean;
     client_id_masked: string;
     connected: boolean;
     connected_email: string;
     connected_name: string;
+    society_name: string;
+    financial_year: string;
     drive_folder_id: string;
     tracked_files_count: number;
     sync_history: Array<{
@@ -35,6 +38,8 @@ export function DriveBackup({ api, societyId }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState(false);
+  const restoreButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelRestoreRef = useRef<HTMLButtonElement>(null);
 
   const refresh = async (syncFolderInput = false) => {
     try {
@@ -66,6 +71,24 @@ export function DriveBackup({ api, societyId }: Props) {
     setConfirmRestore(false);
     refresh(true);
   }, [societyId]);
+
+  useEffect(() => {
+    if (!confirmRestore) return;
+    cancelRestoreRef.current?.focus();
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setConfirmRestore(false);
+        window.setTimeout(() => restoreButtonRef.current?.focus(), 0);
+      }
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [confirmRestore]);
+
+  const closeRestoreConfirm = () => {
+    setConfirmRestore(false);
+    window.setTimeout(() => restoreButtonRef.current?.focus(), 0);
+  };
 
   const handleSaveFolder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,17 +186,27 @@ export function DriveBackup({ api, societyId }: Props) {
     setNotice(null);
     try {
       const res = await api.restoreGDrive(societyId);
-      setConfirmRestore(false);
+      closeRestoreConfirm();
       setNotice(
         `Database restored cleanly from Drive (SQLite integrity: OK). Previous local DB backed up automatically.`
       );
       await refresh();
     } catch (err: any) {
       setError(err.message || "Restore failed.");
+      closeRestoreConfirm();
     } finally {
       setBusy(null);
     }
   };
+
+  const restoreSocietyName =
+    status?.society_name || societyName || "This society";
+  const restoreFinancialYear =
+    status?.financial_year || "Financial year unavailable";
+  const latestSuccessfulBackup =
+    status?.sync_history.find((history) => history.status === "SUCCESS") ?? null;
+  const restoreTimestamp =
+    latestSuccessfulBackup?.synced_at || "No successful backup timestamp available";
 
   return (
     <main className="max-w-4xl mx-auto py-8 px-6 space-y-6">
@@ -409,36 +442,107 @@ export function DriveBackup({ api, societyId }: Props) {
             {busy === "sync" ? "Syncing to Google Drive..." : "Sync Backup Now"}
           </button>
 
-          {!confirmRestore ? (
-            <button
-              type="button"
-              onClick={() => setConfirmRestore(true)}
-              disabled={busy !== null || !status?.connected || !status?.drive_folder_id}
-              className="px-4 py-2.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold disabled:opacity-50"
-            >
-              Restore Latest DB from Drive
-            </button>
-          ) : (
-            <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-              <span>Replace local DB with Drive backup?</span>
-              <button
-                type="button"
-                onClick={handleRestore}
-                disabled={busy !== null}
-                className="px-2.5 py-1 rounded bg-amber-700 text-white font-semibold"
-              >
-                {busy === "restore" ? "Restoring..." : "Yes, Restore"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmRestore(false)}
-                className="px-2 py-1 rounded border border-amber-400 bg-white text-amber-900 font-semibold"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
+          <button
+            ref={restoreButtonRef}
+            type="button"
+            onClick={() => setConfirmRestore(true)}
+            disabled={busy !== null || !status?.connected || !status?.drive_folder_id}
+            className="px-4 py-2.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold disabled:opacity-50"
+          >
+            Restore Latest DB from Drive
+          </button>
         </div>
+
+        {confirmRestore && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) closeRestoreConfirm();
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Confirm database restore"
+              className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl"
+              onKeyDown={(event) => {
+                if (event.key !== "Tab") return;
+                const focusable = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLElement>(
+                    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                  )
+                ).filter((element) => !element.hasAttribute("hidden"));
+                if (focusable.length === 0) return;
+                const first = focusable[0];
+                const last = focusable[focusable.length - 1];
+                if (event.shiftKey && document.activeElement === first) {
+                  event.preventDefault();
+                  last.focus();
+                } else if (!event.shiftKey && document.activeElement === last) {
+                  event.preventDefault();
+                  first.focus();
+                }
+              }}
+            >
+              <div className="border-b border-slate-200 px-5 py-4">
+                <h3 className="text-lg font-bold text-slate-900">Replace this local database?</h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  Review the backup identity and consequences before restoring.
+                </p>
+              </div>
+
+              <div className="space-y-4 px-5 py-4">
+                <dl className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Society</dt>
+                    <dd className="mt-1 font-semibold text-slate-900">{restoreSocietyName}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Financial year</dt>
+                    <dd className="mt-1 font-semibold text-slate-900">{restoreFinancialYear}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Drive folder</dt>
+                    <dd className="mt-1 break-all font-mono text-xs text-slate-900">
+                      {status?.drive_folder_id || "Not configured"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Latest successful backup</dt>
+                    <dd className="mt-1 text-slate-900">{restoreTimestamp}</dd>
+                  </div>
+                </dl>
+
+                <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                  <p className="font-semibold">This will replace this local database.</p>
+                  <p className="mt-1">
+                    The current local database will be kept as a pre-restore backup before the
+                    verified Drive database is installed.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-4">
+                <button
+                  ref={cancelRestoreRef}
+                  type="button"
+                  onClick={closeRestoreConfirm}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRestore}
+                  disabled={busy !== null}
+                  className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                >
+                  {busy === "restore" ? "Restoring..." : "Restore Latest DB"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {status && status.sync_history.length > 0 && (
           <div className="pt-2">

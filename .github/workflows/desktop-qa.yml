@@ -1,0 +1,83 @@
+name: Desktop QA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RWA_QA_PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: python -m pip install -e "backend[dev]"
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm --prefix frontend run test:e2e
+      - name: Upload synthetic failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-qa-failure-screenshots
+          path: frontend/test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: mac
+            build_args: --mac --arm64
+          - os: windows-2022
+            platform: windows
+            build_args: --win --x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RWA_QA_REQUIRE_PACKAGED: "1"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+      - run: python -m pip install -e "backend[dev]"
+      - run: npm --prefix frontend ci
+      - run: npm --prefix desktop ci
+      - run: npm --prefix frontend run build
+      - run: python desktop/scripts/build_sidecar.py --allow-no-ocr
+      - run: npm exec -- electron-builder --dir ${{ matrix.build_args }}
+        working-directory: desktop
+      - run: npm --prefix frontend run test:desktop
+      - name: Upload synthetic failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-qa-failure-screenshots-${{ matrix.platform }}
+          path: frontend/test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7

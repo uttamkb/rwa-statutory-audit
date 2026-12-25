@@ -629,6 +629,8 @@ export class AuditApiClient {
       connected: boolean;
       connected_email: string;
       connected_name: string;
+      society_name: string;
+      financial_year: string;
       drive_folder_id: string;
       tracked_files_count: number;
       sync_history: Array<{
@@ -651,6 +653,8 @@ export class AuditApiClient {
       connected: boolean;
       connected_email: string;
       connected_name: string;
+      society_name: string;
+      financial_year: string;
       drive_folder_id: string;
       tracked_files_count: number;
       sync_history: any[];

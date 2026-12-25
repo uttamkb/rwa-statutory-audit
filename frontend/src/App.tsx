@@ -233,7 +233,7 @@ export function App() {
             />
           )}
           {screen === "backup" && societyId !== null && (
-            <DriveBackup api={api} societyId={societyId} />
+            <DriveBackup api={api} societyId={societyId} societyName={societyName} />
           )}
         </div>
         <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-2 text-center text-[11px] text-slate-600">

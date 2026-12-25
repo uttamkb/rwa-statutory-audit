@@ -43,6 +43,8 @@ def test_gdrive_api_config_status_sync_and_restore(tmp_path: Path):
     assert ok_cfg.status_code == 200
     status = ok_cfg.json()
     assert status["drive_folder_id"] == "1q9SkI3x1D-Qmj_wzASiWdk6Ywl8UhbTl"
+    assert status["society_name"] == "Sanvi RWA"
+    assert status["financial_year"] == "FY 2026-27"
     assert status["client_configured"] is True
     assert "GOCSPX-top-secret-client-secret" not in str(status)
 

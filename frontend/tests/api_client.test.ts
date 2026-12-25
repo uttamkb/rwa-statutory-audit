@@ -31,6 +31,30 @@ describe("api client helpers", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("requests Google Drive status for a workspace", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        society_name: "Sanvi RWA",
+        financial_year: "FY 2026-27",
+        drive_folder_id: "folder-id",
+        sync_history: [],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const status = await new AuditApiClient("http://127.0.0.1:8000").getGDriveStatus(17);
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/workspaces/17/gdrive/status",
+        expect.objectContaining({ headers: { "Content-Type": "application/json" } })
+      );
+      expect(status.society_name).toBe("Sanvi RWA");
+      expect(status.financial_year).toBe("FY 2026-27");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("explainMatch", () => {

@@ -309,6 +309,8 @@ def create_app(
         ).fetchone()[0]
         return {
             **st,
+            "society_name": soc["name"] or "",
+            "financial_year": soc["financial_year"] or "",
             "drive_folder_id": soc["drive_folder_id"] or "",
             "tracked_files_count": int(manifest_count),
             "sync_history": history,

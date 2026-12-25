@@ -1,4 +1,5 @@
-import { test, expect, Browser } from "@playwright/test";
+import { type Browser } from "@playwright/test";
+import { test, expect } from "./qa-fixture";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -232,7 +233,7 @@ async function buildMockRwaWorkspace(browser: Browser): Promise<string> {
   return dir;
 }
 
-test("comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation, Expense Logger -> auto-reconcile, Export Pack & Drive Backup", async ({
+test("[QA-BROWSER-003] comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation, Expense Logger -> auto-reconcile, Export Pack & Drive Backup", async ({
   page,
   browser,
   request,
@@ -416,5 +417,54 @@ test("comprehensive mock RWA UI audit: 2 ICICI PDFs, TDS match, Corpus violation
     })
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Connect Society Google Drive" })).toBeEnabled();
+
+  await page.route("**/workspaces/*/gdrive/status", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        client_configured: true,
+        client_id_masked: "1234...srwa.apps.googleusercontent.com",
+        connected: true,
+        connected_email: "greenwood.rwa@example.test",
+        connected_name: "Greenwood RWA",
+        society_name: "Greenwood RWA",
+        financial_year: "FY 2026-27",
+        drive_folder_id: "1GreenwoodsMockBackupFolder998877",
+        tracked_files_count: 4,
+        sync_history: [
+          {
+            id: 1,
+            synced_at: "2026-12-24 10:30:00",
+            drive_folder_id: "1GreenwoodsMockBackupFolder998877",
+            files_uploaded: 4,
+            status: "SUCCESS",
+          },
+        ],
+      }),
+    });
+  });
+  await page.getByRole("button", { name: /1\. Workspace/i }).click();
+  await page.getByRole("button", { name: /5\. Drive Backup/i }).click();
+
+  await page.getByRole("button", { name: "Restore Latest DB from Drive" }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toContainText("Greenwood RWA");
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toContainText("FY 2026-27");
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toContainText("1GreenwoodsMockBackupFolder998877");
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toContainText("2026-12-24 10:30:00");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toBeHidden();
+
+  await page.getByRole("button", { name: "Restore Latest DB from Drive" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toBeHidden();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Restore Latest DB from Drive" }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm database restore" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, "06-drive-backup-restore-modal-mobile.png"), fullPage: true });
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "06-drive-backup.png"), fullPage: true });
 });

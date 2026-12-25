@@ -1,9 +1,9 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./qa-fixture";
 import fs from "fs";
 import os from "os";
 import path from "path";
 
-test("multi-bank CSV import, column mapping, and confirmed Operating/Corpus fund toggle", async ({
+test("[QA-BROWSER-002] multi-bank CSV import, column mapping, and confirmed Operating/Corpus fund toggle", async ({
   page,
 }) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-multibank-e2e-"));

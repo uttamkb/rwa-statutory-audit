@@ -6,21 +6,46 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS runner (Intel avoids the constrained ARM pool; ARM builds are native arm64)
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: ${{ inputs.macos_runner || 'macos-15-intel' }}
+            platform: macos
+            arch: ${{ inputs.macos_runner == 'macos-15' && 'arm64' || 'x64' }}
             dist_cmd: dist:mac
             artifact_glob: desktop/dist/*.dmg
-          - os: windows-latest
+            sidecar: desktop/resources/backend/rwa-audit-backend
+          - os: windows-2022
+            platform: windows
+            arch: x64
             dist_cmd: dist:win
             artifact_glob: desktop/dist/*.exe
+            sidecar: desktop/resources/backend/rwa-audit-backend.exe
 
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +56,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
 
       - name: Install backend & run Python tests
         run: |
@@ -41,7 +70,7 @@ jobs:
 
       - name: Build & test React frontend
         run: |
-          npm --prefix frontend ci || npm --prefix frontend install
+          npm --prefix frontend ci
           npm --prefix frontend test -- --run
           npm --prefix frontend run build
 
@@ -49,15 +78,20 @@ jobs:
         if: github.event_name != 'pull_request'
         run: python desktop/scripts/build_sidecar.py
 
+      - name: Smoke-test frozen sidecar
+        if: github.event_name != 'pull_request'
+        run: python desktop/scripts/smoke_sidecar.py --binary '${{ matrix.sidecar }}' --static-dir frontend/dist
+
       - name: Package Electron desktop installer
         if: github.event_name != 'pull_request'
         run: |
-          npm --prefix desktop ci || npm --prefix desktop install
-          npm --prefix desktop run ${{ matrix.dist_cmd }}
+          npm --prefix desktop ci
+          npm --prefix desktop run ${{ matrix.dist_cmd }} -- --${{ matrix.arch }}
 
       - name: Upload installer artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: rwa-audit-installer-${{ matrix.os }}
+          name: rwa-audit-installer-${{ matrix.platform }}-${{ matrix.arch }}
           path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
