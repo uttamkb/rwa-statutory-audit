@@ -4,6 +4,15 @@ This visual guide is for society managers, treasurers, committee members, and st
 
 > **Privacy:** Bank statements and receipts are read locally and are not changed. The audit runs on this computer. Google Drive backup is optional; files are uploaded only if you configure Drive and start a sync.
 
+## Install
+
+The installers are not signed with a paid developer certificate, so your computer asks you to confirm once.
+
+- **macOS:** open the `.dmg` and drag the app to **Applications**. Open it; macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+- **Windows:** run the `.exe`. If **Windows protected your PC** appears, click **More info → Run anyway**.
+
+After upgrading, open your audit and click **Reconcile All** once.
+
 ## The screen flow
 
 ```text

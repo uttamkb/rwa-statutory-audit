@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2026-12-25 13:07:55 UTC
-- **Branch / Commit:** `fix/qa-defect-backlog` @ `2032a10` — fix: address branch review findings
+- **Updated:** 2026-12-25 15:52:34 UTC
+- **Branch / Commit:** `release/v1.0.1` @ `f19fcbd` — build: seal the macOS app so downloads are not reported as damaged
 
 ---
 
@@ -171,13 +171,13 @@
 
 ## 8. Recent Commits
 
+- `f19fcbd` 2026-12-25 — build: seal the macOS app so downloads are not reported as damaged
+- `a578b0b` 2026-12-25 — fix: take transfer and name matching from each workspace, not one society
+- `676174c` 2026-12-25 — test: compare desktop paths with Windows short names expanded
+- `c3b8541` 2026-12-25 — ci: find the Windows app where the one-click installer puts it
+- `5c3a4b6` 2026-12-25 — fix: poll the parent pipe on Windows so library loads are not stalled
 - `2032a10` 2026-12-25 — fix: address branch review findings
 - `e41044d` 2026-12-25 — test: defect cases now pass as regressions
 - `84afe87` 2026-12-25 — fix: read a bill total from words when the digits are unusable
 - `32e200d` 2026-12-25 — fix: recognise a squashed payee name in split-payment hints
 - `7d5a17e` 2026-12-25 — fix: recover, single instance and no orphan engine
-- `f5a985b` 2026-12-25 — fix: reject foreign hosts and cross-site writes
-- `b5c2189` 2026-12-25 — fix: readable errors, strict amounts, no recreated or empty periods
-- `9524539` 2026-12-25 — fix: flag routine corpus spend and open the right approval tab
-- `2dbce05` 2026-12-25 — fix: hint near splits, warn on amount mismatch, show bank amount
-- `a8bc7d4` 2026-12-25 — fix: apply cross-month timing pairs on every reconciliation

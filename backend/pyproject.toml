@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rwa-audit"
-version = "1.0.0"
+version = "1.0.1"
 description = "Local-first Indian RWA Statutory Expense Audit Engine"
 requires-python = ">=3.11,<3.14"  # onnxruntime (OCR) has no wheels beyond 3.13
 dependencies = [

@@ -1,6 +1,6 @@
 {
   "name": "rwa-statutory-audit-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "One-click macOS & Windows desktop app for Indian RWA Statutory Expense Audits",
   "main": "main.js",
   "scripts": {
