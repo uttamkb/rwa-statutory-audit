@@ -126,14 +126,45 @@ def test_group_link_rejects_stale_links_without_changing_verified_receipt(tmp_pa
         "resolution_type": "VOUCHED", "linked_id": first,
     }
     assert client.post(url, json=payload).status_code == 200
-    for voucher in (first, second):
-        response = client.post(url, json={
-            **payload, "linked_id": voucher, "verify_receipt": False, "preserve_existing_receipt": True,
-        })
-        assert response.status_code == 409
+    keep = {"verify_receipt": False, "preserve_existing_receipt": True}
+    for voucher, status in ((second, 409), (first, 200)):
+        response = client.post(url, json={**payload, "linked_id": voucher, **keep})
+        assert response.status_code == status
         expense_row = client.get(f"/workspaces/{society}/months/2026-04").json()["unmatched_expenses"][0]
         assert expense_row["voucher_id"] == first
         assert expense_row["receipt_review_status"] == "verified"
+
+
+def test_group_link_keeps_an_already_suggested_payment_after_reconcile(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, *_ = seed_society(db, tmp_path / "one")
+    advance = add_expense(db, society, "2026-04-05", 1000000, "Guard Co", "Advance")
+    balance = add_expense(db, society, "2026-04-20", 2650000, "Guard Co", "Balance")
+    voucher = db.execute(
+        "INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash, ocr_amount_paise) "
+        "VALUES (?, 'bill', '2026-04', '/bill', 'Guard Co bill.pdf', 'bill', 1000000)",
+        (society,),
+    ).lastrowid
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    month = f"/workspaces/{society}/months/2026-04"
+
+    def linked() -> dict[int, int | None]:
+        return {row["id"]: row["voucher_id"] for row in client.get(month).json()["unmatched_expenses"]}
+
+    assert client.post(f"{month}/reconcile").status_code == 200
+    assert linked() == {advance: voucher, balance: None}
+    for expense in (advance, balance):
+        response = client.post(f"/workspaces/{society}/overrides", json={
+            "month_key": "2026-04", "target_type": "EXPENSE_VOUCHER", "target_id": expense,
+            "resolution_type": "VOUCHED", "linked_id": voucher,
+            "verify_receipt": False, "preserve_existing_receipt": True,
+        })
+        assert response.status_code == 200
+    assert client.post(f"{month}/reconcile").status_code == 200
+    assert linked() == {advance: voucher, balance: voucher}
 
 
 def test_confirming_receipt_refreshes_pending_control(tmp_path: Path):

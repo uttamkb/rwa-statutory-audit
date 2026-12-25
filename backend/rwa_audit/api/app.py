@@ -1340,8 +1340,9 @@ def create_app(
             if req.target_type == "EXPENSE_VOUCHER" and req.linked_id is not None and req.preserve_existing_receipt:
                 existing = conn.execute(
                     "SELECT 1 FROM reconciliation_matches "
-                    "WHERE society_id = ? AND expense_entry_id = ? AND voucher_id IS NOT NULL LIMIT 1",
-                    (society_id, req.target_id),
+                    "WHERE society_id = ? AND expense_entry_id = ? AND voucher_id IS NOT NULL "
+                    "AND voucher_id != ? LIMIT 1",
+                    (society_id, req.target_id, req.linked_id),
                 ).fetchone()
                 if existing:
                     raise HTTPException(

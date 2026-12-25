@@ -13,6 +13,8 @@ export interface ExpenseCandidate {
   /** Whole bank payment this row is one share of (split match); a single bill may cover it. */
   groupTotalPaise?: number;
   linkedVoucherId?: number;
+  /** The link to linkedVoucherId was saved by hand in this session, not merely suggested. */
+  linkSaved?: boolean;
   bankAmountPaise?: number;
   tdsPaise?: number;
 }

@@ -58,6 +58,20 @@ describe("StagingTray", () => {
     expect(onLinkVoucher).toHaveBeenCalledTimes(2);
   });
 
+  it("saves the link for a payment that only had the bill suggested", async () => {
+    const onLinkVoucher = vi.fn().mockResolvedValue(undefined);
+    render(
+      <StagingTray
+        rows={[{ ...row(1, 100), linkedVoucherId: 7 }, row(2, 200)]}
+        activeVoucherId={7}
+        onClear={() => {}}
+        onLinkVoucher={onLinkVoucher}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Link bill to all/ }));
+    await waitFor(() => expect(onLinkVoucher).toHaveBeenCalledTimes(2));
+  });
+
   it("shows staged payments and blocks replacing a different existing receipt", () => {
     const onLinkVoucher = vi.fn();
     render(

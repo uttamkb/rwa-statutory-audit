@@ -186,6 +186,19 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
     return () => { active = false; };
   }, [api, societyId, activeMonth, detail]);
 
+  // Reconciliation can add or drop a receipt link; keep the selected payment's copy current
+  useEffect(() => {
+    if (!detail) return;
+    const linked = buildExpenseCandidates(detail, formatInrFromPaise);
+    setSelectedExp((current) => {
+      if (!current) return current;
+      const candidate = linked.find((c) => c.id === current.id);
+      if (!candidate) return current;
+      const voucherId = candidate.linkedVoucherId ?? null;
+      return (current.voucherId ?? null) === voucherId ? current : { ...current, voucherId };
+    });
+  }, [detail]);
+
   // Reset selectedExp when switching months (Fixes F1 cross-month override bug!)
   useEffect(() => {
     setSelectedExp(null);
@@ -290,7 +303,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
           const staged = current.get(target.id);
           if (!staged) return current;
           const next = new Map(current);
-          next.set(target.id, { ...staged, linkedVoucherId: voucherId });
+          next.set(target.id, { ...staged, linkedVoucherId: voucherId, linkSaved: true });
           return next;
         });
       }
@@ -311,14 +324,12 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   async function handleLinkGroup(voucherId: number, expenses: ExpenseCandidate[]) {
     let linkedCount = 0;
     for (const exp of expenses) {
-      if (exp.linkedVoucherId !== voucherId) {
-        try {
-          await handleLinkVoucher(voucherId, { id: exp.id, label: exp.label, monthKey: exp.monthKey }, false);
-        } catch (linkError: unknown) {
-          const reason = linkError instanceof Error ? linkError.message : "The link request failed.";
-          setError(`Linked ${linkedCount} of ${expenses.length}. Failed on ${exp.label}: ${reason}`);
-          return;
-        }
+      try {
+        await handleLinkVoucher(voucherId, { id: exp.id, label: exp.label, monthKey: exp.monthKey }, false);
+      } catch (linkError: unknown) {
+        const reason = linkError instanceof Error ? linkError.message : "The link request failed.";
+        setError(`Linked ${linkedCount} of ${expenses.length}. Failed on ${exp.label}: ${reason}`);
+        return;
       }
       linkedCount += 1;
     }

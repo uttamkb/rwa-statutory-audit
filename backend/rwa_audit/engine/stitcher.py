@@ -118,9 +118,11 @@ def apply_override(
                 (society_id, target_ckey, linked_ckey),
             )
         else:
+            # Linking without review keeps an earlier confirmation of this same bill
             conn.execute(
-                "DELETE FROM receipt_reviews WHERE society_id = ? AND expense_content_key = ?",
-                (society_id, target_ckey),
+                "DELETE FROM receipt_reviews WHERE society_id = ? AND expense_content_key = ? "
+                "AND voucher_file_hash != ?",
+                (society_id, target_ckey, linked_ckey),
             )
 
     ov_id = conn.execute(

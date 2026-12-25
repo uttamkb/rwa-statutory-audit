@@ -29,7 +29,8 @@ export const StagingTray: React.FC<Props> = ({
     let linkedCount = 0;
     try {
       for (const row of rows) {
-        if (row.linkedVoucherId === activeVoucherId) {
+        // A suggestion alone does not survive reconciliation, so only skip links saved from this tray
+        if (row.linkSaved && row.linkedVoucherId === activeVoucherId) {
           linkedCount += 1;
           continue;
         }
