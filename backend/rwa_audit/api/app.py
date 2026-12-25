@@ -1613,6 +1613,8 @@ def create_app(
                 for r in conn.execute(
                     f"""
                     SELECT ee.*,
+                           (SELECT ea.agreed_total_paise FROM expense_advances ea
+                            WHERE ea.expense_entry_id = ee.id) AS agreed_total_paise,
                            (SELECT rm.voucher_id FROM reconciliation_matches rm
                             WHERE rm.expense_entry_id = ee.id AND rm.voucher_id IS NOT NULL
                             ORDER BY rm.id DESC LIMIT 1) AS voucher_id,
@@ -1662,6 +1664,8 @@ def create_app(
         receipt_no: str = Form(""),
         approved_by: str = Form(""),
         notes: str = Form(""),
+        is_advance: bool = Form(False),
+        agreed_total_inr: str = Form(""),
         receipt: UploadFile | None = File(default=None),
     ):
         with db_lock:
@@ -1686,6 +1690,8 @@ def create_app(
                         "receipt_no": receipt_no,
                         "approved_by": approved_by,
                         "notes": notes,
+                        "is_advance": is_advance,
+                        "agreed_total_inr": agreed_total_inr,
                     },
                     receipt_bytes=receipt_bytes,
                     receipt_filename=receipt_filename,

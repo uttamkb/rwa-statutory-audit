@@ -1,5 +1,6 @@
 from pathlib import Path
 import openpyxl
+import pytest
 
 from rwa_audit.db import init_db
 from rwa_audit.expenses.logger import (
@@ -9,6 +10,88 @@ from rwa_audit.expenses.logger import (
     update_logged_expense,
 )
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
+
+
+def test_advance_stores_agreed_total_without_changing_expense_amount(tmp_path: Path):
+    db = init_db(tmp_path / "advance.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Test", "FY 2026-27", str(tmp_path)),
+    ).lastrowid
+    result = log_expense(
+        db, soc_id,
+        {"txn_date": "2026-12-20", "amount_inr": "30000", "vendor_name": "Civil Works",
+         "is_advance": True, "agreed_total_inr": "75000"},
+    )
+    assert result["expense"]["amount_paise"] == 3_000_000
+    advance = db.execute(
+        "SELECT agreed_total_paise FROM expense_advances WHERE expense_entry_id = ?",
+        (result["expense"]["id"],),
+    ).fetchone()
+    assert advance["agreed_total_paise"] == 7_500_000
+
+
+@pytest.mark.parametrize("agreed_total", ["", "29999.99", "0"])
+def test_advance_rejects_missing_or_insufficient_agreed_total(tmp_path: Path, agreed_total: str):
+    db = init_db(tmp_path / "invalid_advance.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Test", "FY 2026-27", str(tmp_path)),
+    ).lastrowid
+    with pytest.raises(ValueError):
+        log_expense(
+            db, soc_id,
+            {"txn_date": "2026-12-20", "amount_inr": "30000",
+             "is_advance": True, "agreed_total_inr": agreed_total},
+        )
+    assert db.execute("SELECT COUNT(*) FROM expense_entries").fetchone()[0] == 0
+
+
+def test_advance_api_preserves_total_and_does_not_assume_other_missing_bills_are_advances(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from rwa_audit.api.app import create_app
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    client = TestClient(create_app(data_dir=tmp_path / "data"))
+    society = client.post(
+        "/workspaces/open",
+        json={"workspace_dir": str(ws), "society_name": "Test", "financial_year": "FY 2026-27"},
+    ).json()["society_id"]
+    data = {
+        "txn_date": "2026-12-20", "category": "Maintenance",
+        "amount_inr": "30000", "vendor_name": "Civil Works",
+    }
+    ordinary = client.post(f"/workspaces/{society}/expenses", data=data)
+    advance = client.post(
+        f"/workspaces/{society}/expenses",
+        data={**data, "is_advance": "true", "agreed_total_inr": "75000"},
+    )
+    assert ordinary.status_code == 200
+    assert advance.status_code == 200
+    entries = client.get(f"/workspaces/{society}/expenses").json()["expenses"]
+    by_id = {entry["id"]: entry for entry in entries}
+    assert by_id[ordinary.json()["expense"]["id"]]["agreed_total_paise"] is None
+    assert by_id[advance.json()["expense"]["id"]]["agreed_total_paise"] == 7_500_000
+    assert by_id[advance.json()["expense"]["id"]]["amount_paise"] == 3_000_000
+
+
+def test_editing_advance_cannot_exceed_agreed_total(tmp_path: Path):
+    db = init_db(tmp_path / "edit_advance.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Test", "FY 2026-27", str(tmp_path)),
+    ).lastrowid
+    result = log_expense(
+        db, soc_id,
+        {"txn_date": "2026-12-20", "amount_inr": "30000",
+         "is_advance": True, "agreed_total_inr": "75000"},
+    )
+    with pytest.raises(ValueError):
+        update_logged_expense(db, soc_id, result["expense"]["id"], {"amount_inr": "75000.01"})
+    assert db.execute(
+        "SELECT amount_paise FROM expense_entries WHERE id = ?", (result["expense"]["id"],),
+    ).fetchone()["amount_paise"] == 3_000_000
 
 
 def test_log_expense_with_receipt_collision_and_excel_roundtrip(tmp_path: Path):

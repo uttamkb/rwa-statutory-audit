@@ -78,6 +78,11 @@ CREATE TABLE IF NOT EXISTS expense_entries (
     is_non_expense_transfer INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS expense_advances (
+    expense_entry_id INTEGER PRIMARY KEY REFERENCES expense_entries(id) ON DELETE CASCADE,
+    agreed_total_paise INTEGER NOT NULL CHECK (agreed_total_paise > 0)
+);
+
 CREATE TABLE IF NOT EXISTS pdf_passwords (
     society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
     file_name TEXT NOT NULL,
