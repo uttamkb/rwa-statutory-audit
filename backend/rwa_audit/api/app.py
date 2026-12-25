@@ -22,7 +22,7 @@ from rwa_audit.db import init_db
 from rwa_audit.engine.controls import refresh_shared_bill_findings, remediation_for, run_rwa_controls
 from rwa_audit.engine.income import CATEGORIES as INCOME_CATEGORIES, income_rows, set_income_category
 from rwa_audit.engine.reconciler import reconcile_month
-from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher
+from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher, unstitch
 from rwa_audit.expenses.logger import (
     DEFAULT_RWA_CATEGORIES,
     attach_logged_expense_receipt,
@@ -546,10 +546,28 @@ def create_app(
 
     recon_seen: dict[tuple[int, str], tuple] = {}
 
+    def _reconcile_months(soc: sqlite3.Row, months: list[str]) -> list[dict[str, Any]]:
+        """Reconcile the months, then re-pair cross-month timing and refresh controls."""
+        fiscal_year = _fiscal_year_for(soc)
+        unpaired = {mk for mk in unstitch(conn, soc["id"]) if fiscal_year.contains_month(mk)}
+        results = [reconcile_month(conn, soc["id"], mk) for mk in months]
+        stitch_period(conn, soc["id"], sorted(unpaired.union(months)))
+        return results
+
+    def _findings(society_id: int, month_key: str) -> list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT month_key, severity, area, finding, impact_paise, evidence, status "
+                "FROM audit_findings WHERE society_id = ? AND month_key = ? ORDER BY id",
+                (society_id, month_key),
+            )
+        ]
+
     def _ensure_reconciled(society_id: int, keys: list[str]) -> None:
         """Transfers and reversals are only tagged by reconciliation, so run it for fresh months."""
-        for mk in keys:
-            sig = conn.execute(
+        def signature(mk: str) -> tuple:
+            return tuple(conn.execute(
                 """
                 SELECT
                   (SELECT COUNT(*) FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.account_id
@@ -559,25 +577,21 @@ def create_app(
                   (SELECT COALESCE(MAX(id), 0) FROM monthly_overrides WHERE society_id = ?1 AND month_key = ?2)
                 """,
                 (society_id, mk),
-            ).fetchone()
-            has_rec = conn.execute(
+            ).fetchone())
+
+        stale = [
+            mk for mk in keys
+            if conn.execute(
                 "SELECT 1 FROM reconciliation_matches WHERE society_id = ? AND month_key = ? LIMIT 1",
                 (society_id, mk),
-            ).fetchone()
-            if has_rec is None and recon_seen.get((society_id, mk)) != tuple(sig):
-                reconcile_month(conn, society_id, mk)
-                after = conn.execute(
-                    """
-                    SELECT
-                      (SELECT COUNT(*) FROM bank_transactions bt JOIN bank_accounts ba ON ba.id = bt.account_id
-                        WHERE ba.society_id = ?1 AND bt.month_key = ?2),
-                      (SELECT COUNT(*) FROM expense_entries WHERE society_id = ?1 AND month_key = ?2),
-                      (SELECT COUNT(*) FROM reconciliation_matches WHERE society_id = ?1 AND month_key = ?2),
-                      (SELECT COALESCE(MAX(id), 0) FROM monthly_overrides WHERE society_id = ?1 AND month_key = ?2)
-                    """,
-                    (society_id, mk),
-                ).fetchone()
-                recon_seen[(society_id, mk)] = tuple(after)
+            ).fetchone() is None
+            and recon_seen.get((society_id, mk)) != signature(mk)
+        ]
+        if not stale:
+            return
+        _reconcile_months(_get_society(society_id), stale)
+        for mk in stale:
+            recon_seen[(society_id, mk)] = signature(mk)
 
     @app.get("/workspaces/{society_id}/income")
     def get_income(society_id: int, months: str | None = Query(default=None)):
@@ -1056,11 +1070,12 @@ def create_app(
                 (society_id, society_id),
             ).fetchall()
             months = [r[0] for r in month_rows if fiscal_year.contains_month(r[0])]
-            results = []
-            for mk in months:
-                rec = reconcile_month(conn, society_id, mk)
-                findings = run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
-                results.append({"month_key": mk, "reconciliation": rec, "findings_count": len(findings)})
+            results = [
+                {"month_key": mk, "reconciliation": rec, "findings_count": 0}
+                for mk, rec in zip(months, _reconcile_months(soc, months))
+            ]
+            for result in results:
+                result["findings_count"] = len(_findings(society_id, result["month_key"]))
             return {"months_reconciled": months, "results": results}
 
     @app.post("/workspaces/{society_id}/months/{month_key}/reconcile")
@@ -1068,9 +1083,8 @@ def create_app(
         with db_lock:
             soc = _get_society(society_id)
             _require_in_scope_month(soc, month_key)
-            rec = reconcile_month(conn, society_id, month_key)
-            findings = run_rwa_controls(conn, society_id, month_key, soc["approval_threshold_paise"])
-            return {"reconciliation": rec, "findings": findings}
+            rec = _reconcile_months(soc, [month_key])[0]
+            return {"reconciliation": rec, "findings": _findings(society_id, month_key)}
 
     @app.get("/workspaces/{society_id}/months/{month_key}")
     def get_month_detail(society_id: int, month_key: str):
@@ -1403,8 +1417,7 @@ def create_app(
                 mk = delete_override(conn, society_id, override_id)
             except ValueError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
-            reconcile_month(conn, society_id, mk)
-            run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
+            _reconcile_months(soc, [mk])
             return {"status": "reverted", "month_key": mk}
 
     @app.post("/workspaces/{society_id}/receipt-reviews")
@@ -1562,8 +1575,7 @@ def create_app(
             )
             conn.commit()
             # A corrected amount/vendor can unlock an auto-match: re-reconcile just this month
-            reconcile_month(conn, society_id, v["month_key"])
-            run_rwa_controls(conn, society_id, v["month_key"], soc["approval_threshold_paise"])
+            _reconcile_months(soc, [v["month_key"]])
             row = conn.execute(
                 "SELECT id, ocr_amount_paise, ocr_vendor, ocr_date, ocr_confidence FROM vouchers WHERE id = ?",
                 (voucher_id,),
@@ -1610,8 +1622,9 @@ def create_app(
             for month_key in months:
                 _require_in_scope_month(soc, month_key)
             # Auto-reconcile any month that has not been reconciled yet (fixes F3!)
-            for mk in months:
-                has_rec = conn.execute(
+            stale = [
+                mk for mk in months
+                if conn.execute(
                     """
                     SELECT 1 FROM reconciliation_matches
                     WHERE society_id = ? AND month_key = ?
@@ -1619,9 +1632,10 @@ def create_app(
                     LIMIT 1
                     """,
                     (society_id, mk),
-                ).fetchone() is not None
-                if not has_rec:
-                    reconcile_month(conn, society_id, mk)
+                ).fetchone() is None
+            ]
+            if stale:
+                _reconcile_months(soc, stale)
             stitched = stitch_period(conn, society_id, months)
             out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
             safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
@@ -1822,8 +1836,7 @@ def create_app(
                 conn.rollback()
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             mk = result["expense"]["month_key"]
-            reconcile_month(conn, society_id, mk)
-            run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
+            _reconcile_months(soc, [mk])
             result["tracker_sync"] = sync_pending_tracker_writes(conn, society_id)
             return result
 
@@ -1850,11 +1863,9 @@ def create_app(
             except ValueError as exc:
                 conn.rollback()
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            for mk in sorted(
+            _reconcile_months(soc, sorted(
                 {m for m in (old_mk, updated["month_key"]) if m and fiscal_year.contains_month(m)}
-            ):
-                reconcile_month(conn, society_id, mk)
-                run_rwa_controls(conn, society_id, mk, soc["approval_threshold_paise"])
+            ))
             return {
                 "expense": updated,
                 "tracker_sync": sync_pending_tracker_writes(conn, society_id),
@@ -1889,8 +1900,7 @@ def create_app(
             enqueue_tracker_export(conn, society_id)
             conn.commit()
             month_key = result["expense"]["month_key"]
-            reconcile_month(conn, society_id, month_key)
-            run_rwa_controls(conn, society_id, month_key, soc["approval_threshold_paise"])
+            _reconcile_months(soc, [month_key])
             result["tracker_sync"] = sync_pending_tracker_writes(conn, society_id)
             return result
 
@@ -1918,8 +1928,7 @@ def create_app(
                 conn.rollback()
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             if old_mk:
-                reconcile_month(conn, society_id, old_mk)
-                run_rwa_controls(conn, society_id, old_mk, soc["approval_threshold_paise"])
+                _reconcile_months(soc, [old_mk])
             return {
                 "status": "deleted",
                 "expense_id": expense_id,

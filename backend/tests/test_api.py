@@ -9,6 +9,32 @@ from rwa_audit.engine.controls import run_rwa_controls
 from rwa_audit.parsers.ocr import OcrResult
 
 
+def test_cross_month_payment_is_paired_without_an_export(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    add_bank_txn(db, account, "2026-04-30", "T1", "PAYMENT TO ABC", debit_p=250000)
+    add_expense(db, society, "2026-05-01", 250000, "ABC Services", "Service")
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    base = f"/workspaces/{society}"
+
+    def april() -> tuple[int, int]:
+        detail = client.get(f"{base}/months/2026-04").json()
+        paired = [m for m in detail["matched"] if m["match_tier"] == "CROSS_MONTH_TIMING"]
+        return len(paired), len(detail["unrecorded_debits"])
+
+    assert client.post(f"{base}/reconcile-all").status_code == 200
+    assert april() == (1, 0)
+    for month in ("2026-04", "2026-05"):
+        assert client.post(f"{base}/months/{month}/reconcile").status_code == 200
+        assert april() == (1, 0)
+    exported = client.post(f"{base}/export", json={"months": ["2026-04"]}).json()
+    assert exported["stitched"]["cross_month_matches"] == 1
+    assert april() == (1, 0)
+
+
 def test_legacy_pdf_password_removal_is_explicit_and_scoped(tmp_path: Path):
     data = tmp_path / "appdata"
     db = init_db(data / "rwa_audit.db")

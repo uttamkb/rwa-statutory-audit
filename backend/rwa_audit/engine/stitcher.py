@@ -6,6 +6,7 @@ from datetime import datetime
 import sqlite3
 
 from rwa_audit.engine.controls import run_rwa_controls
+from rwa_audit.fiscal_year import FiscalYear
 
 
 def _days_between(d1: str, d2: str) -> int:
@@ -213,38 +214,69 @@ def unlink_voucher(conn: sqlite3.Connection, society_id: int, expense_entry_id: 
     conn.commit()
 
 
+def unstitch(conn: sqlite3.Connection, society_id: int) -> set[str]:
+    """Drop every automatic cross-month pairing so months can be reconciled afresh.
+
+    Returns the bank months that lost a pair, so the caller can stitch them again.
+    """
+    months = {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT month_key FROM reconciliation_matches "
+            "WHERE society_id = ? AND match_tier = 'CROSS_MONTH_TIMING'",
+            (society_id,),
+        )
+    }
+    conn.execute(
+        """
+        UPDATE bank_transactions SET classification = 'UNMATCHED'
+        WHERE id IN (
+            SELECT bank_txn_id FROM reconciliation_matches
+            WHERE society_id = ? AND match_tier = 'CROSS_MONTH_TIMING'
+        )
+        """,
+        (society_id,),
+    )
+    conn.execute(
+        "DELETE FROM reconciliation_matches WHERE society_id = ? AND match_tier = 'CROSS_MONTH_TIMING'",
+        (society_id,),
+    )
+    return months
+
+
+def _fiscal_year(conn: sqlite3.Connection, society_id: int) -> FiscalYear:
+    society = conn.execute("SELECT financial_year FROM societies WHERE id = ?", (society_id,)).fetchone()
+    return FiscalYear.from_label(society["financial_year"])
+
+
+def _reconciled_months(conn: sqlite3.Connection, society_id: int) -> set[str]:
+    fiscal_year = _fiscal_year(conn, society_id)
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT month_key FROM reconciliation_matches "
+            "WHERE society_id = ? AND (bank_txn_id IS NOT NULL OR match_tier != 'MANUAL_OVERRIDE')",
+            (society_id,),
+        )
+        if fiscal_year.contains_month(r[0])
+    }
+
+
 def stitch_period(
     conn: sqlite3.Connection, society_id: int, months: list[str]
 ) -> dict:
-    """Resolve cross-month timing differences (<=7 days across adjacent months) and compute period totals."""
+    """Pair cross-month timing differences (<=7 days) and compute totals for ``months``.
+
+    Bank debits come from ``months`` plus every month already reconciled, and register rows
+    from the whole year, so the result does not depend on what the caller is looking at.
+    """
     if not months:
         return {"months": [], "cross_month_matches": 0, "unrecorded_bank_debits_count": 0}
 
-    placeholders = ",".join("?" for _ in months)
-
-    # Clear prior cross-month matches before re-stitching
-    prev_cm = conn.execute(
-        f"""
-        SELECT bank_txn_id FROM reconciliation_matches
-        WHERE society_id = ? AND match_tier = 'CROSS_MONTH_TIMING'
-          AND month_key IN ({placeholders})
-        """,
-        (society_id, *months),
-    ).fetchall()
-    for r in prev_cm:
-        if r["bank_txn_id"]:
-            conn.execute(
-                "UPDATE bank_transactions SET classification = 'UNMATCHED' WHERE id = ?",
-                (r["bank_txn_id"],),
-            )
-    conn.execute(
-        f"""
-        DELETE FROM reconciliation_matches
-        WHERE society_id = ? AND match_tier = 'CROSS_MONTH_TIMING'
-          AND month_key IN ({placeholders})
-        """,
-        (society_id, *months),
-    )
+    scope = sorted(set(months) | _reconciled_months(conn, society_id))
+    fiscal_year = _fiscal_year(conn, society_id)
+    placeholders = ",".join("?" for _ in scope)
+    unstitch(conn, society_id)
 
     unmatched_debits = conn.execute(
         f"""
@@ -255,7 +287,7 @@ def stitch_period(
           AND bt.debit_paise > 0 AND bt.classification = 'UNMATCHED'
         ORDER BY bt.txn_date, bt.id
         """,
-        (society_id, *months),
+        (society_id, *scope),
     ).fetchall()
 
     matched_exp_ids = {
@@ -269,21 +301,20 @@ def stitch_period(
     unmatched_expenses = [
         r
         for r in conn.execute(
-            f"""
+            """
             SELECT * FROM expense_entries
-            WHERE society_id = ? AND month_key IN ({placeholders})
+            WHERE society_id = ? AND month_key BETWEEN ? AND ?
               AND is_non_expense_transfer = 0
               AND LOWER(payment_method) NOT LIKE '%credit%'
               AND LOWER(payment_method) NOT LIKE '%cash%'
             ORDER BY txn_date, id
             """,
-            (society_id, *months),
+            (society_id, fiscal_year.start_month_key, fiscal_year.end_month_key),
         ).fetchall()
         if r["id"] not in matched_exp_ids
     ]
 
     used_exp: set[int] = set()
-    cross_month_matches = 0
 
     for d in unmatched_debits:
         candidates = [
@@ -324,7 +355,6 @@ def stitch_period(
                     f"Cross-month timing: bank {d['txn_date']} <-> register {chosen['txn_date']}",
                 ),
             )
-            cross_month_matches += 1
 
     conn.commit()
 
@@ -333,8 +363,15 @@ def stitch_period(
         "SELECT approval_threshold_paise FROM societies WHERE id = ?", (society_id,)
     ).fetchone()
     threshold_paise = int(soc_row["approval_threshold_paise"]) if soc_row else 2500000
-    for mk in months:
+    for mk in scope:
         run_rwa_controls(conn, society_id, mk, approval_threshold_paise=threshold_paise)
+
+    placeholders = ",".join("?" for _ in months)
+    cross_month_matches = conn.execute(
+        f"SELECT COUNT(*) FROM reconciliation_matches WHERE society_id = ? "
+        f"AND match_tier = 'CROSS_MONTH_TIMING' AND month_key IN ({placeholders})",
+        (society_id, *months),
+    ).fetchone()[0]
 
     rem_unrec = conn.execute(
         f"""
