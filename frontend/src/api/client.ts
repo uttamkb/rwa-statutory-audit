@@ -10,6 +10,8 @@ export interface DesktopBridge {
 
 export interface TrackerSyncStatus {
   target_name: string | null;
+  output_path?: string;
+  output_dir?: string;
   configured: boolean;
   pending_count: number;
   last_error: string;
@@ -547,12 +549,12 @@ export class AuditApiClient {
       expenses: Array<Record<string, any>>;
       categories: Record<string, string[]>;
       approval_threshold_paise?: number;
-      tracker_sync: {
-        target_name: string | null;
-        configured: boolean;
-        pending_count: number;
-        last_error: string;
-      };
+      financial_year?: string;
+      fy_start_date?: string;
+      fy_end_date?: string;
+      imported_count?: number;
+      app_logged_count?: number;
+      tracker_sync: TrackerSyncStatus;
     }>(`/workspaces/${societyId}/expenses${suffix}`);
   }
 
