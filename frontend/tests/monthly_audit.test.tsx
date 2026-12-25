@@ -410,4 +410,13 @@ describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tab
     expect(unmatchedTab.tabIndex).toBe(0);
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe("audit-tab-unmatched");
   });
+
+  it("reassures users that dropping new monthly bank PDFs in statements/ preserves app-logged expenses", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+
+    await screen.findByRole("heading", { name: "Apr 2026" });
+    expect(screen.getByText(/statements\//i)).toBeTruthy();
+    expect(screen.getByText(/app-logged expenses stay intact/i)).toBeTruthy();
+  });
 });
