@@ -52,8 +52,9 @@ export function LogExpense({ api, societyId }: Props) {
   const [categories, setCategories] = useState<Record<string, string[]>>({});
   const [expenses, setExpenses] = useState<Array<Record<string, any>>>([]);
   const [approvalThresholdPaise, setApprovalThresholdPaise] = useState<number>(2500000);
-  const [filterSource, setFilterSource] = useState<"APP_LOGGED" | "ALL">("APP_LOGGED");
+  const [filterSource, setFilterSource] = useState<"ALL" | "IMPORTED_XLSX" | "APP_LOGGED">("ALL");
   const [filterMonth, setFilterMonth] = useState<string>("ALL");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showAllRows, setShowAllRows] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -157,14 +158,11 @@ export function LogExpense({ api, societyId }: Props) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [previewVoucher, confirmDeleteId]);
 
-  const loadExpenses = async (sourceMode = filterSource) => {
+  const loadExpenses = async () => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
-      const res = await api.listExpenses(
-        societyId,
-        sourceMode === "APP_LOGGED" ? { source: "APP_LOGGED" } : undefined
-      );
+      const res = await api.listExpenses(societyId);
       if (seq !== reqSeqRef.current) return;
       setExpenses(res.expenses);
       setCategories(res.categories);
@@ -197,15 +195,17 @@ export function LogExpense({ api, societyId }: Props) {
     setError(null);
     setConfirmDeleteId(null);
     setPreviewVoucher(null);
+    setFilterSource("ALL");
     setFilterMonth("ALL");
+    setSortOrder("newest");
     setSearchQuery("");
     setShowAllRows(false);
+    loadExpenses();
   }, [societyId]);
 
   useEffect(() => {
     setShowAllRows(false);
-    loadExpenses(filterSource);
-  }, [societyId, filterSource]);
+  }, [filterSource, filterMonth, sortOrder, searchQuery]);
 
   const subcategories = categories[category] || [];
 
@@ -245,10 +245,22 @@ export function LogExpense({ api, societyId }: Props) {
     return Array.from(s).sort().reverse();
   }, [expenses]);
 
+  const sourceCounts = useMemo(() => {
+    let excel = 0;
+    let app = 0;
+    for (const r of expenses) {
+      if (r.source === "APP_LOGGED") app += 1;
+      else excel += 1;
+    }
+    return { all: expenses.length, excel, app };
+  }, [expenses]);
+
   const filteredExpenses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qDigits = q.replace(/[₹,\s]/g, "");
-    return expenses.filter((row) => {
+    const list = expenses.filter((row) => {
+      if (filterSource === "APP_LOGGED" && row.source !== "APP_LOGGED") return false;
+      if (filterSource === "IMPORTED_XLSX" && row.source === "APP_LOGGED") return false;
       if (filterMonth !== "ALL" && row.month_key !== filterMonth) return false;
       if (!q) return true;
       const hay = `${row.vendor_name || ""} ${row.description || ""} ${row.category || ""} ${row.subcategory || ""} ${row.receipt_no || ""} ${row.approved_by || ""} ${row.voucher_code || ""}`.toLowerCase();
@@ -259,7 +271,13 @@ export function LogExpense({ api, societyId }: Props) {
       }
       return false;
     });
-  }, [expenses, filterMonth, searchQuery]);
+    return [...list].sort((a, b) => {
+      const dateCmp = String(a.txn_date || "").localeCompare(String(b.txn_date || ""));
+      const idCmp = Number(a.id || 0) - Number(b.id || 0);
+      const cmp = dateCmp !== 0 ? dateCmp : idCmp;
+      return sortOrder === "newest" ? -cmp : cmp;
+    });
+  }, [expenses, filterSource, filterMonth, searchQuery, sortOrder]);
 
   const summaryStats = useMemo(() => {
     let totalPaise = 0;
@@ -414,11 +432,11 @@ export function LogExpense({ api, societyId }: Props) {
         );
         resetForm(true);
       }
-      await loadExpenses(filterSource);
+      await loadExpenses();
       amountInputRef.current?.focus();
     } catch (err: any) {
       if (expenseDetailsSaved) {
-        await loadExpenses(filterSource);
+        await loadExpenses();
         setError(
           `Expense details were updated, but the receipt could not be attached: ${
             err.message || "Please try again."
@@ -451,7 +469,7 @@ export function LogExpense({ api, societyId }: Props) {
       setNotice(
         `Expense deleted from SQLite.${trackerWritebackNote(deleted.tracker_sync)} Monthly Audit refreshed.`
       );
-      await loadExpenses(filterSource);
+      await loadExpenses();
     } catch (err: any) {
       setError(err.message || "Failed to delete expense.");
     } finally {
@@ -468,7 +486,7 @@ export function LogExpense({ api, societyId }: Props) {
       setTrackerSync(status);
       if (status.pending_count === 0) {
         setNotice(`All expense changes synced to ${status.target_name}.`);
-        await loadExpenses(filterSource);
+        await loadExpenses();
       } else {
         setError(status.last_error || `${status.pending_count} tracker change(s) are still pending.`);
       }
@@ -489,7 +507,7 @@ export function LogExpense({ api, societyId }: Props) {
       setNotice(`App-managed Excel register refreshed: ${res.filename}`);
     } catch (err: any) {
       setError(err.message || "Failed to export Excel register.");
-      await loadExpenses(filterSource);
+      await loadExpenses();
     } finally {
       setExporting(false);
     }
@@ -969,36 +987,48 @@ export function LogExpense({ api, societyId }: Props) {
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
                 <button
                   type="button"
+                  aria-pressed={filterSource === "ALL"}
+                  onClick={() => setFilterSource("ALL")}
+                  className={`px-2.5 py-1 rounded-md font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+                  }`}
+                >
+                  All ({sourceCounts.all})
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={filterSource === "IMPORTED_XLSX"}
+                  onClick={() => setFilterSource("IMPORTED_XLSX")}
+                  className={`px-2.5 py-1 rounded-md font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    filterSource === "IMPORTED_XLSX"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Excel ({sourceCounts.excel})
+                </button>
+                <button
+                  type="button"
                   aria-pressed={filterSource === "APP_LOGGED"}
                   onClick={() => setFilterSource("APP_LOGGED")}
-                  className={`px-2.5 py-1 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  className={`px-2.5 py-1 rounded-md font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     filterSource === "APP_LOGGED"
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-600"
                   }`}
                 >
-                  Logged in App
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={filterSource === "ALL"}
-                  onClick={() => setFilterSource("ALL")}
-                  className={`px-2.5 py-1 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                    filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-                  }`}
-                >
-                  All Register Entries
+                  App ({sourceCounts.app})
                 </button>
               </div>
               <HelpTip
                 align="right"
-                label="Filter logged vs imported expenses"
-                text="'Logged in App' shows entries created here (which you can edit or delete). 'All Register Entries' also includes rows imported from your Excel/CSV tracker."
+                label="Filter all, Excel, or app expenses"
+                text="'All' shows the full financial-year register (imported Excel history plus new app entries). 'Excel' shows read-only imported rows; 'App' shows entries logged here that you can edit or delete."
               />
             </div>
           </div>
 
-          {/* Search & Month filter bar */}
+          {/* Search, Month & Sort filter bar */}
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="search"
@@ -1006,7 +1036,7 @@ export function LogExpense({ api, societyId }: Props) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search vendor, note, invoice #, or ₹ amount..."
-              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             />
             <select
               aria-label="Filter expenses by month"
@@ -1020,6 +1050,15 @@ export function LogExpense({ api, societyId }: Props) {
                   {formatMonthLabel(mk)}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Sort expenses"
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
             </select>
           </div>
 

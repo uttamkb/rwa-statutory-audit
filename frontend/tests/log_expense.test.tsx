@@ -69,4 +69,122 @@ describe("LogExpense receipt preview", () => {
     expect(screen.getByRole("dialog", { name: "Receipt inspector" })).toBeTruthy();
     expect(preview).toBeTruthy();
   });
+
+  it("shows imported Excel rows by default, populates vendor autocomplete from them, and warns on duplicate against an imported Excel row", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    const tracker = { target_name: null, configured: false, pending_count: 0, last_error: "" };
+    const listSpy = vi.spyOn(api, "listExpenses").mockResolvedValue({
+      expenses: [
+        {
+          id: 1,
+          source: "IMPORTED_XLSX",
+          txn_date: "2026-12-10",
+          month_key: "2026-12",
+          category: "Utilities",
+          subcategory: "Diesel",
+          description: "DG diesel refill",
+          amount_paise: 3_639_600,
+          payment_method: "NEFT",
+          vendor_name: "Surya Power",
+          receipt_no: "INV-DEC",
+          approved_by: "Treasurer",
+        },
+      ],
+      categories: { Utilities: ["Diesel", "Electricity"] },
+      financial_year: "FY 2026-27",
+      fy_start_date: "2026-04-01",
+      fy_end_date: "2027-03-31",
+      imported_count: 1,
+      app_logged_count: 0,
+      tracker_sync: tracker,
+    });
+    const logSpy = vi.spyOn(api, "logExpense");
+
+    const { container } = render(<LogExpense api={api} societyId={17} />);
+
+    // Must load full FY without ?source=APP_LOGGED
+    await waitFor(() => expect(listSpy).toHaveBeenCalledWith(17));
+    expect(await screen.findByText("Surya Power")).toBeTruthy();
+
+    // Vendor autocomplete datalist includes imported Excel vendor
+    const datalist = container.querySelector("#rwa-vendor-suggestions");
+    expect(datalist?.innerHTML).toContain("Surya Power");
+
+    // Attempting to log the same date + amount + vendor triggers duplicate guard
+    fireEvent.change(screen.getByLabelText(/Expense Date/i), { target: { value: "2026-12-10" } });
+    fireEvent.change(screen.getByLabelText(/Amount \(₹\)/), { target: { value: "36396" } });
+    fireEvent.change(screen.getByLabelText(/Vendor \/ Payee/i), { target: { value: "Surya Power" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+    expect(await screen.findByText(/already exists/i)).toBeTruthy();
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  it("filters cleanly between All, Excel, and App pills and toggles Newest/Oldest sort", async () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    const tracker = { target_name: null, configured: false, pending_count: 0, last_error: "" };
+    vi.spyOn(api, "listExpenses").mockResolvedValue({
+      expenses: [
+        {
+          id: 2,
+          source: "APP_LOGGED",
+          txn_date: "2027-01-12",
+          month_key: "2027-01",
+          category: "Utilities",
+          subcategory: "Water",
+          description: "Jan tanker",
+          amount_paise: 500_000,
+          payment_method: "UPI",
+          vendor_name: "Om Shakthi",
+        },
+        {
+          id: 1,
+          source: "IMPORTED_XLSX",
+          txn_date: "2026-04-15",
+          month_key: "2026-04",
+          category: "Housekeeping",
+          subcategory: "",
+          description: "Apr cleaning",
+          amount_paise: 1_200_000,
+          payment_method: "NEFT",
+          vendor_name: "Swachha",
+        },
+      ],
+      categories: { Utilities: ["Water"], Housekeeping: [] },
+      financial_year: "FY 2026-27",
+      fy_start_date: "2026-04-01",
+      fy_end_date: "2027-03-31",
+      imported_count: 1,
+      app_logged_count: 1,
+      tracker_sync: tracker,
+    });
+
+    render(<LogExpense api={api} societyId={17} />);
+    expect(await screen.findByRole("button", { name: /All \(2\)/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Excel \(1\)/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /App \(1\)/i })).toBeTruthy();
+
+    // Default Newest first -> Om Shakthi (2027-01-12) before Swachha (2026-04-15)
+    let rows = screen.getAllByRole("row").slice(1);
+    expect(rows[0].textContent).toContain("Om Shakthi");
+    expect(rows[1].textContent).toContain("Swachha");
+
+    // Toggle to Oldest first
+    fireEvent.change(screen.getByLabelText(/Sort expenses/i), { target: { value: "oldest" } });
+    rows = screen.getAllByRole("row").slice(1);
+    expect(rows[0].textContent).toContain("Swachha");
+    expect(rows[1].textContent).toContain("Om Shakthi");
+
+    // Filter to Excel only
+    fireEvent.click(screen.getByRole("button", { name: /Excel \(1\)/i }));
+    rows = screen.getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("Swachha");
+
+    // Filter to App only
+    fireEvent.click(screen.getByRole("button", { name: /App \(1\)/i }));
+    rows = screen.getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("Om Shakthi");
+  });
 });
