@@ -39,7 +39,7 @@ export interface MoneyFigure {
 const MAX_PAISE = 1_00_00_000 * 100; // Rs 1 crore, mirrors the backend cap
 const STOPWORDS = new Set([
   "the", "and", "for", "pvt", "ltd", "private", "limited", "services", "service", "enterprises",
-  "enterprise", "traders", "trading", "works", "sanvi", "sowparnika", "phase", "apartment", "apartments",
+  "enterprise", "traders", "trading", "works", "phase", "apartment", "apartments",
   "association", "owners", "bill", "invoice", "total", "amount", "payment", "charges",
 ]);
 

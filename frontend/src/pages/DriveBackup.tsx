@@ -296,7 +296,7 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
               Sign in once with the Society&apos;s official Gmail (e.g.{" "}
-              <code>sanvi.association@gmail.com</code>). Credentials stay strictly on this computer.
+              <code>society.accounts@gmail.com</code>). Credentials stay strictly on this computer.
             </p>
           </div>
           {status?.connected ? (
@@ -357,7 +357,7 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
               <ol className="list-decimal pl-5 space-y-0.5">
                 <li>
                   Sign in to <strong>console.cloud.google.com</strong> with the Society&apos;s Gmail
-                  and create a project (e.g. <em>Sanvi Audit Backup</em>).
+                  and create a project (e.g. <em>Society Audit Backup</em>).
                 </li>
                 <li>
                   Enable <strong>Google Drive API</strong> under <em>APIs &amp; Services → Library</em>.

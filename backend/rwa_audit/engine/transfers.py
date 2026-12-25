@@ -9,16 +9,23 @@ from typing import Iterable
 
 _REVERSAL_HINT_RE = re.compile(r"\b(rev|reversal|refund|return|bounce|failed|reject)\b", re.I)
 _FD_HINT_RE = re.compile(r"\b(fd|fixed\s*deposit|term\s*deposit|tdr)\b", re.I)
-_INTERNAL_TRF_HINT_RE = re.compile(
-    r"(inf/inft|internal\s*trf|self\s*trf|corpus|sowparnika|sanvi|owners\s*assoc|74300100046[89])",
-    re.I,
-)
+_INTERNAL_TRF_HINT_RE = re.compile(r"(inf/inft|internal\s*trf|self\s*trf|corpus|owners\s*assoc)", re.I)
 _EXTERNAL_UPI_RE = re.compile(r"^upi/", re.I)
 _OWN_TRF_NARRATION_RE = re.compile(r"(internal\s*trf|self\s*trf|own\s*account)", re.I)
 # ICICI writes INF/INFT for every intra-bank credit, including collector settlements,
 # so on its own it says nothing about who the sender was.
 _INTRA_BANK_RE = re.compile(r"inf/inft", re.I)
 _CORPUS_RE = re.compile(r"corpus", re.I)  # banks squash words: "CorpusFund", "corpus_trf"
+# Words most society names share, so they identify no particular society
+_GENERIC_NAME_WORDS = frozenset(
+    "apartment apartments association block cooperative flat flats housing operative owner owners "
+    "phase resident residents residency rwa society the and tower towers welfare".split()
+)
+
+
+def society_words(name: str) -> frozenset[str]:
+    """The distinctive words of a society's name, as they can appear in a narration or on a bill."""
+    return frozenset(re.findall(r"[a-z0-9]{3,}", (name or "").lower())) - _GENERIC_NAME_WORDS
 
 
 def looks_like_internal_transfer(narration: str, own_accounts: Iterable[str] = ()) -> bool:
@@ -63,6 +70,18 @@ def pair_internal_transfers_and_reversals(
     reversal_count = 0
     fd_count = 0
 
+    society = conn.execute("SELECT name FROM societies WHERE id = ?", (society_id,)).fetchone()
+    own_marks = [w for w in society_words(society["name"] if society else "") if len(w) >= 4]
+    own_marks += [
+        r["account_no"]
+        for r in conn.execute("SELECT account_no FROM bank_accounts WHERE society_id = ?", (society_id,))
+        if len(re.sub(r"\D", "", r["account_no"])) >= 6
+    ]
+
+    def _names_own_side(narration: str) -> bool:
+        text = (narration or "").lower()
+        return bool(_INTERNAL_TRF_HINT_RE.search(text)) or any(mark in text for mark in own_marks)
+
     # 1. Corpus <-> Operating internal transfers (different accounts, exact amount, <=2 days, internal transfer indicator)
     for d in debits:
         if _EXTERNAL_UPI_RE.search(d["narration"] or ""):
@@ -72,10 +91,7 @@ def pair_internal_transfers_and_reversals(
                 continue
             if _EXTERNAL_UPI_RE.search(c["narration"] or ""):
                 continue
-            if not (
-                _INTERNAL_TRF_HINT_RE.search(d["narration"] or "")
-                and _INTERNAL_TRF_HINT_RE.search(c["narration"] or "")
-            ):
+            if not (_names_own_side(d["narration"]) and _names_own_side(c["narration"])):
                 continue
             if c["credit_paise"] == d["debit_paise"] and _days_between(d["txn_date"], c["txn_date"]) <= 2:
                 used_debits.add(d["id"])

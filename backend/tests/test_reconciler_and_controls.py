@@ -9,6 +9,40 @@ from rwa_audit.engine.reconciler import near_split_hint, reconcile_month
 from rwa_audit.engine.controls import _is_corpus_eligible, run_rwa_controls
 
 
+def _society(db, tmp_path: Path, name: str):
+    soc_id, corp_id, oper_id = seed_society(db, tmp_path)
+    db.execute("UPDATE societies SET name = ? WHERE id = ?", (name, soc_id))
+    db.execute("UPDATE bank_accounts SET account_no = '111122223333' WHERE id = ?", (corp_id,))
+    db.execute("UPDATE bank_accounts SET account_no = '111122224444' WHERE id = ?", (oper_id,))
+    return soc_id, corp_id, oper_id
+
+
+@pytest.mark.parametrize("debit, credit, paired", [
+    ("NEFT/TO LAKEVIEW", "NEFT/FROM LAKEVIEW", 1),  # the society's own name
+    ("NEFT/DR/111122224444", "NEFT/CR/111122223333", 1),  # its own account numbers
+    ("NEFT/PAINTER", "NEFT/RESIDENT", 0),
+    ("NEFT/OWNERS LEDGER", "NEFT/RESIDENT", 0),
+])
+def test_own_transfers_are_recognised_from_this_societys_name_and_accounts(
+    tmp_path: Path, debit: str, credit: str, paired: int
+):
+    db = init_db(tmp_path / "own.db")
+    soc_id, corp_id, oper_id = _society(db, tmp_path, "Lakeview Owners Association")
+    add_bank_txn(db, corp_id, "2026-04-05", "T1", debit, debit_p=5000000)
+    add_bank_txn(db, oper_id, "2026-04-05", "T2", credit, credit_p=5000000)
+    db.commit()
+    assert pair_internal_transfers_and_reversals(db, soc_id, "2026-04")["internal_transfers"] == paired
+
+
+def test_the_societys_own_name_is_not_evidence_that_a_payee_matches(tmp_path: Path):
+    db = init_db(tmp_path / "name.db")
+    soc_id, _, oper_id = _society(db, tmp_path, "Lakeview Residents")
+    add_bank_txn(db, oper_id, "2026-04-05", "T1", "NEFT/LAKEVIEW/SOMEONE", debit_p=9800000)
+    add_expense(db, soc_id, "2026-04-05", 10000000, "Acme", "Lakeview gate repair")
+    db.commit()
+    assert reconcile_month(db, soc_id, "2026-04")["tds_matches"] == 0
+
+
 def test_internal_transfers_and_reversals_are_paired(tmp_path: Path):
     db = init_db(tmp_path / "t1.db")
     soc_id, corp_id, oper_id = seed_society(db, tmp_path)

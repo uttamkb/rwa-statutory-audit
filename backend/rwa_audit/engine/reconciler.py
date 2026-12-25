@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from functools import partial
 from itertools import combinations
 from os.path import commonprefix
 import re
 import sqlite3
 
-from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals
+from rwa_audit.engine.transfers import pair_internal_transfers_and_reversals, society_words
 from rwa_audit.fiscal_year import FiscalYear
 from rwa_audit.money import format_inr
 
@@ -16,7 +17,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
 _STOPWORDS = {
     "upi", "neft", "imps", "mmt", "inf", "inft", "bil", "onl", "payment", "from",
     "bank", "ltd", "hdfc", "icici", "axis", "sbi", "state", "kotak", "paytm", "sent",
-    "using", "transfer", "for", "the", "and", "bill", "society", "sanvi", "sowparnika",
+    "using", "transfer", "for", "the", "and", "bill", "society",
 }
 _CC_BANK_RE = re.compile(
     r"(credit\s*card|i\s*cici\s*bank\s*cred|autodebitcc|cc\s*bill|card\s*payment|pvc|pavc|icici\s*card)",
@@ -62,6 +63,8 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
     statement, Credit Card swipes). Generic photo_*.jpg names are only matched via their OCR'd
     amount + vendor/date evidence, never by guessing.
     """
+    society = conn.execute("SELECT name FROM societies WHERE id = ?", (society_id,)).fetchone()
+    own = society_words(society["name"] if society else "")
     # Every non-transfer expense row of the month that has no bill linked anywhere yet
     matches = conn.execute(
         """
@@ -182,7 +185,7 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
     def _vendor_overlap(v: dict, m: dict) -> bool:
         # Vendor name is the strong signal; description words ("diesel", "maintenance") are weak
         blob = f"{v['file_name']} {v['ocr_vendor']} {v['ocr_raw_text']}"
-        return _has_token_overlap(blob, m["vendor_name"], "")
+        return _has_token_overlap(blob, m["vendor_name"], "", own)
 
     def _date_close(v: dict, m: dict, days: int = 20) -> bool:
         try:
@@ -215,7 +218,7 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
                 ok = _vendor_overlap(v, m) or (unique_amt and _date_close(v, m))
             else:
                 blob = f"{v['file_name']} {v['ocr_raw_text']}"
-                ok = _has_token_overlap(blob, m["vendor_name"], m["description"]) or unique_amt
+                ok = _has_token_overlap(blob, m["vendor_name"], m["description"], own) or unique_amt
             if ok:
                 _assign(m["key"], v["id"])
                 break
@@ -235,7 +238,7 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
     for m in matches:
         if m["key"] in matched_mids:
             continue
-        v_toks_target = _tokens(m["vendor_name"])
+        v_toks_target = _tokens(m["vendor_name"], own)
         if not v_toks_target:
             continue
         candidates = []
@@ -248,7 +251,7 @@ def _auto_match_vouchers(conn: sqlite3.Connection, society_id: int, month_key: s
                 continue
             if v["ocr_amount_paise"] > 0 and v["ocr_amount_paise"] != m["amount_paise"]:
                 continue
-            blob_toks = _tokens(f"{v['file_name']} {v['ocr_raw_text']}")
+            blob_toks = _tokens(f"{v['file_name']} {v['ocr_raw_text']}", own)
             overlap = len(v_toks_target & blob_toks)
             if overlap > 0:
                 candidates.append((overlap, v["id"]))
@@ -266,13 +269,14 @@ def _days_between(d1: str, d2: str) -> int:
     return abs((datetime.strptime(d1, "%Y-%m-%d") - datetime.strptime(d2, "%Y-%m-%d")).days)
 
 
-def _tokens(text: str) -> set[str]:
-    return {t for t in _TOKEN_RE.findall((text or "").lower()) if t not in _STOPWORDS}
+def _tokens(text: str, ignore: frozenset[str] = frozenset()) -> set[str]:
+    return {t for t in _TOKEN_RE.findall((text or "").lower()) if t not in _STOPWORDS and t not in ignore}
 
 
-def _has_token_overlap(narration: str, vendor: str, desc: str) -> bool:
-    n_toks = _tokens(narration)
-    e_toks = _tokens(f"{vendor} {desc}")
+def _has_token_overlap(narration: str, vendor: str, desc: str, ignore: frozenset[str] = frozenset()) -> bool:
+    """``ignore`` holds the society's own name words: they appear on every bill and prove nothing."""
+    n_toks = _tokens(narration, ignore)
+    e_toks = _tokens(f"{vendor} {desc}", ignore)
     if not n_toks or not e_toks:
         return False
     for nt in n_toks:
@@ -388,7 +392,7 @@ def _link_card_items(conn, society_id: int, month_key: str, cc_expenses: list, p
 def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -> dict:
     """Run deterministic reconciliation for a single month_key (YYYY-MM), preserving manual overrides."""
     society = conn.execute(
-        "SELECT financial_year, opening_petty_cash_paise FROM societies WHERE id = ?",
+        "SELECT name, financial_year, opening_petty_cash_paise FROM societies WHERE id = ?",
         (society_id,),
     ).fetchone()
     if not society:
@@ -396,6 +400,7 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
     fiscal_year = FiscalYear.from_label(society["financial_year"])
     if not fiscal_year.contains_month(month_key):
         raise ValueError(f"Month {month_key!r} is outside {society['financial_year']}.")
+    overlaps = partial(_has_token_overlap, ignore=society_words(society["name"]))
 
     # Reset previous non-manual matches & bank classifications for this month
     conn.execute(
@@ -612,7 +617,7 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
             if (
                 b["debit_paise"] == e["amount_paise"]
                 and _days_between(b["txn_date"], e["txn_date"]) <= 3
-                and _has_token_overlap(b["narration"], e["vendor_name"], e["description"])
+                and overlaps(b["narration"], e["vendor_name"], e["description"])
             ):
                 _record_match(b, e, "TIER1_EXACT", note="Exact amount, date <=3d, vendor match")
                 break
@@ -646,14 +651,14 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
         # Prioritize vendor-overlapping rows first so we never combine unrelated expenses
         vendor_exps = [
             e for e in window_exps
-            if _has_token_overlap(b["narration"], e["vendor_name"], e["description"])
+            if overlaps(b["narration"], e["vendor_name"], e["description"])
         ]
         pool = vendor_exps if len(vendor_exps) >= 2 else window_exps[:12]
         found_combo = None
         for r_len in range(2, min(7, len(pool) + 1)):
             for combo in combinations(pool, r_len):
                 if sum(e["amount_paise"] for e in combo) == b["debit_paise"]:
-                    if any(_has_token_overlap(b["narration"], e["vendor_name"], e["description"]) for e in combo):
+                    if any(overlaps(b["narration"], e["vendor_name"], e["description"]) for e in combo):
                         found_combo = combo
                         break
             if found_combo:
@@ -696,7 +701,7 @@ def reconcile_month(conn: sqlite3.Connection, society_id: int, month_key: str) -
                 continue
             if _days_between(b["txn_date"], e["txn_date"]) > 7:
                 continue
-            if not _has_token_overlap(b["narration"], e["vendor_name"], e["description"]):
+            if not overlaps(b["narration"], e["vendor_name"], e["description"]):
                 continue
             for rate in _TDS_RATES:
                 expected_tds = round(e["amount_paise"] * rate / 100)

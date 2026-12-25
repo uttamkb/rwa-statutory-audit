@@ -420,7 +420,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
             <HelpTip
               align="left"
               label="Choose between folder scan or 3-step file picker"
-              text="Use 'Scan One Society Folder' if your bank PDFs, Excel tracker, and All Bills folder live inside one folder (e.g. Sanvi_FY26_27). Use 'Pick Files Directly' if they are in different places."
+              text="Use 'Scan One Society Folder' if your bank PDFs, Excel tracker, and All Bills folder live inside one folder (e.g. Society_FY26_27). Use 'Pick Files Directly' if they are in different places."
             />
           </h2>
           <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-xs">
