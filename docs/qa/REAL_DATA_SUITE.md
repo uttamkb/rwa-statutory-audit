@@ -62,8 +62,7 @@ from the Excel register:
 | SAN-COV-010/011 | Full-year pack and AGM insights agree with the month list and the register |
 | SAN-COV-013/014 | Drive backup stays offline until configured; source unchanged |
 
-Cases tagged `[DEF-…]` assert the correct behaviour for an open defect and use `test.fail`. They
-pass while the defect exists and turn red once it is fixed; remove the marker then.
+Cases tagged `[DEF-…]` are regressions for defects this suite found.
 
 `months.spec.ts` (SAN-MON) reviews every other FY month: per-account tie-out, unrecorded debits,
 unmatched register, and audit controls, against values in the expected-state file.
@@ -77,16 +76,19 @@ unmatched register, and audit controls, against values in the expected-state fil
 - Income re-categorisation.
 - Pack, report and AGM downloads, and the Open Output Folder button.
 
-## Known-defect suite (synthetic data)
+## Desktop defect regressions (synthetic data)
 
 ```bash
 npm --prefix frontend run test:defects
 ```
 
-`e2e-defects/electron-known-defects.spec.ts` reproduces open desktop defects on generated data
+`e2e-defects/electron-known-defects.spec.ts` checks fixed desktop defects on generated data
 in the Electron app: crash recovery, a second instance, a force-quit orphan engine, navigation
-and local-API hardening, input validation and error messages. Every case is a `test.fail`. It is
+and local-API hardening, input validation and error messages. It is
 kept out of `test:e2e` and `test:desktop` so CI scope is unchanged.
+
+`test:desktop` prefers a packaged app left in `desktop/dist`. Rebuild or remove it after code
+changes, or point `RWA_QA_PACKAGED_APP` at a fresh `--dir` build.
 
 Both suites accept `RWA_QA_PACKAGED_APP` to run against a packaged build:
 

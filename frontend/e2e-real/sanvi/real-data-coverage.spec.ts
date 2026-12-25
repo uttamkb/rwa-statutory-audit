@@ -175,7 +175,6 @@ test("SAN-COV-008 resolve an unrecorded bank debit with an audit note, then undo
 });
 
 test("SAN-COV-009 Reconcile All pairs month-end payments that cleared in the next month [DEF-SAN-007]", async () => {
-  test.fail(true, "DEF-SAN-007: cross-month timing pairs are only made during Stitch & Export");
   await openMonth(page, monthLabel(`${FY_START}-04`));
   await page.getByRole("button", { name: "Reconcile All" }).click();
   await waitIdle(page);
@@ -229,7 +228,6 @@ test("SAN-COV-011 AGM insights spend equals the register total", async () => {
 });
 
 test("SAN-COV-012 re-opening the folder with a different FY does not silently re-scope the saved audit [DEF-SAN-005]", async () => {
-  test.fail(true, "DEF-SAN-005: the Financial Year dropdown silently overwrites the saved audit's FY");
   test.setTimeout(900_000);
   await page.getByRole("button", { name: "1. Workspace" }).click();
   await page.getByLabel("Local Workspace Folder Path").fill(ws);

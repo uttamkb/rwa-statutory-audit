@@ -1,6 +1,5 @@
 /**
- * QA-SYN: open defects from desktop QA, reproduced on synthetic data in the real Electron app.
- * Every case asserts the correct behaviour and is marked `test.fail` while the defect is open.
+ * QA-SYN: defects found in desktop QA, kept as regressions on synthetic data in the real Electron app.
  * Run: npm --prefix frontend run test:defects
  */
 import { test, expect, type Page } from "@playwright/test";
@@ -83,14 +82,12 @@ function childProcesses(rootPid: number): { pid: number; cmd: string }[] {
 const engines = () => childProcesses(desk.app.process().pid!).filter((p) => /rwa-audit-backend|rwa_audit\.api\.entry/.test(p.cmd));
 
 test("QA-SYN-02 the Approval Control 'Go to' button shows the flagged payment", async () => {
-  test.fail(true, "QA-SYN-02: it opens the Unmatched tab even when the flagged row is matched");
   await page.getByRole("tab", { name: /Audit Controls/ }).click();
   await page.getByRole("button", { name: /^Go to \w+ tab$/ }).first().click();
   await expect(page.getByRole("table").first()).toContainText("Big Vendor", { timeout: 3_000 });
 });
 
 test("QA-SYN-05 a negative petty-cash closing balance raises an audit finding", async () => {
-  test.fail(true, "QA-SYN-05: closing imprest goes negative silently");
   await page.getByRole("tab", { name: /Credit Card, Cash & TDS/ }).click();
   await expect(page.locator("main")).toContainText(/Closing Imprest\s*-₹1,234\.56/);
   await page.getByRole("tab", { name: /Audit Controls/ }).click();
@@ -98,7 +95,6 @@ test("QA-SYN-05 a negative petty-cash closing balance raises an audit finding", 
 });
 
 test("QA-SYN-10 an amount written as 1e9 is not accepted as ₹100 crore", async () => {
-  test.fail(true, "QA-SYN-10: scientific notation is parsed as a number");
   await page.getByRole("button", { name: "2. Log Expense" }).click();
   await page.getByLabel("Expense Date *").fill("2026-06-10");
   await page.getByLabel("Amount (₹) *").fill("1e9");
@@ -109,7 +105,6 @@ test("QA-SYN-10 an amount written as 1e9 is not accepted as ₹100 crore", async
 });
 
 test("QA-SYN-03a an absurdly large amount gets a readable error, not 'Internal Server Error'", async () => {
-  test.fail(true, "QA-SYN-03: the engine returns HTTP 500");
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await page.getByLabel("Expense Date *").fill("2026-06-11");
   await page.getByLabel("Amount (₹) *").fill("999999999999999999");
@@ -122,7 +117,6 @@ test("QA-SYN-03a an absurdly large amount gets a readable error, not 'Internal S
 });
 
 test("QA-SYN-03b an export that cannot be written explains why", async () => {
-  test.fail(true, "QA-SYN-03: the UI shows only 'Internal Server Error'");
   const blocker = path.join(ws, "audit_output", "consolidated", "Statutory_Audit_Pack_FY_2026-27.xlsx");
   fs.mkdirSync(blocker, { recursive: true });
   try {
@@ -149,13 +143,11 @@ test("QA-SYN-08 navigation to a look-alike address (engine-url@other-host) is bl
 });
 
 test("QA-SYN-07a the local engine rejects requests with a foreign Host header", async () => {
-  test.fail(true, "QA-SYN-07: no Host header check (DNS-rebinding exposure)");
   const res = await raw({ path: "/workspaces", method: "GET", headers: { Host: "attacker.example" } });
   expect(res.status).toBeGreaterThanOrEqual(400);
 });
 
 test("QA-SYN-07b the local engine rejects a cross-site form POST", async () => {
-  test.fail(true, "QA-SYN-07: a simple multipart POST from another origin is processed");
   const id = (await desk.api("/workspaces")).workspaces[0].id;
   const form = [
     "--x", 'Content-Disposition: form-data; name="txn_date"', "", "2026-06-01",

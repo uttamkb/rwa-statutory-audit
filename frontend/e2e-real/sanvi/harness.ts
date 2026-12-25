@@ -220,7 +220,7 @@ export async function selectExpense(page: Page, row: number) {
   await entry.scrollIntoViewIfNeeded();
   const button = entry.getByRole("button", { name: /^(Attach Bill|View \/ Change Bill|Selected)$/ }).first();
   if ((await button.textContent())?.trim() === "Selected") {
-    // Re-select from scratch: the viewer can keep stale link state for the selected row (DEF-SAN-004).
+    // Click another payment first so the viewer re-focuses on this one
     await page.getByRole("button", { name: /^(Attach Bill|View \/ Change Bill)$/ }).first().click();
   }
   await button.click();

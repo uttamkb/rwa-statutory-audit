@@ -78,7 +78,6 @@ for (const [monthKey, m] of Object.entries(MONTHS)) {
 }
 
 test("SAN-MON-FUND routine maintenance paid from the Corpus account is a Fund Separation finding [DEF-SAN-009]", async () => {
-  test.fail(true, "DEF-SAN-009: any narration or category containing 'lift' is treated as capital spending");
   const exp = X.fundSeparationExpected;
   await openMonth(page, monthLabel(exp.month));
   await openTab(page, /Audit Controls/);

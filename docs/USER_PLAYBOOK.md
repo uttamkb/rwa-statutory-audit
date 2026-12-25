@@ -47,7 +47,7 @@ After import, check the result:
 - New PDF passwords stay in memory only for the current app session; you must enter them again after restarting. The receipt inspector can also prompt for a password to preview a PDF locally.
 - Older versions may have stored PDF passwords in plaintext. If the workbench reports saved passwords, you can explicitly remove the records for that audit. New Drive database backups omit them, but older local databases and backups may still contain them; removing records does not securely erase those copies.
 - Click **Open Monthly Audit Workbench** to continue. Later, choose **Resume Audit** under **Resume Recent Society Audit**.
-- Re-opening a folder keeps its saved society name, opening cash, and approval limit unless you type new values.
+- Re-opening a folder keeps its saved society name, opening cash, and approval limit unless you type new values. If you pick a different financial year, the app asks before changing the saved audit.
 
 ## 3. Use **3. Monthly Audit** to review a month
 
@@ -65,11 +65,13 @@ For example, the January screenshot shows **1 control**. Open **Audit Controls**
 
 ### The five month tabs
 
-- **Unrecorded Bank Debits:** A bank debit has no matching tracker entry. Click **Resolve** to link an existing register row, mark a non-expense/internal transfer, or acknowledge the item for Treasurer entry. Add the requested audit note before saving.
+- **Unrecorded Bank Debits:** A bank debit has no matching tracker entry. Click **Resolve** to link an existing register row, mark a non-expense/internal transfer, or acknowledge the item for Treasurer entry. Add the requested audit note before saving. A **Possible split payment** line lists same-payee rows that almost add up to the debit; nothing is linked until you check it. Linking a row of a different amount needs a second **Save Override**.
 - **Unmatched Register:** A tracker entry has no matching bank debit in this month. Cash or credit-card expenses and month-end timing can explain some entries; review them rather than assuming they are errors.
 - **Matched & Vouching:** The bank debit has been matched to a tracker entry. Receipt review is separate: **Suggested · Needs review** is an automatic link, **Verified** means a person confirmed that expense and receipt, and an unlinked expense still needs a receipt.
 - **Credit Card, Cash & TDS:** Review the card-payment/swipe, petty-cash, and TDS summaries.
-- **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, missing receipts, or a **Shared Bill** whose total is unknown or smaller than the payments linked to it.
+- **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, a negative petty-cash balance, missing receipts, or a **Shared Bill** whose total is unknown or smaller than the payments linked to it.
+
+Payments that clear the bank in the following month (within 7 days) are paired automatically.
 
 Select a month, then click **Refresh & Reconcile [Month Year]** after adding or changing source files in the workspace folder. This re-imports detected files, then reconciles only the selected month; select the next month and repeat. **Reconcile Imported Data** reruns the selected month without re-importing files. If you use **Pick Files Directly**, refresh those sources from Workspace before using the month action. **Reconcile All** at the top of the month list reruns every month against the data already imported. Saved auditor overrides and bill links are preserved.
 

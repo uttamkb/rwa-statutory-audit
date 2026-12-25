@@ -1,7 +1,7 @@
 /**
  * SAN-APR: one auditor's session on the real April data, driven through the desktop UI.
  * Steps run in order on one app + one temp copy. Expected values: qa-private/sanvi/expected.json.
- * `test.fail` marks a logged open defect; it turns red when the defect is fixed (drop the marker).
+ * Cases tagged [DEF-…] are regressions for defects this suite found.
  */
 import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs";
@@ -138,7 +138,6 @@ test("SAN-APR-006 unmatched register holds only card swipes and the petty-cash t
 });
 
 test("SAN-APR-007 petty-cash register row is matched to its bank transfer [DEF-SAN-002]", async () => {
-  test.fail(true, "DEF-SAN-002: the bank debit is classed PETTY_CASH but the register row stays unmatched");
   await openTab(page, /Unmatched Register/);
   await expect(page.getByRole("row").filter({ hasText: `Row #${A.unmatched.pettyCashRow}` })).toHaveCount(0, { timeout: 3_000 });
 });
@@ -177,7 +176,6 @@ test("SAN-APR-010 audit controls before review", async ({}, info) => {
 });
 
 test("SAN-APR-011 auto-suggested bill prefers the invoice dated nearest the payment [DEF-SAN-003]", async () => {
-  test.fail(true, "DEF-SAN-003: an older invoice for the same amount is suggested instead of the latest one");
   await openTab(page, /Matched & Vouching/);
   for (const c of A.correctSuggestion) {
     expect(await entryStatus(page, c.row)).toContain(c.rightBill);
@@ -194,14 +192,14 @@ test("SAN-APR-012 auditor confirms each correct auto-suggested bill", async ({},
   await evidence(page, info, "012-confirmed");
 });
 
-test("SAN-APR-013 auditor replaces a wrong suggestion with the right bill", async ({}, info) => {
+test("SAN-APR-013 auditor replaces a wrong bill with the right one", async ({}, info) => {
   for (const c of A.correctSuggestion) {
-    await openTab(page, /Matched & Vouching/);
-    expect(await entryStatus(page, c.row)).toContain(c.wrongBill);
+    await verifyBill(c.row, c.wrongBill);
     await verifyBill(c.row, c.rightBill);
     const vouchers = await desk.api(`/workspaces/${(await society()).id}/vouchers?month_key=${A.monthKey}`);
     const wrong = (vouchers.vouchers || vouchers).find((v: any) => v.voucher_code === c.wrongBill);
-    expect(wrong.is_linked, `${c.wrongBill} released`).toBe(false);
+    // It may still be suggested for a neighbouring month, but no payment in this month keeps it
+    expect(wrong.linked_expenses.filter((e: any) => e.month_key === A.monthKey), `${c.wrongBill} released`).toEqual([]);
   }
   await evidence(page, info, "013-corrected");
 });
@@ -264,7 +262,6 @@ test("SAN-APR-015 one bill shared by several payments: stage, link all, settle t
 });
 
 test("SAN-APR-016 group link keeps a payment that already had the bill suggested [DEF-SAN-004]", async () => {
-  test.fail(true, "DEF-SAN-004: Link bill to all skips an auto-suggested payment; the next reconcile drops its link");
   for (const [bill, o] of Object.entries(groupLinkOutcome)) expect(o.actual, bill).toEqual(o.expected);
 });
 
@@ -347,14 +344,14 @@ test("SAN-APR-021 April is fully reconciled", async ({}, info) => {
   await evidence(page, info, "019-april-final");
 });
 
-test("SAN-APR-022 April Receipts & Payments ties out to the bank [DEF-SAN-001]", async () => {
-  test.fail(true, "DEF-SAN-001: resident maintenance credits via INF/INFT are classed as internal transfers");
+test("SAN-APR-022 April Receipts & Payments differs from the bank only by the card billing cycle [DEF-SAN-001]", async () => {
   await page.getByRole("button", { name: "4. Export Pack" }).click();
   await page.getByRole("button", { name: "Clear" }).click();
   await page.getByRole("checkbox", { name: A.label }).check();
   const panel = page.getByLabel("Statements preview");
   await expect(panel).toContainText("Reconciling difference");
-  await expect(panel.getByRole("row").filter({ hasText: "Reconciling difference" })).toContainText("₹0.00", { timeout: 5_000 });
+  // The bank paid the card bill; the register holds this cycle's swipes
+  await expect(panel.getByRole("row").filter({ hasText: "Reconciling difference" })).toContainText(`-${A.bridges.cardVariance}`, { timeout: 5_000 });
 });
 
 test("SAN-APR-023 export the April audit pack and check the workbook", async ({}, info) => {

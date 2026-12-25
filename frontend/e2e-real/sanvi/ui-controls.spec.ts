@@ -175,7 +175,6 @@ test("SAN-UI-006 table search, missing-receipt filter and sorting on the matched
 });
 
 test("SAN-UI-007 the split-payment row shows the bank amount, and the ledger total and sort agree with it [DEF-SAN-011]", async () => {
-  test.fail(true, "DEF-SAN-011: the grouped split row shows its first register entry, not the bank payment");
   const table = page.getByRole("table").first();
   await expect(page.getByText(/^Total: /).first()).toHaveText(`Total: ${A.bankDebits.total}`, { timeout: 3_000 });
   const split = table.getByRole("row").filter({ hasText: /One bank payment covering/ });
@@ -265,7 +264,6 @@ test("SAN-UI-011 April pack, report and AGM files open and download from the des
 });
 
 test("SAN-UI-012 matching a bank debit to a register row of a different amount is warned or refused [DEF-SAN-010]", async () => {
-  test.fail(true, "DEF-SAN-010: Match to Register Entry accepts any amount without a warning");
   const months = (await desk.api(`/workspaces/${(await society()).id}/months`)).months;
   const target = months.find((m: any) => m.unrecorded_count > 0);
   await openMonth(page, monthLabel(target.month_key));

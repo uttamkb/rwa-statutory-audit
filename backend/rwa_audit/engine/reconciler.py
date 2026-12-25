@@ -285,7 +285,7 @@ def _has_token_overlap(narration: str, vendor: str, desc: str) -> bool:
 def _names_payee(narration: str, vendor: str) -> bool:
     if _has_token_overlap(narration, vendor, ""):
         return True
-    # Banks often squash and truncate the payee: "sksecurities" for "SK SECURITY SERVICES"
+    # Banks often squash and truncate the payee: "abwatcheries" for "AB WATCHERY SERVICES"
     squashed = _norm_inv(vendor)
     return any(len(commonprefix([part, squashed])) >= 8 for part in re.findall(r"[a-z]+", narration.lower()))
 
