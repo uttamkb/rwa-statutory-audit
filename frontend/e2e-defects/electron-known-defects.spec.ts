@@ -137,7 +137,6 @@ test("QA-SYN-03b an export that cannot be written explains why", async () => {
 });
 
 test("QA-SYN-08 navigation to a look-alike address (engine-url@other-host) is blocked", async () => {
-  test.fail(true, "QA-SYN-08: the will-navigate guard only checks the URL prefix");
   await desk.app.evaluate(({ BrowserWindow }) => {
     (global as any).nav = [];
     BrowserWindow.getAllWindows()[0].webContents.on("will-navigate", (e, url) => (global as any).nav.push([url, e.defaultPrevented]));
@@ -173,7 +172,6 @@ test("QA-SYN-07b the local engine rejects a cross-site form POST", async () => {
 });
 
 test("QA-SYN-06 a second app instance cannot open the same audit database", async () => {
-  test.fail(true, "QA-SYN-06: no single-instance lock");
   const exe = desk.app.process().spawnfile;
   const args = desk.app.process().spawnargs.slice(1).filter((a) => !a.startsWith("--remote-debugging") && !a.startsWith("--inspect"));
   const env = { ...process.env };
@@ -193,22 +191,20 @@ test("QA-SYN-06 a second app instance cannot open the same audit database", asyn
 });
 
 test("QA-SYN-01 if the engine dies, the app restarts it or says so clearly", async () => {
-  test.fail(true, "QA-SYN-01: the UI shows 'Failed to fetch' and empty data");
   const victims = engines();
   test.info().annotations.push({ type: "engines", description: victims.map((p) => `${p.pid} ${p.cmd.slice(0, 80)}`).join(" | ") });
-  if (victims.length === 0) { test.fail(false); throw new Error("Setup: engine process not found under the app"); }
+  if (victims.length === 0) throw new Error("Setup: engine process not found under the app");
   for (const p of victims.reverse()) process.kill(p.pid, "SIGKILL");
   await page.waitForTimeout(1_500);
   await page.getByRole("button", { name: "3. Monthly Audit" }).click();
   await page.waitForTimeout(3_000);
   const healthy = (await raw({ path: "/health", method: "GET" })).status === 200;
   const text = await page.locator("body").innerText();
-  const explained = /engine (has )?stopped|engine is not running|not responding|restart the app/i.test(text) && !/Failed to fetch/.test(text);
-  expect(healthy || explained, text.slice(0, 300)).toBe(true);
+  expect(healthy, "engine restarted").toBe(true);
+  expect(text).not.toContain("Failed to fetch");
 });
 
 test("QA-SYN-09 force-quitting the app does not leave the engine running", async () => {
-  test.fail(true, "QA-SYN-09: the engine survives SIGKILL of the Electron main process");
   await closeDesktop(desk);
   desk = await launchDesktop(userData);
   page = desk.page;

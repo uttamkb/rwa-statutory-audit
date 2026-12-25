@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+import signal
 import socket
 import sys
+import threading
 
 import uvicorn
 
@@ -21,11 +24,20 @@ def _find_free_port(preferred: int = 0) -> int:
         return int(s.getsockname()[1])
 
 
+def _stop_when_parent_is_gone() -> None:
+    """The app holds the other end of stdin, so EOF means it quit, crashed or was killed."""
+    sys.stdin.buffer.read()
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
 def main():
     parser = argparse.ArgumentParser(description="RWA Statutory Audit Local Sidecar")
     parser.add_argument("--port", type=int, default=0, help="Port to bind (0 = ephemeral free port)")
     parser.add_argument("--data-dir", type=str, default="", help="App data directory for SQLite DB")
     parser.add_argument("--static-dir", type=str, default="", help="Optional built frontend dist directory")
+    parser.add_argument(
+        "--exit-with-parent", action="store_true", help="Stop when the launching app closes the stdin pipe"
+    )
     args = parser.parse_args()
 
     port = _find_free_port(args.port)
@@ -35,6 +47,8 @@ def main():
 
     # Signal Electron main process immediately with chosen port
     print(f"READY:{port}", flush=True)
+    if args.exit_with_parent:
+        threading.Thread(target=_stop_when_parent_is_gone, daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

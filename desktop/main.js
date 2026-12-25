@@ -7,6 +7,8 @@ const path = require("path");
 let sidecarProc = null;
 let splashWin = null;
 let apiBaseUrl = "http://127.0.0.1:8000";
+let engineRestarts = 0;
+const MAX_ENGINE_RESTARTS = 3;
 
 function createSplashWindow() {
   splashWin = new BrowserWindow({
@@ -39,10 +41,11 @@ function getStaticDir() {
   return "";
 }
 
-function getSidecarCommand() {
+function getSidecarCommand(port) {
   const exeName = process.platform === "win32" ? "rwa-audit-backend.exe" : "rwa-audit-backend";
   const staticDir = getStaticDir();
-  const baseArgs = ["--port", "0", "--data-dir", app.getPath("userData")];
+  // --exit-with-parent: the engine stops when this process, and so its stdin pipe, goes away
+  const baseArgs = ["--port", String(port), "--data-dir", app.getPath("userData"), "--exit-with-parent"];
   if (staticDir) baseArgs.push("--static-dir", staticDir);
 
   const packagedBin = path.join(process.resourcesPath || "", "backend", exeName);
@@ -90,10 +93,12 @@ function waitForHealth(url, timeoutMs = 15000) {
   });
 }
 
-function startSidecar() {
+function startSidecar(port = 0) {
   return new Promise((resolve, reject) => {
-    const { cmd, args } = getSidecarCommand();
-    sidecarProc = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const { cmd, args } = getSidecarCommand(port);
+    const proc = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"] });
+    sidecarProc = proc;
+    proc.stdin.on("error", () => {});
     let resolved = false;
 
     sidecarProc.stdout.on("data", async (chunk) => {
@@ -121,8 +126,24 @@ function startSidecar() {
 
     sidecarProc.on("exit", (code) => {
       if (!resolved) reject(new Error(`Audit engine exited early with code ${code}`));
+      // stopSidecar() clears sidecarProc first, so this is only true for an unexpected death
+      else if (proc === sidecarProc) restartSidecar();
     });
   });
+}
+
+async function restartSidecar() {
+  sidecarProc = null;
+  try {
+    if (engineRestarts >= MAX_ENGINE_RESTARTS) throw new Error("It stopped repeatedly.");
+    engineRestarts += 1;
+    // Same port, so the loaded page keeps its origin
+    await startSidecar(Number(new URL(apiBaseUrl).port));
+    for (const win of BrowserWindow.getAllWindows()) win.reload();
+  } catch (err) {
+    dialog.showErrorBox("The audit engine stopped", `${err.message} Quit and reopen the app.`);
+    app.quit();
+  }
 }
 
 function stopSidecar() {
@@ -150,7 +171,7 @@ function createWindow() {
 
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(apiBaseUrl)) event.preventDefault();
+    if (new URL(url).origin !== new URL(apiBaseUrl).origin) event.preventDefault();
   });
 
   // Load UI same-origin from local FastAPI sidecar (avoids file:// Origin: null CORS issues)
@@ -182,7 +203,7 @@ ipcMain.handle("open-path", async (_event, targetPath) => {
   if (targetPath) await shell.openPath(targetPath);
 });
 
-app.whenReady().then(async () => {
+async function launch() {
   createSplashWindow();
   try {
     await startSidecar();
@@ -199,7 +220,20 @@ app.whenReady().then(async () => {
     dialog.showErrorBox("Failed to start RWA Statutory Audit Engine", String(err));
     app.quit();
   }
-});
+}
+
+// Two engines must never write the same audit database
+if (app.requestSingleInstanceLock()) {
+  app.on("second-instance", () => {
+    const [win] = BrowserWindow.getAllWindows();
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.whenReady().then(launch);
+} else {
+  app.quit();
+}
 
 app.on("before-quit", stopSidecar);
 app.on("window-all-closed", () => {

@@ -1,4 +1,6 @@
+import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,6 +31,20 @@ def test_hardened_app_rejects_foreign_hosts_and_cross_site_writes(tmp_path: Path
     assert post({"Origin": "null"}) == 403
     assert post({"Origin": "http://127.0.0.1:5173"}) == 404
     assert post({}) == 404
+
+
+def test_engine_started_by_the_app_exits_when_its_pipe_closes(tmp_path: Path):
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    engine = subprocess.Popen(
+        [sys.executable, "-m", "rwa_audit.api.entry", "--exit-with-parent", "--data-dir", str(tmp_path)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True,
+    )
+    try:
+        assert engine.stdout.readline().startswith("READY:")
+        engine.stdin.close()
+        engine.wait(timeout=15)
+    finally:
+        engine.kill()
 
 
 def test_find_free_port_returns_preferred_when_given():
