@@ -100,6 +100,10 @@ jobs:
           npm --prefix desktop run ${{ matrix.dist_cmd }} -- --${{ matrix.arch }} --publish never \
             '--config.artifactName=RWA-Statutory-Audit-${{ matrix.platform }}-${{ matrix.arch }}.${ext}'
 
+      - name: Verify macOS app signature
+        if: github.event_name != 'pull_request' && matrix.platform == 'macos'
+        run: codesign --verify --deep --strict --verbose=2 desktop/dist/mac*/"RWA Statutory Audit.app"
+
       - name: Upload installer artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4

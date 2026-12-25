@@ -56,6 +56,8 @@ def verify_dmg(dmg_path: Path, repo_root: Path) -> None:
         with tempfile.TemporaryDirectory(prefix="rwa-dmg-verify-") as tmp:
             app_copy = Path(tmp) / "RWA Statutory Audit.app"
             shutil.copytree(app_src, app_copy, symlinks=True)
+            # An invalid seal makes macOS call a downloaded app "damaged"
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_copy)], check=True)
             exe = app_copy / "Contents" / "MacOS" / "RWA Statutory Audit"
             if not exe.is_file():
                 raise RuntimeError(f"Packaged macOS executable missing at {exe}")
