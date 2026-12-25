@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AuditApiClient, formatInrFromPaise } from "../api/client";
+import { ApiError, AuditApiClient, formatInrFromPaise } from "../api/client";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -60,6 +60,8 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
   const [pdfPasswords, setPdfPasswords] = useState<Record<string, string>>({});
   const [showPdfUnlock, setShowPdfUnlock] = useState(false);
   const [passwordRetryError, setPasswordRetryError] = useState("");
+  // Saved year of a workspace the user asked to open under a different year
+  const [fyConflict, setFyConflict] = useState<{ saved: string; message: string } | null>(null);
   const [csvMaps, setCsvMaps] = useState<Record<string, Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState("");
@@ -118,8 +120,10 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
     if (files.length > 0) setTrackerPath(files[0]);
   }
 
-  async function runOneClickSetup() {
+  async function runOneClickSetup(options: { financialYear?: string; confirmFyChange?: boolean } = {}) {
+    const year = options.financialYear ?? fy;
     setError("");
+    setFyConflict(null);
     setPasswordRetryError("");
     setImportRes(null);
     setDetected(null);
@@ -141,7 +145,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
       const opened = await api.openWorkspace({
         workspace_dir: activeWsDir,
         society_name: societyName.trim() || undefined,
-        financial_year: fy,
+        financial_year: year,
         opening_petty_cash_inr: cashInput === null ? undefined : Number(cashInput) || 0,
         approval_threshold_inr:
           limitInput === null
@@ -150,6 +154,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
               ? 25000
               : Math.max(0, Number(limitInput)),
         from_source_files: setupMode === "slots",
+        confirm_financial_year_change: options.confirmFyChange,
       });
       // In 3-step mode, picked files take precedence over what a folder scan found.
       const found = opened.detected_files;
@@ -212,7 +217,11 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
 
       api.listWorkspaces().then((r) => setRecentWorkspaces(r.workspaces || [])).catch(() => {});
     } catch (err: any) {
-      setError(err.message || "Setup failed. Check that your folder or file paths are valid.");
+      if (err instanceof ApiError && err.detail?.code === "financial_year_change") {
+        setFyConflict({ saved: err.detail.saved_financial_year, message: err.message });
+      } else {
+        setError(err.message || "Setup failed. Check that your folder or file paths are valid.");
+      }
     } finally {
       setPdfPasswords({});
       setBusy(false);
@@ -459,7 +468,10 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
             <select
               id="financial-year"
               value={fy}
-              onChange={(e) => setFy(e.target.value)}
+              onChange={(e) => {
+                setFy(e.target.value);
+                setFyConflict(null);
+              }}
               className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               {FY_OPTIONS.map((o) => (
@@ -681,9 +693,34 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
           </div>
         )}
 
+        {fyConflict && (
+          <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
+            <p className="font-medium">{fyConflict.message}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setFy(fyConflict.saved);
+                  void runOneClickSetup({ financialYear: fyConflict.saved });
+                }}
+                className="rounded-md bg-blue-700 px-3 py-1.5 font-semibold text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                Keep {fyConflict.saved}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runOneClickSetup({ confirmFyChange: true })}
+                className="rounded-md border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                Change to {fy}
+              </button>
+            </div>
+          </div>
+        )}
+
         <button
           type="button"
-          onClick={runOneClickSetup}
+          onClick={() => void runOneClickSetup()}
           disabled={busy || !canRun}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
         >

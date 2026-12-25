@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { AuditApiClient } from "../src/api/client";
+import { ApiError, AuditApiClient } from "../src/api/client";
 import { WorkspaceHome } from "../src/pages/WorkspaceHome";
 
 afterEach(() => {
@@ -98,5 +98,30 @@ describe("WorkspaceHome saved settings", () => {
       expect(screen.getByText(/Imported Sources:/).textContent).toContain("1 Bank PDF(s) · 1 Expense Tracker(s)")
     );
     expect(open.mock.calls[0][0].from_source_files).toBe(true);
+  });
+});
+
+describe("WorkspaceHome financial year change", () => {
+  it("asks before changing a saved audit's year and resends only when confirmed", async () => {
+    const { open } = setup({ bank_pdfs: ["/synthetic/ws/a.pdf"], trackers: [] });
+    open.mockRejectedValueOnce(
+      new ApiError("This folder is saved as FY 2026-27.", 409, {
+        code: "financial_year_change",
+        saved_financial_year: "FY 2026-27",
+      })
+    );
+    await screen.findByRole("button", { name: "Re-Scan / Add Month" });
+    fireEvent.change(screen.getByLabelText("Local Workspace Folder Path"), { target: { value: "/synthetic/ws" } });
+    fireEvent.change(screen.getByLabelText("Financial Year"), { target: { value: "FY 2025-26" } });
+    run();
+
+    expect(await screen.findByRole("button", { name: "Keep FY 2026-27" })).toBeTruthy();
+    expect(open).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Change to FY 2025-26" }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(open.mock.calls[1][0]).toMatchObject({
+      financial_year: "FY 2025-26",
+      confirm_financial_year_change: true,
+    });
   });
 });

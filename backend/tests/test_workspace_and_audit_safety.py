@@ -47,6 +47,23 @@ def test_reopening_a_workspace_keeps_settings_that_were_not_sent(tmp_path: Path)
     )
 
 
+def test_reopening_with_another_year_needs_confirmation(tmp_path: Path):
+    client, _ = _workspace(tmp_path)
+    ws_dir = tmp_path / "ws"
+    other = {"workspace_dir": str(ws_dir), "financial_year": "FY 2025-26"}
+
+    refused = client.post("/workspaces/open", json=other)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["saved_financial_year"] == "FY 2026-27"
+    assert client.get("/workspaces").json()["workspaces"][0]["financial_year"] == "FY 2026-27"
+    assert not (ws_dir / "All Bills" / "April 2025").exists()
+
+    assert client.post("/workspaces/open", json={**other, "financial_year": "2026-27"}).status_code == 200
+    confirmed = client.post("/workspaces/open", json={**other, "confirm_financial_year_change": True})
+    assert confirmed.status_code == 200
+    assert confirmed.json()["society"]["financial_year"] == "FY 2025-26"
+
+
 def test_exported_workbooks_keep_input_text_as_text(tmp_path: Path):
     client, soc_id = _workspace(tmp_path)
     response = client.post(

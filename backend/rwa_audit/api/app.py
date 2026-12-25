@@ -75,6 +75,8 @@ class WorkspaceOpenRequest(BaseModel):
     approval_threshold_inr: float | None = None
     # True when workspace_dir was inferred from individually picked source files.
     from_source_files: bool = False
+    # Set once the user has agreed to re-scope a saved audit to another year.
+    confirm_financial_year_change: bool = False
 
 
 class ImportRequest(BaseModel):
@@ -680,6 +682,24 @@ def create_app(
 
             if req.from_source_files and not _saved_workspace(ws_dir):
                 ws_dir = _workspace_root(ws_dir)
+            existing = _saved_workspace(ws_dir)
+            if existing and not req.confirm_financial_year_change:
+                try:
+                    saved_start = FiscalYear.from_label(existing["financial_year"]).start_year
+                except ValueError:
+                    saved_start = None
+                if saved_start is not None and saved_start != fiscal_year.start_year:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "financial_year_change",
+                            "saved_financial_year": existing["financial_year"],
+                            "message": (
+                                f"This folder is saved as {existing['financial_year']}. Changing it to "
+                                f"{req.financial_year} re-scopes the whole audit."
+                            ),
+                        },
+                    )
             created_folders = _ensure_workspace_folders(ws_dir, fiscal_year)
 
             saved = _saved_workspace(ws_dir)

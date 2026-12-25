@@ -187,10 +187,26 @@ export function isNonExpenseMatchTier(tier: string, status: string): boolean {
   );
 }
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly detail?: any) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+function parseErrorDetail(raw: string): any {
+  try {
+    return JSON.parse(raw)?.detail;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseErrorMessage(raw: string, status: number): string {
   try {
     const parsed = JSON.parse(raw);
     if (typeof parsed?.detail === "string") return parsed.detail;
+    if (typeof parsed?.detail?.message === "string") return parsed.detail.message;
   } catch {
     // plain text
   }
@@ -252,7 +268,7 @@ export class AuditApiClient {
     });
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(parseErrorMessage(text, res.status));
+      throw new ApiError(parseErrorMessage(text, res.status), res.status, parseErrorDetail(text));
     }
     return res.json() as Promise<T>;
   }
@@ -280,6 +296,7 @@ export class AuditApiClient {
     opening_petty_cash_inr?: number;
     approval_threshold_inr?: number;
     from_source_files?: boolean;
+    confirm_financial_year_change?: boolean;
   }) {
     return this.request<{
       society_id: number;
