@@ -12,6 +12,21 @@ from rwa_audit.expenses.logger import (
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
 
 
+@pytest.mark.parametrize("amount", ["1e9", "999999999999999999", "9" * 40, "NaN", "Infinity"])
+def test_entered_amounts_must_be_plain_and_plausible(tmp_path: Path, amount: str):
+    db = init_db(tmp_path / "amounts.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Test", "FY 2026-27", str(tmp_path)),
+    ).lastrowid
+    with pytest.raises(ValueError, match="valid amount"):
+        log_expense(db, soc_id, {"txn_date": "2026-12-20", "amount_inr": amount})
+    saved = log_expense(db, soc_id, {"txn_date": "2026-12-20", "amount_inr": "₹1,500.50"})["expense"]
+    assert saved["amount_paise"] == 150050
+    with pytest.raises(ValueError, match="valid amount"):
+        update_logged_expense(db, soc_id, saved["id"], {"amount_inr": amount})
+
+
 def test_advance_stores_agreed_total_without_changing_expense_amount(tmp_path: Path):
     db = init_db(tmp_path / "advance.db")
     soc_id = db.execute(

@@ -10,9 +10,9 @@ import sqlite3
 import threading
 from typing import Any, Callable
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -306,6 +306,21 @@ def create_app(
         allow_headers=["*"],
     )
 
+    @app.exception_handler(OSError)
+    def file_error(_request: Request, exc: OSError) -> JSONResponse:
+        target = f": {exc.filename}" if exc.filename else ""
+        return JSONResponse(
+            status_code=400,
+            content={"detail": f"Could not read or write a file ({exc.strerror or exc}){target}"},
+        )
+
+    @app.exception_handler(sqlite3.Error)
+    def database_error(_request: Request, exc: sqlite3.Error) -> JSONResponse:
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"The audit database could not complete the request: {exc}"},
+        )
+
     root_data = Path(data_dir) if data_dir else Path.home() / ".rwa_audit"
     db_path = root_data / "rwa_audit.db"
     conn = init_db(db_path)
@@ -358,6 +373,19 @@ def create_app(
         if not soc:
             raise HTTPException(status_code=404, detail="Society workspace not found")
         return soc
+
+    def _require_workspace_dir(soc: sqlite3.Row) -> Path:
+        """Never recreate a folder the user has moved: report it instead."""
+        path = Path(soc["workspace_dir"])
+        if not path.is_dir():
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"The workspace folder is no longer at {path}. "
+                    "Move it back, or open it from its new location."
+                ),
+            )
+        return path
 
     def _fiscal_year_for(soc: sqlite3.Row) -> FiscalYear:
         try:
@@ -805,7 +833,7 @@ def create_app(
                         f"workspace financial year {soc['financial_year']}."
                     ),
                 )
-            ws_dir = Path(soc["workspace_dir"])
+            ws_dir = _require_workspace_dir(soc)
             saved_sigs = {
                 r[0]
                 for r in conn.execute(
@@ -1642,6 +1670,21 @@ def create_app(
                 ]
             for month_key in months:
                 _require_in_scope_month(soc, month_key)
+            ledger_months = {
+                r[0]
+                for r in conn.execute(
+                    """
+                    SELECT bt.month_key FROM bank_transactions bt
+                    JOIN bank_accounts ba ON ba.id = bt.account_id WHERE ba.society_id = ?
+                    UNION
+                    SELECT month_key FROM expense_entries WHERE society_id = ?
+                    """,
+                    (society_id, society_id),
+                )
+            }
+            # A month holding nothing but a stray bill must not stretch the audit period
+            months = [mk for mk in months if mk in ledger_months] or months
+            out_dir = _require_workspace_dir(soc) / "audit_output" / "consolidated"
             # Auto-reconcile any month that has not been reconciled yet (fixes F3!)
             stale = [
                 mk for mk in months
@@ -1658,7 +1701,6 @@ def create_app(
             if stale:
                 _reconcile_months(soc, stale)
             stitched = stitch_period(conn, society_id, months)
-            out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
             safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
             xlsx_name = f"Statutory_Audit_Pack_{safe_fy}.xlsx"
             md_name = f"Statutory_Audit_Report_{safe_fy}.md"
@@ -1681,7 +1723,7 @@ def create_app(
         with db_lock:
             soc = _get_society(society_id)
             analysis = build_agm_budget_analysis(conn, society_id)
-            out_dir = Path(soc["workspace_dir"]) / "audit_output" / "consolidated"
+            out_dir = _require_workspace_dir(soc) / "audit_output" / "consolidated"
             safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
             excel_name = f"AGM_Budget_Insights_{safe_fy}.xlsx"
             report_name = f"AGM_Budget_Insights_{safe_fy}.md"
@@ -1824,6 +1866,7 @@ def create_app(
     ):
         with db_lock:
             soc = _get_society(society_id)
+            _require_workspace_dir(soc)
             receipt_bytes: bytes | None = None
             receipt_filename: str | None = None
             if receipt is not None and receipt.filename:
@@ -1865,6 +1908,7 @@ def create_app(
     def edit_expense(society_id: int, expense_id: int, req: ExpenseUpdateRequest):
         with db_lock:
             soc = _get_society(society_id)
+            _require_workspace_dir(soc)
             fiscal_year = _fiscal_year_for(soc)
             old_row = conn.execute(
                 "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
@@ -1900,6 +1944,7 @@ def create_app(
     ):
         with db_lock:
             soc = _get_society(society_id)
+            _require_workspace_dir(soc)
             if not receipt.filename:
                 raise HTTPException(status_code=400, detail="Choose a receipt file to attach.")
             receipt_bytes = receipt.file.read()
@@ -1929,6 +1974,7 @@ def create_app(
     def remove_expense(society_id: int, expense_id: int):
         with db_lock:
             soc = _get_society(society_id)
+            _require_workspace_dir(soc)
             old_row = conn.execute(
                 "SELECT month_key FROM expense_entries WHERE id = ? AND society_id = ?",
                 (expense_id, society_id),
@@ -1959,13 +2005,13 @@ def create_app(
     @app.post("/workspaces/{society_id}/expenses/sync-tracker")
     def retry_expense_tracker_sync(society_id: int):
         with db_lock:
-            _get_society(society_id)
+            _require_workspace_dir(_get_society(society_id))
             return sync_pending_tracker_writes(conn, society_id)
 
     @app.post("/workspaces/{society_id}/expenses/export-xlsx")
     def export_expenses_xlsx(society_id: int):
         with db_lock:
-            _get_society(society_id)
+            _require_workspace_dir(_get_society(society_id))
             enqueue_tracker_export(conn, society_id)
             conn.commit()
             sync_status = sync_pending_tracker_writes(conn, society_id)
