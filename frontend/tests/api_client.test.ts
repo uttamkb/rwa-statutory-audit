@@ -55,6 +55,43 @@ describe("api client helpers", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("returns tracker sync paths and FY provenance counts from listExpenses", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        expenses: [],
+        categories: {},
+        approval_threshold_paise: 2500000,
+        financial_year: "FY 2026-27",
+        fy_start_date: "2026-04-01",
+        fy_end_date: "2027-03-31",
+        imported_count: 14,
+        app_logged_count: 3,
+        tracker_sync: {
+          target_name: "Expense_tracker_FY_2026-27_AppExport.xlsx",
+          output_path: "/ws/audit_output/consolidated/Expense_tracker_FY_2026-27_AppExport.xlsx",
+          output_dir: "/ws/audit_output/consolidated",
+          configured: true,
+          pending_count: 0,
+          last_error: "",
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const res = await new AuditApiClient("http://127.0.0.1:8000").listExpenses(17);
+      expect(res.financial_year).toBe("FY 2026-27");
+      expect(res.fy_start_date).toBe("2026-04-01");
+      expect(res.fy_end_date).toBe("2027-03-31");
+      expect(res.imported_count).toBe(14);
+      expect(res.app_logged_count).toBe(3);
+      expect(res.tracker_sync.output_dir).toBe("/ws/audit_output/consolidated");
+      expect(res.tracker_sync.output_path).toContain("_AppExport.xlsx");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("explainMatch", () => {

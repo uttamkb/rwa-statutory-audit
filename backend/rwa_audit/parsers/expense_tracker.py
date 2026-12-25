@@ -117,16 +117,18 @@ class ExpenseTrackerImporter(RegisterImporter):
             ckey = content_hash(base_sig, occ_counter[base_sig])
 
             existing = conn.execute(
-                "SELECT id FROM expense_entries WHERE content_key = ?", (ckey,)
+                "SELECT id, source FROM expense_entries WHERE content_key = ?", (ckey,)
             ).fetchone()
 
             if existing:
+                if existing["source"] == "APP_LOGGED":
+                    continue
                 conn.execute(
                     """
                     UPDATE expense_entries
                     SET source_row_no = ?, source_sheet = ?, category = ?,
                         subcategory = ?, receipt_no = ?, approved_by = ?
-                    WHERE content_key = ?
+                    WHERE content_key = ? AND source != 'APP_LOGGED'
                     """,
                     (
                         rec["source_row_no"],

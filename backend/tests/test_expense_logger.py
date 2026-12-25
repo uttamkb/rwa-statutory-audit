@@ -209,11 +209,11 @@ def test_log_expense_with_receipt_collision_and_excel_roundtrip(tmp_path: Path):
     updated = update_logged_expense(db, soc_id, r2["expense"]["id"], {"approved_by": "President"})
     assert updated["approved_by"] == "President"
 
-    # 4. Export to Excel and verify exact Expense Entry 2026 columns + 0-duplicate round-trip re-import
+    # 4. Export to Excel and verify exact FY sheet columns + 0-duplicate round-trip re-import
     out_xlsx = export_expense_register_xlsx(db, soc_id, tmp_path / "exported_register.xlsx")
     wb = openpyxl.load_workbook(out_xlsx)
-    assert "Expense Entry 2026" in wb.sheetnames
-    ws_xl = wb["Expense Entry 2026"]
+    assert "Expense Entry FY 2026-27" in wb.sheetnames
+    ws_xl = wb["Expense Entry FY 2026-27"]
     assert ws_xl.max_row == 3  # header + 2 rows
     wb.close()
 
@@ -450,4 +450,88 @@ def test_expense_api_returns_approval_threshold_and_auto_reconciles_on_mutations
     # 4. DELETE /expenses/{id} cleanly re-runs controls
     del_resp = client.delete(f"/workspaces/{soc_id}/expenses/{exp_id}")
     assert del_resp.status_code == 200
+
+
+def test_excel_reimport_never_overwrites_app_logged_row(tmp_path: Path):
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    db = init_db(tmp_path / "reimport_guard.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi RWA", "FY 2026-27", str(ws_dir)),
+    ).lastrowid
+    db.commit()
+
+    created = log_expense(
+        db,
+        soc_id,
+        {
+            "txn_date": "2027-01-10",
+            "category": "Utilities",
+            "subcategory": "Power",
+            "description": "January power bill",
+            "amount_inr": "12500.00",
+            "payment_method": "NEFT",
+            "vendor_name": "BESCOM",
+            "receipt_no": "INV-101",
+            "approved_by": "Secretary",
+        },
+    )
+    exp_id = created["expense"]["id"]
+
+    # Re-import a CSV containing a row with the exact same content_key fields
+    # (txn_date, amount_paise, payment_method, vendor_name, description, is_non_expense_transfer)
+    # but different mutable fields (category, approved_by, receipt_no).
+    csv_path = ws_dir / "Expense_tracker_2026.csv"
+    csv_path.write_text(
+        "Date,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt No,Approved By\n"
+        "2027-01-10,Other,Misc,January power bill,12500.00,NEFT,BESCOM,OLD-999,\n",
+        encoding="utf-8",
+    )
+
+    import_expense_tracker(db, soc_id, csv_path)
+
+    row = dict(db.execute("SELECT * FROM expense_entries WHERE id = ?", (exp_id,)).fetchone())
+    assert row["source"] == "APP_LOGGED"
+    assert row["category"] == "Utilities"
+    assert row["approved_by"] == "Secretary"
+    assert row["receipt_no"] == "INV-101"
+
+
+def test_export_sheet_title_uses_society_fy_and_respects_31_char_limit(tmp_path: Path):
+    from rwa_audit.expenses.logger import _fy_sheet_title
+
+    ws_dir = tmp_path / "fy_sheet_ws"
+    ws_dir.mkdir()
+    db = init_db(tmp_path / "fy_sheet.db")
+    soc_id = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Sanvi RWA", "FY 2026-27", str(ws_dir)),
+    ).lastrowid
+    db.commit()
+
+    created = log_expense(
+        db,
+        soc_id,
+        {
+            "txn_date": "2027-01-15",
+            "category": "Utilities",
+            "description": "Power bill",
+            "amount_inr": "5000",
+            "payment_method": "NEFT",
+            "vendor_name": "BESCOM",
+        },
+    )
+    assert created["expense"]["source_sheet"] == "Expense Entry FY 2026-27"
+
+    out_path = tmp_path / "out.xlsx"
+    export_expense_register_xlsx(db, soc_id, out_path)
+    wb = openpyxl.load_workbook(out_path)
+    assert wb.active.title == "Expense Entry FY 2026-27"
+
+    long_title = _fy_sheet_title("FY 2026-2027 Extra Long Audit Label")
+    assert len(long_title) <= 31
+    assert long_title.startswith("Expense Entry ")
+
+
 

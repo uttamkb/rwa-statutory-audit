@@ -170,21 +170,25 @@ export function App() {
                     NetBanking (Corpus &amp; Operating).
                   </li>
                   <li>
-                    <strong>Expense Tracker:</strong> In Google Sheets, click{" "}
-                    <strong>File → Download → Microsoft Excel (.xlsx)</strong> (keep{" "}
+                    <strong>Expense Register:</strong> Place your existing Excel/CSV register in{" "}
+                    <code>register/</code> (from Google Sheets: <strong>File → Download → Microsoft Excel (.xlsx)</strong>; keep{" "}
                     <code>Date</code>, <code>Amount</code>, <code>Payment Method</code>,{" "}
                     <code>Vendor Name</code>, <code>Approved By</code> columns).
                   </li>
                   <li>
-                    <strong>Receipts Folder:</strong> Download &amp; unzip <code>All Bills</code>{" "}
-                    from Google Drive (with monthly folders <code>April/</code>, <code>May/</code>
-                    ...). Put Corporate Credit Card statement PDFs inside the relevant month folder.
+                    <strong>Receipts Folder:</strong> Put bills in{" "}
+                    <code>All Bills/&lt;Month YYYY&gt;/</code> (e.g. <code>April 2026/</code>,{" "}
+                    <code>January 2027/</code>). Put Corporate Credit Card statement PDFs inside the
+                    relevant month folder.
                   </li>
                   <li>
-                    <strong>Daily Expenses &amp; Drive Backup:</strong> Use <strong>2. Log Expense</strong>{" "}
-                    to record new bills directly (auto-saved into <code>All Bills/</code>), and{" "}
-                    <strong>5. Drive Backup</strong> to back up your audit vault to the Society&apos;s
-                    free Google Drive. Hover or click any <strong>?</strong> icon for quick help.
+                    <strong>Daily Expenses &amp; Drive Backup:</strong> Switching mid-year? Use{" "}
+                    <strong>2. Log Expense</strong> to record new daily bills — the app combines
+                    your imported Excel history + new entries into{" "}
+                    <code>audit_output/consolidated/</code> and files receipts under{" "}
+                    <code>All Bills/&lt;Month YYYY&gt;/</code>. Use <strong>5. Drive Backup</strong>{" "}
+                    to back up your audit vault to Google Drive. Hover or click any{" "}
+                    <strong>?</strong> icon for quick help.
                   </li>
                 </ol>
               </div>
@@ -208,6 +212,12 @@ export function App() {
                 setSocietyName(name);
                 setExportMonths([]);
                 setScreen("monthly");
+              }}
+              onGoLogExpense={(id, name) => {
+                setSocietyId(id);
+                setSocietyName(name);
+                setExportMonths([]);
+                setScreen("log");
               }}
             />
           )}

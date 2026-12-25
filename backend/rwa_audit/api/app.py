@@ -152,6 +152,13 @@ class GDriveSyncRequest(BaseModel):
     include_source_files: bool = True
 
 
+_APP_EXPORT_RE = re.compile(r"_appexport(?:\s*\(\d+\)|\s*-\s*copy)?\.xlsx$", re.IGNORECASE)
+
+
+def _is_app_export_tracker(name: str) -> bool:
+    return bool(_APP_EXPORT_RE.search(name))
+
+
 def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = None) -> dict[str, Any]:
     bank_pdfs: list[str] = []
     trackers: list[str] = []
@@ -178,7 +185,11 @@ def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = No
             if ext == ".pdf" and can_parse_bank_pdf(p):
                 bank_pdfs.append(str(p))
             elif ext in {".xlsx", ".xlsm", ".csv"} and not p.name.startswith("~$") and not p.name.startswith("Statutory_Audit_Pack_"):
-                if is_bank_statement_spreadsheet(p, saved_signatures=saved_signatures):
+                if _is_app_export_tracker(p.name):
+                    warnings.append(
+                        f"Skipped '{p.name}' (app-generated combined export). Keep it in audit_output/consolidated/ — do not place it in register/."
+                    )
+                elif is_bank_statement_spreadsheet(p, saved_signatures=saved_signatures):
                     bank_pdfs.append(str(p))
                 else:
                     trackers.append(str(p))
@@ -206,6 +217,11 @@ def _detect_workspace_files(ws_dir: Path, saved_signatures: set[str] | None = No
                 and not p.name.startswith("~$")
                 and str(p) not in trackers
             ):
+                if _is_app_export_tracker(p.name):
+                    warnings.append(
+                        f"Skipped '{p.name}' (app-generated combined export). Keep it in audit_output/consolidated/ — do not place it in register/."
+                    )
+                    continue
                 trackers.append(str(p))
 
     if len(trackers) > 1:
@@ -756,8 +772,18 @@ def create_app(
 
             exp_imported = 0
             exp_updated = 0
+            warnings = list(detected.get("warnings", []))
             for tr_str in tracker_list:
-                s = import_expense_tracker(conn, society_id, Path(tr_str))
+                tr_path = Path(tr_str)
+                if _is_app_export_tracker(tr_path.name):
+                    msg = (
+                        f"Skipped '{tr_path.name}' (app-generated combined export). "
+                        "Keep it in audit_output/consolidated/ — do not place it in register/."
+                    )
+                    if msg not in warnings:
+                        warnings.append(msg)
+                    continue
+                s = import_expense_tracker(conn, society_id, tr_path)
                 exp_imported += s.rows_imported
                 exp_updated += s.rows_updated
             vouchers_added = 0
@@ -801,7 +827,7 @@ def create_app(
                 "skipped_unsupported_files": skipped_unsupported,
                 "password_required_files": pw_required,
                 "unreadable_pdf_files": unreadable_pdfs,
-                "warnings": detected.get("warnings", []),
+                "warnings": warnings,
                 "audit_scope": {
                     "financial_year": soc["financial_year"],
                     "start_date": fiscal_year.start_date.isoformat(),
@@ -1659,11 +1685,34 @@ def create_app(
                     else "verified" if (row["id"], row["voucher_id"]) in confirmed_pairs
                     else "suggested"
                 )
+            source_counts = {
+                r["source"]: int(r["cnt"])
+                for r in conn.execute(
+                    """
+                    SELECT source, COUNT(*) AS cnt
+                    FROM expense_entries
+                    WHERE society_id = ? AND txn_date >= ? AND txn_date < ?
+                    GROUP BY source
+                    """,
+                    (
+                        society_id,
+                        fiscal_year.start_date.isoformat(),
+                        fiscal_year.end_date_exclusive.isoformat(),
+                    ),
+                )
+            }
             return {
                 "expenses": rows,
                 "categories": DEFAULT_RWA_CATEGORIES,
                 "approval_threshold_paise": int(soc["approval_threshold_paise"]),
                 "tracker_sync": tracker_sync_status(conn, society_id),
+                "financial_year": soc["financial_year"],
+                "fy_start_date": fiscal_year.start_date.isoformat(),
+                "fy_end_date": fiscal_year.end_date.isoformat(),
+                "imported_count": sum(
+                    cnt for src, cnt in source_counts.items() if src != "APP_LOGGED"
+                ),
+                "app_logged_count": source_counts.get("APP_LOGGED", 0),
             }
 
     @app.post("/workspaces/{society_id}/expenses")

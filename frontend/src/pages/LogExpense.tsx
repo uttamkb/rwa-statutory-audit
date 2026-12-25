@@ -42,18 +42,49 @@ function parseAmountInput(raw: string): number {
   return Number(cleaned);
 }
 
+function clampDateToFy(isoDate: string, fyStart: string, fyEnd: string): string {
+  if (!fyStart || !fyEnd) return isoDate;
+  if (isoDate < fyStart) return fyStart;
+  if (isoDate > fyEnd) return fyEnd;
+  return isoDate;
+}
+
 function trackerWritebackNote(status?: TrackerSyncStatus): string {
-  if (!status?.configured) return " App-managed Excel register refresh is pending.";
-  if (status.pending_count > 0) return ` Tracker update is pending: ${status.last_error || "retry required."}`;
-  return ` Synced to app-managed register ${status.target_name}.`;
+  if (!status?.configured) return " Combined FY Excel register will refresh after your next save.";
+  if (status.pending_count > 0) return ` Combined FY Excel update is pending: ${status.last_error || "retry required."}`;
+  return ` Combined FY Excel register updated (${status.target_name}).`;
+}
+
+function readCutoverDismissed(societyId: number): boolean {
+  try {
+    return window.localStorage?.getItem(`rwa.cutoverDismissed.${societyId}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeCutoverDismissed(societyId: number): void {
+  try {
+    window.localStorage?.setItem(`rwa.cutoverDismissed.${societyId}`, "1");
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function LogExpense({ api, societyId }: Props) {
   const [categories, setCategories] = useState<Record<string, string[]>>({});
   const [expenses, setExpenses] = useState<Array<Record<string, any>>>([]);
   const [approvalThresholdPaise, setApprovalThresholdPaise] = useState<number>(2500000);
-  const [filterSource, setFilterSource] = useState<"APP_LOGGED" | "ALL">("APP_LOGGED");
+  const [financialYear, setFinancialYear] = useState<string>("");
+  const [fyStartDate, setFyStartDate] = useState<string>("");
+  const [fyEndDate, setFyEndDate] = useState<string>("");
+  const [serverImportedCount, setServerImportedCount] = useState<number | null>(null);
+  const [serverAppLoggedCount, setServerAppLoggedCount] = useState<number | null>(null);
+  const [cutoverDismissed, setCutoverDismissed] = useState<boolean>(() => readCutoverDismissed(societyId));
+  const [dateTouched, setDateTouched] = useState<boolean>(false);
+  const [filterSource, setFilterSource] = useState<"ALL" | "IMPORTED_XLSX" | "APP_LOGGED">("ALL");
   const [filterMonth, setFilterMonth] = useState<string>("ALL");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showAllRows, setShowAllRows] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -118,9 +149,12 @@ export function LogExpense({ api, societyId }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const resetForm = (keepDate = true) => {
+  const resetForm = (keepDate = true, nextFyStart = fyStartDate, nextFyEnd = fyEndDate) => {
     setEditingId(null);
-    if (!keepDate) setTxnDate(todayIso());
+    if (!keepDate) {
+      setTxnDate(clampDateToFy(todayIso(), nextFyStart, nextFyEnd));
+      setDateTouched(false);
+    }
     setAmountInr("");
     setIsAdvance(false);
     setAgreedTotalInr("");
@@ -157,14 +191,11 @@ export function LogExpense({ api, societyId }: Props) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [previewVoucher, confirmDeleteId]);
 
-  const loadExpenses = async (sourceMode = filterSource) => {
+  const loadExpenses = async (opts?: { isInitialLoad?: boolean }) => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
-      const res = await api.listExpenses(
-        societyId,
-        sourceMode === "APP_LOGGED" ? { source: "APP_LOGGED" } : undefined
-      );
+      const res = await api.listExpenses(societyId);
       if (seq !== reqSeqRef.current) return;
       setExpenses(res.expenses);
       setCategories(res.categories);
@@ -172,6 +203,18 @@ export function LogExpense({ api, societyId }: Props) {
       setTrackerSyncLoaded(true);
       if (typeof res.approval_threshold_paise === "number") {
         setApprovalThresholdPaise(res.approval_threshold_paise);
+      }
+      if (res.financial_year) setFinancialYear(res.financial_year);
+      if (res.fy_start_date) setFyStartDate(res.fy_start_date);
+      if (res.fy_end_date) setFyEndDate(res.fy_end_date);
+      if (typeof res.imported_count === "number") setServerImportedCount(res.imported_count);
+      if (typeof res.app_logged_count === "number") setServerAppLoggedCount(res.app_logged_count);
+      if (
+        res.fy_start_date &&
+        res.fy_end_date &&
+        (opts?.isInitialLoad || (!dateTouched && editingId === null))
+      ) {
+        setTxnDate((prev) => clampDateToFy(prev, res.fy_start_date!, res.fy_end_date!));
       }
       const catNames = Object.keys(res.categories);
       if (catNames.length > 0 && !res.categories[category]) {
@@ -191,21 +234,30 @@ export function LogExpense({ api, societyId }: Props) {
   };
 
   useEffect(() => {
-    resetForm(false);
+    resetForm(false, "", "");
     setExportResult(null);
     setNotice(null);
     setError(null);
     setConfirmDeleteId(null);
     setPreviewVoucher(null);
+    setFinancialYear("");
+    setFyStartDate("");
+    setFyEndDate("");
+    setServerImportedCount(null);
+    setServerAppLoggedCount(null);
+    setFilterSource("ALL");
     setFilterMonth("ALL");
+    setSortOrder("newest");
     setSearchQuery("");
     setShowAllRows(false);
+    setCutoverDismissed(readCutoverDismissed(societyId));
+    setDateTouched(false);
+    loadExpenses({ isInitialLoad: true });
   }, [societyId]);
 
   useEffect(() => {
     setShowAllRows(false);
-    loadExpenses(filterSource);
-  }, [societyId, filterSource]);
+  }, [filterSource, filterMonth, sortOrder, searchQuery]);
 
   const subcategories = categories[category] || [];
 
@@ -219,6 +271,9 @@ export function LogExpense({ api, societyId }: Props) {
   const parsedPaise = Number.isFinite(parsedAmt) && parsedAmt > 0 ? Math.round(parsedAmt * 100) : 0;
   const needsApprovalWarning = parsedPaise >= approvalThresholdPaise && !approvedBy.trim();
   const isCreditCardSelected = paymentMethod.toLowerCase().includes("credit");
+  const isDateOutsideFy = Boolean(
+    fyStartDate && fyEndDate && txnDate && (txnDate < fyStartDate || txnDate > fyEndDate)
+  );
 
   // Unique vendor & approver suggestions for fast autocomplete
   const vendorSuggestions = useMemo(() => {
@@ -245,10 +300,22 @@ export function LogExpense({ api, societyId }: Props) {
     return Array.from(s).sort().reverse();
   }, [expenses]);
 
+  const sourceCounts = useMemo(() => {
+    let excel = 0;
+    let app = 0;
+    for (const r of expenses) {
+      if (r.source === "APP_LOGGED") app += 1;
+      else excel += 1;
+    }
+    return { all: expenses.length, excel, app };
+  }, [expenses]);
+
   const filteredExpenses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qDigits = q.replace(/[₹,\s]/g, "");
-    return expenses.filter((row) => {
+    const list = expenses.filter((row) => {
+      if (filterSource === "APP_LOGGED" && row.source !== "APP_LOGGED") return false;
+      if (filterSource === "IMPORTED_XLSX" && row.source === "APP_LOGGED") return false;
       if (filterMonth !== "ALL" && row.month_key !== filterMonth) return false;
       if (!q) return true;
       const hay = `${row.vendor_name || ""} ${row.description || ""} ${row.category || ""} ${row.subcategory || ""} ${row.receipt_no || ""} ${row.approved_by || ""} ${row.voucher_code || ""}`.toLowerCase();
@@ -259,7 +326,13 @@ export function LogExpense({ api, societyId }: Props) {
       }
       return false;
     });
-  }, [expenses, filterMonth, searchQuery]);
+    return [...list].sort((a, b) => {
+      const dateCmp = String(a.txn_date || "").localeCompare(String(b.txn_date || ""));
+      const idCmp = Number(a.id || 0) - Number(b.id || 0);
+      const cmp = dateCmp !== 0 ? dateCmp : idCmp;
+      return sortOrder === "newest" ? -cmp : cmp;
+    });
+  }, [expenses, filterSource, filterMonth, searchQuery, sortOrder]);
 
   const summaryStats = useMemo(() => {
     let totalPaise = 0;
@@ -345,8 +418,9 @@ export function LogExpense({ api, societyId }: Props) {
           String(r.vendor_name || "").trim().toLowerCase() === normVendor
       );
       if (dup) {
+        const dupSource = dup.source === "APP_LOGGED" ? "logged in app" : "imported from Excel";
         setDuplicateWarning(
-          `An entry for ${formatInrFromPaise(candidatePaise)} (${vendorName.trim() || "no vendor"}) on ${formatDisplayDate(txnDate)} already exists. Click "Save Anyway" if this is a second bill.`
+          `An entry (${dupSource}) for ${formatInrFromPaise(candidatePaise)} (${vendorName.trim() || "no vendor"}) on ${formatDisplayDate(txnDate)} already exists. Click "Save Anyway" if this is a second bill.`
         );
         return;
       }
@@ -410,15 +484,15 @@ export function LogExpense({ api, societyId }: Props) {
           ? ` Receipt saved & linked as ${res.voucher.voucher_code}.`
           : " No bill attached yet — flagged for manual receipt verification in Monthly Audit.";
         setNotice(
-          `Expense saved to SQLite (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}${trackerWritebackNote(res.tracker_sync)}`
+          `Expense saved (${formatInrFromPaise(res.expense.amount_paise)}).${voucherNote}${trackerWritebackNote(res.tracker_sync)}`
         );
         resetForm(true);
       }
-      await loadExpenses(filterSource);
+      await loadExpenses();
       amountInputRef.current?.focus();
     } catch (err: any) {
       if (expenseDetailsSaved) {
-        await loadExpenses(filterSource);
+        await loadExpenses();
         setError(
           `Expense details were updated, but the receipt could not be attached: ${
             err.message || "Please try again."
@@ -449,9 +523,9 @@ export function LogExpense({ api, societyId }: Props) {
       if (editingId === expenseId) resetForm(true);
       setConfirmDeleteId(null);
       setNotice(
-        `Expense deleted from SQLite.${trackerWritebackNote(deleted.tracker_sync)} Monthly Audit refreshed.`
+        `Expense deleted.${trackerWritebackNote(deleted.tracker_sync)} Monthly Audit refreshed.`
       );
-      await loadExpenses(filterSource);
+      await loadExpenses();
     } catch (err: any) {
       setError(err.message || "Failed to delete expense.");
     } finally {
@@ -468,7 +542,7 @@ export function LogExpense({ api, societyId }: Props) {
       setTrackerSync(status);
       if (status.pending_count === 0) {
         setNotice(`All expense changes synced to ${status.target_name}.`);
-        await loadExpenses(filterSource);
+        await loadExpenses();
       } else {
         setError(status.last_error || `${status.pending_count} tracker change(s) are still pending.`);
       }
@@ -486,24 +560,74 @@ export function LogExpense({ api, societyId }: Props) {
     try {
       const res = await api.exportExpensesXlsx(societyId);
       setExportResult(res);
-      setNotice(`App-managed Excel register refreshed: ${res.filename}`);
+      setNotice(`Combined FY Excel register refreshed: ${res.filename}`);
     } catch (err: any) {
       setError(err.message || "Failed to export Excel register.");
-      await loadExpenses(filterSource);
+      await loadExpenses();
     } finally {
       setExporting(false);
     }
   };
 
+  const effectiveImportedCount = serverImportedCount ?? sourceCounts.excel;
+  const effectiveAppLoggedCount = serverAppLoggedCount ?? sourceCounts.app;
+  const showCutoverBanner =
+    !loading && effectiveImportedCount > 0 && effectiveAppLoggedCount === 0 && !cutoverDismissed;
+
   return (
     <main className="max-w-6xl mx-auto py-8 px-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Daily Expense Logger</h1>
           <p className="text-sm text-slate-600 mt-1">
             Record society expenses as they happen. Attached receipts are filed safely in your
             monthly Bills folder and linked automatically for statutory audit.
           </p>
+          {trackerSyncLoaded && trackerSync.pending_count === 0 && (
+            <div
+              role="status"
+              className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600"
+            >
+              <span className="font-semibold text-slate-700">Combined FY Register:</span>
+              {trackerSync.configured &&
+              trackerSync.target_name &&
+              trackerSync.file_exists !== false ? (
+                <>
+                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-800">
+                    audit_output/consolidated/{trackerSync.target_name}
+                  </code>
+                  <a
+                    href={api.exportDownloadUrl(societyId, trackerSync.target_name)}
+                    download={trackerSync.target_name}
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  >
+                    Download .xlsx
+                  </a>
+                  {window.desktopBridge?.openPath && trackerSync.output_dir && (
+                    <button
+                      type="button"
+                      onClick={() => window.desktopBridge?.openPath?.(trackerSync.output_dir!)}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                    >
+                      Open Folder
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span>
+                  Saves automatically to{" "}
+                  <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-800">
+                    audit_output/consolidated/
+                  </code>{" "}
+                  after your next entry. Original files in{" "}
+                  <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px] text-slate-800">
+                    register/
+                  </code>{" "}
+                  stay untouched.
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -518,29 +642,23 @@ export function LogExpense({ api, societyId }: Props) {
             align="right"
             side="bottom"
             label="About Excel Register Export"
-            text="The app refreshes this local workbook after each SQLite save. The imported source tracker is preserved unchanged; use this button to download the current app-managed register."
+            text="The app automatically combines your imported Excel history and new daily entries into a fresh workbook inside audit_output/consolidated/. Your original spreadsheet in register/ is never modified."
           />
         </div>
       </div>
 
-      {trackerSyncLoaded && (
+      {trackerSyncLoaded && trackerSync.pending_count > 0 && (
         <div
-          role={trackerSync.pending_count > 0 ? "alert" : "status"}
-          className={`rounded-lg border px-4 py-3 text-sm ${
-            trackerSync.pending_count > 0 || !trackerSync.configured
-              ? "border-amber-300 bg-amber-50 text-amber-950"
-              : "border-slate-200 bg-slate-50 text-slate-700"
-          }`}
+          role="alert"
+          className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>
-              {trackerSync.pending_count > 0
-                ? `${trackerSync.pending_count} expense change(s) are saved in SQLite but not yet written to the app-managed workbook.${trackerSync.last_error ? ` ${trackerSync.last_error}` : ""}`
-                : trackerSync.configured
-                  ? `After each SQLite save, the app refreshes the app-managed workbook ${trackerSync.target_name}. The imported source tracker is unchanged.`
-                  : "Expenses remain safe in SQLite; the app-managed Excel register will be created after the next save."}
+              {trackerSync.pending_count} expense change(s) are saved in the app but not yet written
+              to the combined FY Excel register.
+              {trackerSync.last_error ? ` ${trackerSync.last_error}` : ""}
             </span>
-            {trackerSync.pending_count > 0 && trackerSync.configured && (
+            {trackerSync.configured && (
               <button
                 type="button"
                 onClick={handleRetryTrackerSync}
@@ -551,6 +669,38 @@ export function LogExpense({ api, societyId }: Props) {
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {showCutoverBanner && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-800 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 max-w-3xl">
+            <p className="font-semibold text-slate-900">
+              Switched mid-year? Here&apos;s where your old &amp; new expenses live
+            </p>
+            <p className="text-slate-700 leading-relaxed">
+              Your <strong>{effectiveImportedCount}</strong> earlier Excel entries are already
+              loaded below. Record every new daily expense here — the app combines both into{" "}
+              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">
+                audit_output/consolidated/{trackerSync.target_name || "Expense_tracker_AppExport.xlsx"}
+              </code>
+              . Keep your original file in{" "}
+              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>{" "}
+              untouched and do not copy{" "}
+              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">*_AppExport.xlsx</code>{" "}
+              back into <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCutoverDismissed(true);
+              writeCutoverDismissed(societyId);
+            }}
+            className="rounded-md border border-blue-300 bg-white px-3 py-1 text-xs font-semibold text-blue-900 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          >
+            Got it
+          </button>
         </div>
       )}
 
@@ -625,12 +775,18 @@ export function LogExpense({ api, societyId }: Props) {
                 <input
                   type="date"
                   required
+                  min={fyStartDate || undefined}
+                  max={fyEndDate || undefined}
                   value={txnDate}
+                  aria-describedby={isDateOutsideFy ? "fy-date-warn" : undefined}
                   onChange={(e) => {
                     setTxnDate(e.target.value);
+                    setDateTouched(true);
                     setDuplicateWarning(null);
                   }}
-                  className={INPUT_CLS}
+                  className={`${INPUT_CLS} ${
+                    isDateOutsideFy ? "border-amber-500 bg-amber-50/40" : ""
+                  }`}
                 />
               </label>
               <label className="block text-xs font-semibold text-slate-700">
@@ -656,6 +812,21 @@ export function LogExpense({ api, societyId }: Props) {
                 )}
               </label>
             </div>
+
+            {isDateOutsideFy && (
+              <div
+                id="fy-date-warn"
+                role="alert"
+                className="flex items-start gap-2 text-xs text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  This date is outside <strong>{financialYear || "the active FY"}</strong> (
+                  {formatDisplayDate(fyStartDate)} – {formatDisplayDate(fyEndDate)}). Entries outside
+                  the active financial year cannot be saved.
+                </span>
+              </div>
+            )}
 
             <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
@@ -969,36 +1140,48 @@ export function LogExpense({ api, societyId }: Props) {
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs">
                 <button
                   type="button"
+                  aria-pressed={filterSource === "ALL"}
+                  onClick={() => setFilterSource("ALL")}
+                  className={`px-2.5 py-1 rounded-md font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
+                  }`}
+                >
+                  All ({sourceCounts.all})
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={filterSource === "IMPORTED_XLSX"}
+                  onClick={() => setFilterSource("IMPORTED_XLSX")}
+                  className={`px-2.5 py-1 rounded-md font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    filterSource === "IMPORTED_XLSX"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Excel ({sourceCounts.excel})
+                </button>
+                <button
+                  type="button"
                   aria-pressed={filterSource === "APP_LOGGED"}
                   onClick={() => setFilterSource("APP_LOGGED")}
-                  className={`px-2.5 py-1 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  className={`px-2.5 py-1 rounded-md font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     filterSource === "APP_LOGGED"
                       ? "bg-white text-slate-900 shadow-sm"
                       : "text-slate-600"
                   }`}
                 >
-                  Logged in App
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={filterSource === "ALL"}
-                  onClick={() => setFilterSource("ALL")}
-                  className={`px-2.5 py-1 rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                    filterSource === "ALL" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"
-                  }`}
-                >
-                  All Register Entries
+                  App ({sourceCounts.app})
                 </button>
               </div>
               <HelpTip
                 align="right"
-                label="Filter logged vs imported expenses"
-                text="'Logged in App' shows entries created here (which you can edit or delete). 'All Register Entries' also includes rows imported from your Excel/CSV tracker."
+                label="Filter all, Excel, or app expenses"
+                text="'All' shows the full financial-year register (imported Excel history plus new app entries). 'Excel' shows read-only imported rows; 'App' shows entries logged here that you can edit or delete."
               />
             </div>
           </div>
 
-          {/* Search & Month filter bar */}
+          {/* Search, Month & Sort filter bar */}
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="search"
@@ -1006,7 +1189,7 @@ export function LogExpense({ api, societyId }: Props) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search vendor, note, invoice #, or ₹ amount..."
-              className="flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="flex-1 min-w-[180px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             />
             <select
               aria-label="Filter expenses by month"
@@ -1020,6 +1203,15 @@ export function LogExpense({ api, societyId }: Props) {
                   {formatMonthLabel(mk)}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Sort expenses"
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
             </select>
           </div>
 
@@ -1075,8 +1267,22 @@ export function LogExpense({ api, societyId }: Props) {
                             {formatDisplayDate(row.txn_date)}
                           </td>
                           <td className="py-2.5 pr-3 max-w-[220px]">
-                            <div className="font-semibold text-slate-900 truncate" title={vendorLabel}>
-                              {vendorLabel}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="font-semibold text-slate-900 truncate"
+                                title={vendorLabel}
+                              >
+                                {vendorLabel}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  row.source === "APP_LOGGED"
+                                    ? "bg-emerald-100 text-emerald-900"
+                                    : "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {row.source === "APP_LOGGED" ? "App" : "Excel"}
+                              </span>
                             </div>
                             {row.vendor_name && row.description && (
                               <div
@@ -1179,7 +1385,14 @@ export function LogExpense({ api, societyId }: Props) {
                                 </div>
                               )
                             ) : (
-                              <span className="text-[11px] text-slate-600">Imported</span>
+                              <span className="inline-flex items-center justify-end gap-1 text-[11px] text-slate-600">
+                                <span>Locked (Excel)</span>
+                                <HelpTip
+                                  align="right"
+                                  label="Why Excel rows are locked"
+                                  text="Imported Excel rows stay read-only here so your original spreadsheet in register/ is never overwritten. To fix one, edit your Excel file in register/ and click Refresh & Reconcile, or override the match in Monthly Audit."
+                                />
+                              </span>
                             )}
                           </td>
                         </tr>

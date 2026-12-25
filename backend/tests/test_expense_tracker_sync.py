@@ -96,7 +96,7 @@ def test_app_managed_tracker_export_updates_after_database_mutations(tmp_path: P
     assert source_tracker.read_bytes() == original_bytes
 
     workbook = openpyxl.load_workbook(app_export, data_only=True)
-    worksheet = workbook["Expense Entry 2026"]
+    worksheet = workbook["Expense Entry FY 2026-27"]
     assert worksheet.max_row == 3
     assert worksheet["I3"].value == "New Vendor"
     assert worksheet["G3"].value == 14250.75
@@ -109,7 +109,7 @@ def test_app_managed_tracker_export_updates_after_database_mutations(tmp_path: P
     assert updated.status_code == 200
     assert updated.json()["tracker_sync"]["pending_count"] == 0
     workbook = openpyxl.load_workbook(app_export, data_only=True)
-    worksheet = workbook["Expense Entry 2026"]
+    worksheet = workbook["Expense Entry FY 2026-27"]
     assert worksheet.max_row == 3
     assert worksheet["I3"].value == "Updated Vendor"
     assert worksheet["G3"].value == 15000.25
@@ -119,7 +119,7 @@ def test_app_managed_tracker_export_updates_after_database_mutations(tmp_path: P
     assert deleted.status_code == 200
     assert deleted.json()["tracker_sync"]["pending_count"] == 0
     workbook = openpyxl.load_workbook(app_export, data_only=True)
-    worksheet = workbook["Expense Entry 2026"]
+    worksheet = workbook["Expense Entry FY 2026-27"]
     assert worksheet.max_row == 2
     assert worksheet["I2"].value == "Existing Vendor"
     workbook.close()
@@ -152,7 +152,7 @@ def test_database_expense_survives_export_failure_and_retry(tmp_path: Path):
     assert retried.json()["synced_count"] == 1
     assert app_export.is_file()
     workbook = openpyxl.load_workbook(app_export, data_only=True)
-    worksheet = workbook["Expense Entry 2026"]
+    worksheet = workbook["Expense Entry FY 2026-27"]
     assert worksheet.max_row == 3
     assert worksheet["I3"].value == "Retry Vendor"
     workbook.close()

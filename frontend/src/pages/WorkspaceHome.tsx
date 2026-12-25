@@ -23,9 +23,10 @@ const FY_OPTIONS = [
 interface Props {
   api: AuditApiClient;
   onWorkspaceReady: (societyId: number, societyName: string) => void;
+  onGoLogExpense?: (societyId: number, societyName: string) => void;
 }
 
-export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
+export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogExpense }) => {
   const [recentWorkspaces, setRecentWorkspaces] = useState<any[]>([]);
   const [setupMode, setSetupMode] = useState<"folder" | "slots">("folder");
 
@@ -954,21 +955,34 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady }) => {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() =>
-              onWorkspaceReady(detected!.societyId, societyName.trim() || "RWA Society")
-            }
-            className={
-              needsAttention
-                ? "px-4 py-2 rounded-lg border border-slate-400 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
-                : "px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
-            }
-          >
-            {needsAttention
-              ? "Skip Warnings & Open Workbench Anyway →"
-              : "Open Monthly Audit Workbench →"}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                onWorkspaceReady(detected!.societyId, societyName.trim() || "RWA Society")
+              }
+              className={
+                needsAttention
+                  ? "px-4 py-2 rounded-lg border border-slate-400 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                  : "px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+              }
+            >
+              {needsAttention
+                ? "Skip Warnings & Open Workbench Anyway →"
+                : "Open Monthly Audit Workbench →"}
+            </button>
+            {onGoLogExpense && (
+              <button
+                type="button"
+                onClick={() =>
+                  onGoLogExpense(detected!.societyId, societyName.trim() || "RWA Society")
+                }
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-sm font-semibold hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                Log Daily Expenses →
+              </button>
+            )}
+          </div>
         </section>
       )}
     </main>

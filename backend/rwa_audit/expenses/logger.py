@@ -126,6 +126,16 @@ def _save_receipt_file(
     return candidate, fhash
 
 
+def _fy_sheet_title(financial_year: str) -> str:
+    label = (financial_year or "").strip()
+    try:
+        fy = FiscalYear.from_label(label)
+        canonical = f"FY {fy.start_year}-{(fy.start_year + 1) % 100:02d}"
+    except ValueError:
+        canonical = re.sub(r"[\[\]:*?/\\]", "-", label) or "FY"
+    return f"Expense Entry {canonical}"[:31]
+
+
 def log_expense(
     conn: sqlite3.Connection,
     society_id: int,
@@ -180,6 +190,7 @@ def log_expense(
         (society_id,),
     ).fetchone()[0]
 
+    sheet_title = _fy_sheet_title(soc["financial_year"])
     exp_id = conn.execute(
         """
         INSERT INTO expense_entries (
@@ -187,10 +198,10 @@ def log_expense(
             txn_date, month_key, quarter, category, subcategory,
             description, amount_paise, payment_method, vendor_name,
             receipt_no, approved_by, is_non_expense_transfer
-        ) VALUES (?, ?, 'APP_LOGGED', 'Expense Entry 2026', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, 'APP_LOGGED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            society_id, ckey, next_row, txn_date, month_key, quarter,
+            society_id, ckey, sheet_title, next_row, txn_date, month_key, quarter,
             category, subcategory, description, amount_paise,
             payment_method, vendor_name, receipt_no, approved_by, is_nt,
         ),
@@ -587,7 +598,7 @@ def export_expense_register_xlsx(
     wb = openpyxl.Workbook()
 
     ws = wb.active
-    ws.title = "Expense Entry 2026"
+    ws.title = _fy_sheet_title(society["financial_year"])
     headers = [
         "date", "Month", "Quarter", "Category", "Subcategory",
         "Description", "Amount", "Payment Method", "Vendor Name",
