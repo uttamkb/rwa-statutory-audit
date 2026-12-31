@@ -746,7 +746,10 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
           {detected.warnings && detected.warnings.length > 0 && (
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 space-y-1">
               {detected.warnings.map((w, i) => (
-                <div key={i}>⚠ {w}</div>
+                <div key={i} className="flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+                  <span>{w}</span>
+                </div>
               ))}
             </div>
           )}

@@ -351,12 +351,12 @@ export const ExceptionTable: React.FC<Props> = ({
                         <div className="font-semibold text-slate-900">
                           {r.vendor_name || "(No vendor)"}
                           {r.source_row_no ? (
-                            <span className="ml-1.5 text-slate-500 font-normal">
+                            <span className="ml-1.5 text-slate-600 font-normal">
                               Row #{r.source_row_no}
                             </span>
                           ) : null}
                         </div>
-                        <div className="text-slate-600 truncate">
+                        <div className="text-slate-600 truncate" title={`${r.category} — ${r.description}`}>
                           {r.category} — {r.description}
                         </div>
                       </>

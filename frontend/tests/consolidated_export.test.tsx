@@ -29,16 +29,28 @@ describe("ConsolidatedExport provenance strip", () => {
       },
     });
     vi.spyOn(api, "getStatements").mockResolvedValue({
-      accounts: [],
+      opening_total_paise: 0,
+      closing_total_paise: 0,
+      total_receipts_paise: 0,
+      total_payments_paise: 0,
+      receipts: [],
+      payments: [],
       income: [],
-      expenses: [],
-      totals: {
-        opening_paise: 0,
-        receipts_paise: 0,
-        payments_paise: 0,
-        closing_paise: 0,
-      },
+      expenditure: [],
+      total_income_paise: 0,
+      total_expenditure_paise: 0,
+      surplus_paise: 0,
+      unclassified_income_count: 0,
+      unverified_accounts: [],
+      incomplete_accounts: [],
+      gap_months: [],
+      non_income_receipts: [],
+      basis: "Cash basis",
+      fingerprint: "0123456789abcdef0123456789abcdef",
+      unrecorded_bank_debits_count: 0,
+      unrecorded_bank_debits_paise: 0,
     } as any);
+    vi.spyOn(api, "getIncome").mockResolvedValue({ rows: [], categories: [] } as any);
     vi.spyOn(api, "getLicence").mockResolvedValue({ licensed: true, reason: "" });
 
     render(

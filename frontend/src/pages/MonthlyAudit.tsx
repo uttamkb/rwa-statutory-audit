@@ -18,13 +18,22 @@ interface Props {
 }
 
 type AuditTab = "unrecorded" | "unmatched" | "matched" | "bridges" | "controls";
-type PaneSplit = "60/40" | "50/50" | "30/70" | "0/100";
+type PaneSplit = "60/40" | "50/50" | "30/70" | "0/100" | "stacked";
+
+const PANE_SPLIT_OPTIONS: ReadonlyArray<{ id: PaneSplit; label: string; title: string }> = [
+  { id: "60/40", label: "60/40", title: "Side-by-side: 60% table, 40% receipt viewer" },
+  { id: "50/50", label: "50/50", title: "Side-by-side: 50% table, 50% receipt viewer" },
+  { id: "30/70", label: "30/70", title: "Side-by-side: 30% table, 70% receipt viewer" },
+  { id: "0/100", label: "0/100", title: "Receipt viewer only (full width)" },
+  { id: "stacked", label: "Stacked", title: "Full-width table above, full-width receipt viewer below" },
+];
 
 const PANE_SPLIT_CLASSES: Record<PaneSplit, string> = {
   "60/40": "xl:grid-cols-[minmax(0,60fr)_minmax(0,40fr)]",
   "50/50": "xl:grid-cols-[minmax(0,50fr)_minmax(0,50fr)]",
   "30/70": "xl:grid-cols-[minmax(0,30fr)_minmax(0,70fr)]",
-  "0/100": "xl:grid-cols-[minmax(0,0fr)_minmax(0,100fr)]",
+  "0/100": "xl:grid-cols-1",
+  stacked: "grid-cols-1",
 };
 
 export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) => {
@@ -624,22 +633,30 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               Deterministic Bank ↔ Expense Tracker reconciliation & human-auditor receipt vouching
             </p>
             {showReceiptPane && (
-              <div role="group" aria-label="Workbench pane split" className="mt-2 inline-flex items-center gap-1">
-                {(["60/40", "50/50", "30/70", "0/100"] as const).map((split) => (
-                  <button
-                    key={split}
-                    type="button"
-                    aria-pressed={paneSplit === split}
-                    onClick={() => setPaneSplit(split)}
-                    className={`rounded border px-2 py-1 text-[11px] font-semibold ${
-                      paneSplit === split
-                        ? "border-blue-700 bg-blue-700 text-white"
-                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-                    }`}
-                  >
-                    {split}
-                  </button>
-                ))}
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold text-slate-600">Layout:</span>
+                <div
+                  role="group"
+                  aria-label="Workbench pane split"
+                  className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+                >
+                  {PANE_SPLIT_OPTIONS.map(({ id: split, label, title }) => (
+                    <button
+                      key={split}
+                      type="button"
+                      title={title}
+                      aria-pressed={paneSplit === split}
+                      onClick={() => setPaneSplit(split)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                        paneSplit === split
+                          ? "bg-white text-slate-900 shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -1180,7 +1197,13 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
             </div>
 
             {showReceiptPane && (
-              <div className="xl:col-span-5 min-w-0">
+              <div
+                className={`min-w-0 ${
+                  paneSplit !== "stacked" && paneSplit !== "0/100"
+                    ? "xl:sticky xl:top-4 xl:self-start"
+                    : ""
+                }`}
+              >
                 <ReceiptViewer
                   key={activeMonth}
                   api={api}

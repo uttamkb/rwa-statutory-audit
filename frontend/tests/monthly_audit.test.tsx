@@ -450,4 +450,21 @@ describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tab
     expect(screen.getByText(/statements\//i)).toBeTruthy();
     expect(screen.getByText(/app-logged expenses stay intact/i)).toBeTruthy();
   });
+
+  it("places ReceiptViewer cleanly in the 2-column split grid without xl:col-span-5 and supports full-width Stacked layout", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    const viewerRegion = await screen.findByRole("region", { name: "Receipt viewer" });
+    const viewerWrapper = viewerRegion.parentElement;
+    expect(viewerWrapper?.className || "").not.toContain("col-span-5");
+
+    const panel = screen.getByRole("tabpanel");
+    expect(panel.className).toContain("xl:grid-cols-[minmax(0,60fr)_minmax(0,40fr)]");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stacked" }));
+    expect(panel.className).not.toContain("xl:grid-cols-[");
+    expect(panel.className).toContain("grid-cols-1");
+  });
 });

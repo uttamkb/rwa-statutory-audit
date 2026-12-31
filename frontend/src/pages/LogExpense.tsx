@@ -1336,11 +1336,11 @@ export function LogExpense({ api, societyId }: Props) {
                                 <span className="font-mono text-slate-700">#{row.receipt_no}</span>
                               )}
                               {row.approved_by ? (
-                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                                   ✓ {row.approved_by}
                                 </span>
                               ) : rowNeedsApproval ? (
-                                <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 font-semibold">
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
                                   Approval needed
                                 </span>
                               ) : null}

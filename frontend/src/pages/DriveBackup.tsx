@@ -276,7 +276,7 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
           </button>
         </form>
         {status?.drive_folder_id && (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             Active Drive Folder ID: <code className="font-mono">{status.drive_folder_id}</code>
           </p>
         )}
@@ -494,21 +494,21 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
               <div className="space-y-4 px-5 py-4">
                 <dl className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
                   <div>
-                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Society</dt>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-600">Society</dt>
                     <dd className="mt-1 font-semibold text-slate-900">{restoreSocietyName}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Financial year</dt>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-600">Financial year</dt>
                     <dd className="mt-1 font-semibold text-slate-900">{restoreFinancialYear}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Drive folder</dt>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-600">Drive folder</dt>
                     <dd className="mt-1 break-all font-mono text-xs text-slate-900">
                       {status?.drive_folder_id || "Not configured"}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Latest successful backup</dt>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-600">Latest successful backup</dt>
                     <dd className="mt-1 text-slate-900">{restoreTimestamp}</dd>
                   </div>
                 </dl>
@@ -552,7 +552,7 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
+                  <tr className="border-b border-slate-200 text-slate-600">
                     <th className="py-1.5 pr-3">Timestamp (UTC)</th>
                     <th className="py-1.5 pr-3">Files Uploaded</th>
                     <th className="py-1.5">Status</th>

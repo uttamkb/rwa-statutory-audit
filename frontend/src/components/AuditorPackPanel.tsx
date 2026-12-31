@@ -48,6 +48,9 @@ export const AuditorPackPanel: React.FC<Props> = ({ api, societyId, months }) =>
 
   useEffect(() => {
     void load();
+    return () => {
+      latest.current += 1;
+    };
   }, [load]);
 
   async function changeCategory(txnId: number, category: string) {
@@ -149,7 +152,7 @@ export const AuditorPackPanel: React.FC<Props> = ({ api, societyId, months }) =>
                           <option key={c} value={c}>{incomeCategoryLabel(c)}</option>
                         ))}
                       </select>
-                      {r.source === "MANUAL" && <span className="ml-1 text-slate-500">(set by you)</span>}
+                      {r.source === "MANUAL" && <span className="ml-1 text-slate-600">(set by you)</span>}
                     </td>
                   </tr>
                 ))}
