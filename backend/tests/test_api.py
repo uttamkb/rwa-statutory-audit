@@ -1,4 +1,6 @@
 from pathlib import Path
+import hashlib
+from unittest.mock import patch
 import openpyxl
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +10,203 @@ from rwa_audit.api.app import create_app
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import run_rwa_controls
 from rwa_audit.parsers.ocr import OcrResult
+
+
+def test_month_reconcile_reruns_selected_month_but_restitches_other_months(tmp_path: Path):
+    from rwa_audit.engine.reconciler import reconcile_month
+    from rwa_audit.engine.stitcher import run_rwa_controls
+
+    data = tmp_path / "appdata"
+    db_path = data / "rwa_audit.db"
+    db = init_db(db_path)
+    society, _, account = seed_society(db, tmp_path)
+    add_bank_txn(db, account, "2026-04-10", "APR", "SYNTHETIC APRIL", debit_p=5000)
+    may_bank = add_bank_txn(db, account, "2026-05-02", "MAY", "SYNTHETIC MAY", debit_p=10000)
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    assert client.post(f"/workspaces/{society}/reconcile-all").status_code == 200
+    db = init_db(db_path)
+    assert db.execute("SELECT classification FROM bank_transactions WHERE id = ?", (may_bank,)).fetchone()[0] == "UNMATCHED"
+    add_expense(db, society, "2026-04-29", 10000, "Synthetic vendor", "Cross-month")
+    db.commit()
+    db.close()
+
+    with patch("rwa_audit.api.app.reconcile_month", wraps=reconcile_month) as reconcile_spy, \
+         patch("rwa_audit.engine.stitcher.run_rwa_controls", wraps=run_rwa_controls) as controls_spy:
+        response = client.post(f"/workspaces/{society}/months/2026-04/reconcile")
+    assert response.status_code == 200
+    assert [call.args[2] for call in reconcile_spy.call_args_list] == ["2026-04"]
+    assert {call.args[2] for call in controls_spy.call_args_list} >= {"2026-04", "2026-05"}
+    db = init_db(db_path)
+    assert db.execute("SELECT classification FROM bank_transactions WHERE id = ?", (may_bank,)).fetchone()[0] == "CROSS_MONTH_MATCHED"
+    db.close()
+
+
+def test_voucher_file_rejects_replaced_bytes(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, _ = seed_society(db, tmp_path)
+    receipt = tmp_path / "receipt.jpg"
+    receipt.write_bytes(b"synthetic original")
+    voucher = db.execute(
+        """INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash)
+           VALUES (?, 'receipt', '2026-04', ?, 'receipt.jpg', ?)""",
+        (society, str(receipt), hashlib.sha256(receipt.read_bytes()).hexdigest()),
+    ).lastrowid
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    path = f"/workspaces/{society}/vouchers/{voucher}/file"
+    assert client.get(path).status_code == 200
+    receipt.write_bytes(b"synthetic replacement")
+    assert client.get(path).status_code == 409
+
+
+def test_card_auto_receipt_details_require_all_three_fields_in_correction(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db_path = data / "rwa_audit.db"
+    db = init_db(db_path)
+    society, _, _ = seed_society(db, tmp_path)
+    voucher = db.execute(
+        """INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash,
+           ocr_vendor, ocr_date, ocr_amount_paise, ocr_confidence)
+           VALUES (?, 'receipt', '2026-04', '/synthetic.jpg', 'synthetic.jpg', 'synthetic',
+                   'Shop', '2026-04-01', 10000, 'IMAGE_OCR')""", (society,),
+    ).lastrowid
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    path = f"/workspaces/{society}/vouchers/{voucher}"
+    assert client.patch(path, json={"vendor": "Shop"}).status_code == 200
+    db = init_db(db_path)
+    assert db.execute("SELECT card_manual_details_verified FROM vouchers WHERE id = ?", (voucher,)).fetchone()[0] == 0
+    db.close()
+    assert client.patch(path, json={"vendor": "Shop", "date": "2026-04-01", "amount_inr": "100"}).status_code == 200
+    db = init_db(db_path)
+    assert db.execute("SELECT card_manual_details_verified FROM vouchers WHERE id = ?", (voucher,)).fetchone()[0] == 1
+    db.close()
+
+
+def test_card_receipt_decision_refreshes_monthly_controls(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, _ = seed_society(db, tmp_path)
+    expense = add_expense(db, society, "2026-04-01", 10000, "Various", "Card purchase", method="Credit Card")
+    statement = db.execute(
+        """INSERT INTO card_statements
+           (society_id, file_hash, source_path, period_start, period_end,
+            opening_paise, purchases_paise, payments_credits_paise, total_due_paise, complete)
+           VALUES (?, 'statement', '/statement', '2026-04-01', '2026-04-16', 0, 10000, 0, 10000, 1)""",
+        (society,),
+    ).lastrowid
+    line = db.execute(
+        """INSERT INTO card_statement_lines
+           (statement_id, source_key, page, line, txn_date, merchant, amount_paise, kind)
+           VALUES (?, 'line', 1, 1, '2026-04-01', 'Shop', 10000, 'purchase')""", (statement,),
+    ).lastrowid
+    receipt = tmp_path / "receipt.jpg"
+    receipt.write_bytes(b"synthetic receipt")
+    voucher = db.execute(
+        """INSERT INTO vouchers (society_id, voucher_code, month_key, file_path, file_name, file_hash)
+           VALUES (?, 'receipt', '2026-04', ?, 'receipt.jpg', ?)""",
+        (society, str(receipt), hashlib.sha256(receipt.read_bytes()).hexdigest()),
+    ).lastrowid
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    month = f"/workspaces/{society}/months/2026-04"
+    decision = f"/workspaces/{society}/card-reconciliation/decisions"
+    assert client.post(f"{month}/reconcile").status_code == 200
+    assert client.post(decision, json={
+        "month_key": "2026-04", "action": "link_expense", "target_id": expense, "linked_ids": [line], "note": "Reviewed",
+    }).status_code == 200
+    findings = client.get(month).json()["findings"]
+    assert any(row["area"] == "Receipt Verification (Manual Approval)" for row in findings)
+    assert client.post(decision, json={
+        "month_key": "2026-04", "action": "link_receipt", "target_id": line, "linked_ids": [voucher], "note": "Reviewed",
+    }).status_code == 200
+    findings = client.get(month).json()["findings"]
+    assert not any(row["area"] == "Receipt Verification (Manual Approval)" for row in findings)
+    receipt.write_bytes(b"synthetic replacement")
+    assert client.get(f"{month}/card-reconciliation").status_code == 200
+    findings = client.get(month).json()["findings"]
+    assert any(row["area"] == "Receipt Verification (Manual Approval)" for row in findings)
+
+
+def test_card_reconciliation_api_validates_workspace_and_persists_undo(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, _ = seed_society(db, tmp_path)
+    other = db.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES (?, ?, ?)",
+        ("Other", "FY 2026-27", str(tmp_path / "other")),
+    ).lastrowid
+    statement = db.execute(
+        """INSERT INTO card_statements
+           (society_id, file_hash, source_path, period_start, period_end,
+            opening_paise, purchases_paise, payments_credits_paise, total_due_paise, complete)
+           VALUES (?, 'statement', '/statement', '2026-03-17', '2026-04-16',
+                   0, 10000, 0, 10000, 1)""",
+        (society,),
+    ).lastrowid
+    line = db.execute(
+        """INSERT INTO card_statement_lines
+           (statement_id, source_key, page, line, txn_date, merchant, amount_paise, kind)
+           VALUES (?, 'line', 1, 1, '2026-04-01', 'Shop', 10000, 'purchase')""",
+        (statement,),
+    ).lastrowid
+    receipt = tmp_path / "test.pdf"
+    receipt.write_bytes(b"synthetic receipt")
+    voucher = db.execute(
+        """INSERT INTO vouchers
+           (society_id, voucher_code, month_key, file_path, file_name, file_hash, ocr_amount_paise)
+           VALUES (?, 'test', '2026-04', ?, 'test.pdf', ?, 10000)""",
+        (society, str(receipt), hashlib.sha256(receipt.read_bytes()).hexdigest()),
+    ).lastrowid
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    path = f"/workspaces/{society}/card-reconciliation/decisions"
+    payload = {"month_key": "2026-04", "action": "link_receipt", "target_id": line, "linked_ids": [voucher], "note": "Reviewed"}
+    assert client.post(f"/workspaces/{other}/card-reconciliation/decisions", json=payload).status_code == 404
+    assert client.post(path, json={**payload, "action": "invalid"}).status_code == 422
+    assert client.post(path, json=payload).status_code == 200
+    undo = client.post(path, json={**payload, "action": "unlink_receipt", "linked_ids": []})
+    assert undo.status_code == 200
+    view = client.get(f"/workspaces/{society}/months/2026-04/card-reconciliation")
+    assert view.status_code == 200
+    purchase = next(item for item in view.json()["purchases"] if item["line_id"] == line)
+    assert purchase["voucher_id"] is None
+    assert client.post(path, json={**payload, "action": "unlink_receipt", "linked_ids": []}).status_code == 409
+    assert client.get(f"/workspaces/{society}/months/2025-04/card-reconciliation").status_code == 400
+
+
+def test_export_refreshes_card_evidence_without_opening_workbench(tmp_path: Path):
+    data = tmp_path / "appdata"
+    db = init_db(data / "rwa_audit.db")
+    society, _, account = seed_society(db, tmp_path)
+    statement = db.execute(
+        """INSERT INTO card_statements
+           (society_id, file_hash, source_path, period_start, period_end,
+            opening_paise, purchases_paise, payments_credits_paise, total_due_paise, complete)
+           VALUES (?, 'statement', '/statement', '2026-04-01', '2026-04-16', 0, 10000, 0, 10000, 1)""",
+        (society,),
+    ).lastrowid
+    db.execute(
+        """INSERT INTO card_statement_lines
+           (statement_id, source_key, page, line, txn_date, merchant, amount_paise, kind)
+           VALUES (?, 'line', 1, 1, '2026-04-01', 'Shop', 10000, 'purchase')""", (statement,),
+    )
+    payment = add_bank_txn(db, account, "2026-04-20", "CC", "CREDIT CARD BILL", debit_p=10000)
+    db.commit()
+    db.close()
+    client = TestClient(create_app(data_dir=data))
+    result = client.post(f"/workspaces/{society}/export", json={"months": ["2026-04"]})
+    assert result.status_code == 200
+    report = result.json()["report_markdown"]
+    assert "settlement: settled" in report
+    assert f"Bank evidence: #{payment}" in report
 
 
 @pytest.mark.parametrize("rows, tab", [

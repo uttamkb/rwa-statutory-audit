@@ -10,11 +10,12 @@ from openpyxl.styles import Alignment, Font, PatternFill
 
 from rwa_audit.branding import COPYRIGHT_LINE
 from rwa_audit.engine.receipt_reviews import reconciled_receipt_reviews
+from rwa_audit.engine.card_reconciliation import get_card_period
 from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.exporters.safe_cells import store_formulas_as_text
 from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
-from rwa_audit.money import from_paise
+from rwa_audit.money import format_inr, from_paise
 
 _HEADER_FILL = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
 _HEADER_FONT = Font(color="FFFFFF", bold=True, size=10)
@@ -135,7 +136,10 @@ def export_excel_audit_pack(
         is_first_leg = r["bank_id"] not in seen_bank_ids
         seen_bank_ids.add(r["bank_id"])
         bank_debit_val = float(from_paise(r["debit_paise"])) if is_first_leg else 0.0
-        alloc_val = float(from_paise(r["exp_amount_paise"])) if r["exp_amount_paise"] is not None else bank_debit_val
+        alloc_val = (
+            float(from_paise(r["exp_amount_paise"])) if r["exp_amount_paise"] is not None
+            else 0.0 if r["classification"] == "CC_BILL_PAYMENT" else bank_debit_val
+        )
         if r["classification"] == "UNMATCHED":
             audit_status = "UNRECORDED BANK OUTFLOW"
         elif r["expense_entry_id"] in reviews:
@@ -223,38 +227,47 @@ def export_excel_audit_pack(
     # Tab 5: Credit Card & Cut-Off Bridge
     ws5 = wb.create_sheet("Credit Card & Cut-Off Bridge")
     ws5.append([
-        "Month", "Bank CC Bill Payments (₹)", "Register CC Swipes (₹)",
-        "Variance / Unpaid Payable (₹)", "Notes",
+        "Evidence", "Period / date", "Reference", "Amount (₹)", "Allocation / summary",
+        "Review status", "Receipt status", "Bank evidence", "Issues",
     ])
-    _style_headers(ws5, 1, 5)
-    for mk in months:
-        cc_bank = conn.execute(
-            """
-            SELECT COALESCE(SUM(bt.debit_paise), 0)
-            FROM bank_transactions bt
-            JOIN bank_accounts ba ON ba.id = bt.account_id
-            WHERE ba.society_id = ? AND bt.month_key = ? AND bt.classification = 'CC_BILL_PAYMENT'
-            """,
-            (society_id, mk),
-        ).fetchone()[0]
-        cc_reg = conn.execute(
-            """
-            SELECT COALESCE(SUM(amount_paise), 0)
-            FROM expense_entries
-            WHERE society_id = ? AND month_key = ? AND is_non_expense_transfer = 0
-              AND LOWER(payment_method) LIKE '%credit%'
-            """,
-            (society_id, mk),
-        ).fetchone()[0]
+    _style_headers(ws5, 1, 9)
+    card = get_card_period(conn, society_id, months)
+    for statement in card["statements"]:
+        due = statement["total_due_paise"]
+        payment = statement["bank_payment"]
+        summary = "; ".join(
+            f"{label}: {format_inr(statement[key]) if statement[key] is not None else 'unknown'}"
+            for label, key in (("Opening", "opening_paise"), ("Purchases", "purchases_paise"),
+                               ("Payments and credits", "payments_credits_paise"))
+        )
         ws5.append([
-            mk,
-            float(from_paise(cc_bank)),
-            float(from_paise(cc_reg)),
-            float(from_paise(cc_bank - cc_reg)),
-            "Timing / billing-cycle carry-forward",
+            "Statement", f"{statement['period_start'] or 'unknown'} – {statement['period_end'] or 'unknown'}",
+            f"#{statement['id']}", float(from_paise(due)) if due is not None else "unknown", summary,
+            f"balance: {statement['balance_status']}; settlement: {statement['settlement_status']}",
+            "", f"#{payment['id']} {payment['txn_date']} {format_inr(payment['debit_paise'])}" if payment else "",
+            "; ".join(statement["issues"]),
         ])
-        for c in (2, 3, 4):
-            ws5.cell(row=ws5.max_row, column=c).number_format = _INR_FMT
+    for purchase in card["purchases"]:
+        ws5.append([
+            "Purchase", purchase["txn_date"], purchase["merchant"], float(from_paise(purchase["amount_paise"])),
+            f"Tracker #{purchase['expense_entry_id']}" if purchase["expense_entry_id"] is not None else "",
+            purchase["purchase_status"], purchase["receipt_status"],
+            f"Receipt #{purchase['voucher_id']}" if purchase["voucher_id"] is not None else "", "",
+        ])
+    for allocation in card["allocations"]:
+        distribution = "; ".join(f"{key}: {format_inr(value)}" for key, value in sorted(allocation["months"].items()))
+        ws5.append([
+            "Allocation", allocation["txn_date"], f"Tracker #{allocation['expense_entry_id']}",
+            float(from_paise(allocation["amount_paise"])), distribution, allocation["review_status"],
+            "", "", "Proposed allocations are not accounting adjustments.",
+        ])
+    for payment in card["unmatched_bank_payments"]:
+        ws5.append([
+            "Unmatched payment", payment["txn_date"], f"#{payment['id']}", float(from_paise(payment["debit_paise"])),
+            "", "review", "", payment["narration"], "",
+        ])
+    for row in ws5.iter_rows(min_row=2, min_col=4, max_col=4):
+        row[0].number_format = _INR_FMT
     _auto_widths(ws5)
 
     # Tab 6: Petty Cash Roll-Forward

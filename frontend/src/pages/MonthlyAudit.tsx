@@ -10,6 +10,7 @@ import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { Collapsible } from "../components/Collapsible";
 import { useUiPref } from "../lib/useUiPref";
 import { StagingTray } from "../components/StagingTray";
+import { CardReconciliation } from "../components/CardReconciliation";
 
 interface Props {
   api: AuditApiClient;
@@ -683,11 +684,14 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 align="right"
                 side="bottom"
                 label="Refresh files and reconcile one month"
-                text="Select a month in the left list. After adding or changing files in the workspace folder, use Refresh & Reconcile to import them and reconcile only this month. Reconcile Imported Data reruns the month without re-importing files. With Pick Files Directly, refresh the files from Workspace first. Repeat for each month; Reconcile All runs every month. Saved overrides and receipt links are preserved."
+                text="Refresh & Reconcile scans all workspace files and reruns the selected month's main reconciliation. Cross-month matches and controls are also refreshed and can change other months. Reconcile Imported Data skips the file scan but has the same cross-month effects. With Pick Files Directly, refresh sources from Workspace first. Reconcile All reruns every month's main reconciliation. Saved overrides and receipt links are preserved."
               />
             </div>
             <p className="text-[11px] text-slate-600">
-              Drop new monthly bank PDFs in <code className="rounded bg-slate-100 px-1 py-0.5">statements/</code> and click Refresh &amp; Reconcile — all app-logged expenses stay intact.
+              Refresh scans all workspace files; cross-month matches and controls may update other months. App-logged expenses stay intact.
+            </p>
+            <p className="text-[11px] text-slate-600">
+              Add new bank statements to <code className="rounded bg-slate-100 px-1 py-0.5">statements/</code> before refreshing.
             </p>
           </div>
         </div>
@@ -995,29 +999,10 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
           >
             <div className={`${showReceiptPane ? "min-w-0" : "w-full"} ${showReceiptPane && paneSplit === "0/100" ? "hidden" : ""}`}>
               {tab === "bridges" ? (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 text-xs">
-                    <h3 className="font-bold text-slate-900 text-sm">Credit Card Cut-Off Bridge</h3>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Bank Card Bill Payments</span>
-                      <span className="font-semibold tabular-nums">
-                        {formatInrFromPaise(detail.bridges?.cc_bill_payments_paise || 0)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Register Card Swipes</span>
-                      <span className="font-semibold tabular-nums">
-                        {formatInrFromPaise(detail.bridges?.cc_register_swipes_paise || 0)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t border-slate-100">
-                      <span className="font-semibold text-slate-800">Cycle Timing Variance</span>
-                      <span className="font-bold tabular-nums text-blue-800">
-                        {formatInrFromPaise(detail.bridges?.cc_variance_paise || 0)}
-                      </span>
-                    </div>
-                  </div>
-
+                <div className="space-y-5">
+                  <CardReconciliation api={api} societyId={societyId} monthKey={activeMonth}
+                    onChanged={async () => { await loadMonths(); await loadDetail(activeMonth); }} />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2 text-xs">
                     <h3 className="font-bold text-slate-900 text-sm">Petty Cash Imprest</h3>
                     <div className="flex justify-between">
@@ -1063,6 +1048,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                     <p className="text-slate-600 pt-2 border-t border-slate-100">
                       Matches contractor net-of-TDS debits (1% / 2% / 10%) under Sec 194C & 194J.
                     </p>
+                  </div>
                   </div>
                 </div>
               ) : tab === "controls" ? (

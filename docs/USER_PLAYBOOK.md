@@ -77,12 +77,22 @@ For example, the January screenshot shows **1 control**. Open **Audit Controls**
 - **Unrecorded Bank Debits:** A bank debit has no matching tracker entry. Click **Resolve** to link an existing register row, mark a non-expense/internal transfer, or acknowledge the item for Treasurer entry. Add the requested audit note before saving. A **Possible split payment** line lists same-payee rows that almost add up to the debit; nothing is linked until you check it. Linking a row of a different amount needs a second **Save Override**.
 - **Unmatched Register:** A tracker entry has no matching bank debit in this month. Cash or credit-card expenses and month-end timing can explain some entries; review them rather than assuming they are errors.
 - **Matched & Vouching:** The bank debit has been matched to a tracker entry. Receipt review is separate: **Suggested · Needs review** is an automatic link, **Verified** means a person confirmed that expense and receipt, and an unlinked expense still needs a receipt.
-- **Credit Card, Cash & TDS:** Review the card-payment/swipe, petty-cash, and TDS summaries.
+- **Credit Card, Cash & TDS:** Review card statement cycles, purchases, receipts and settlements separately, as well as petty-cash and TDS summaries.
 - **Audit Controls:** Review findings such as missing approver details, fund separation, unrecorded outflows, a negative petty-cash balance, missing receipts, or a **Shared Bill** whose total is unknown or smaller than the payments linked to it.
 
 Payments that clear the bank in the following month (within 7 days) are paired automatically.
 
-Select a month, then click **Refresh & Reconcile [Month Year]** after adding or changing source files in the workspace folder. This re-imports detected files, then reconciles only the selected month; select the next month and repeat. **Reconcile Imported Data** reruns the selected month without re-importing files. If you use **Pick Files Directly**, refresh those sources from Workspace before using the month action. **Reconcile All** at the top of the month list reruns every month against the data already imported. Saved auditor overrides and bill links are preserved.
+Select a month, then click **Refresh & Reconcile [Month Year]** after adding or changing source files in the workspace folder. This scans and imports files across the workspace, then reruns the selected month's main reconciliation. It also recomputes cross-month pairings and controls for previously reconciled months, so results in other months can change. **Reconcile Imported Data** skips the file scan but has the same cross-month effects. If you use **Pick Files Directly**, refresh those sources from Workspace before using the month action. **Reconcile All** at the top of the month list reruns every month's main reconciliation against the data already imported. Saved auditor overrides and bill links are preserved.
+
+### Review a credit-card cycle
+
+Put card statement PDFs and individual purchase receipts under the workspace's `All Bills` month folders, then import or refresh. Unlock protected PDFs using the Workspace password prompt. The statement period is read from the statement, not inferred from its folder. Some issuer layouts may not be recognized: incomplete, locked, unbalanced, or unreadable evidence stays unknown or requires review.
+
+In **Credit Card, Cash & TDS**, check each cycle's printed totals and linked bank payment. A card payment is a settlement, not another expense. Unmatched, partial, ambiguous, or missing payment evidence is not proof of non-payment. Use **Record unpaid** only after reviewing the evidence and entering an as-of date and explanation.
+
+Select charges and a tracker entry to link a grouped purchase; the selected charges must equal the original tracker amount. Review the proposed transaction-month allocation and enter a note before confirming it. The allocation does not alter the tracker or post an accounting adjustment; prior-year treatment still needs auditor judgment.
+
+Inspect and verify a separate receipt for each charge. **Automatically verified** requires a unique strong match against amount, vendor and date supplied together in one manual correction; OCR, PDF extraction and partial corrections alone remain suggestions. You can always inspect and verify a receipt yourself. Reject or restore suggestions, or undo links when needed. Changed evidence is marked stale and must be reviewed again. A statement is not a purchase receipt.
 
 ## 4. Find and attach a bill
 

@@ -20,6 +20,78 @@ export interface TrackerSyncStatus {
 
 export type ReceiptReviewStatus = "unlinked" | "suggested" | "verified";
 
+export type CardDecisionAction =
+  | "link_expense" | "unlink_expense" | "reject_expense_suggestion" | "restore_expense_suggestion"
+  | "link_receipt" | "unlink_receipt" | "reject_receipt_suggestion" | "restore_receipt_suggestion"
+  | "link_settlement" | "unlink_settlement" | "mark_unpaid" | "confirm_allocation" | "reopen_allocation";
+
+export interface CardPayment {
+  id: number;
+  txn_date: string;
+  month_key: string;
+  narration: string;
+  debit_paise: number;
+}
+
+export interface CardStatement {
+  id: number;
+  period_start: string | null;
+  period_end: string | null;
+  opening_paise: number | null;
+  purchases_paise: number | null;
+  payments_credits_paise: number | null;
+  total_due_paise: number | null;
+  card_ref: string | null;
+  complete: boolean;
+  active: number;
+  issues: string[];
+  balance_status: "balanced" | "unbalanced" | "unknown";
+  settlement_status: "settled" | "unpaid" | "review" | "unknown";
+  bank_txn_id: number | null;
+  stale_settlements: Array<{ linked_id: number; origin: string; note: string }>;
+  stale_decisions: Array<{ action: string; linked_id: number; note: string }>;
+  candidate_bank_payments: CardPayment[];
+}
+
+export interface CardPurchase {
+  line_id: number | null;
+  statement_active: boolean;
+  expense_entry_id: number | null;
+  txn_date: string;
+  merchant: string;
+  amount_paise: number;
+  purchase_status: "matched" | "suggested" | "unmatched" | "pending" | "stale";
+  receipt_status: "auto_verified" | "human_verified" | "suggested" | "unlinked" | "stale";
+  voucher_id: number | null;
+  candidate_expense_ids: number[];
+  candidate_voucher_ids: number[];
+  rejected_expense_ids: number[];
+  rejected_voucher_ids: number[];
+  stale_links: Array<{ link_type: "expense" | "receipt"; linked_id: number; origin: string; note: string }>;
+  stale_decisions: Array<{ action: string; linked_id: number; note: string }>;
+}
+
+export interface CardMonth {
+  month_key: string;
+  statements: CardStatement[];
+  purchases: CardPurchase[];
+  allocations: Array<{
+    expense_entry_id: number;
+    txn_date: string;
+    amount_paise: number;
+    months: Record<string, number>;
+    review_status: "proposed" | "confirmed";
+  }>;
+  available_expenses: Array<{
+    id: number; txn_date: string; month_key: string; vendor_name: string; description: string; amount_paise: number;
+  }>;
+  available_receipts: Array<{
+    id: number; voucher_code: string; file_name: string; file_type: string; ocr_vendor: string;
+    ocr_date: string; ocr_amount_paise: number; ocr_confidence: string;
+  }>;
+  unmatched_bank_payments: CardPayment[];
+}
+
 export interface VoucherAllocation {
   expense_entry_id: number;
   vendor_name: string;
@@ -431,6 +503,19 @@ export class AuditApiClient {
         tds_challans_paise: number;
       };
     }>(`/workspaces/${societyId}/months/${monthKey}`);
+  }
+
+  getCardReconciliation(societyId: number, monthKey: string) {
+    return this.request<CardMonth>(`/workspaces/${societyId}/months/${monthKey}/card-reconciliation`);
+  }
+
+  setCardDecision(societyId: number, payload: {
+    month_key: string; action: CardDecisionAction; target_id: number; linked_ids: number[]; note: string;
+  }) {
+    return this.request<CardMonth>(`/workspaces/${societyId}/card-reconciliation/decisions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 
   listFyVouchers(societyId: number) {

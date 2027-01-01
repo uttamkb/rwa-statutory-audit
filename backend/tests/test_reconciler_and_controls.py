@@ -182,7 +182,7 @@ def _add_cc_item(db, soc_id, txn_date, merchant, amount_p, key):
     )
 
 
-def test_card_statement_items_link_unique_card_expenses_only(tmp_path: Path):
+def test_legacy_card_items_do_not_prove_a_statement_settlement(tmp_path: Path):
     db = init_db(tmp_path / "cc.db")
     soc_id, _corp, oper_id = seed_society(db, tmp_path)
     pay_id = add_bank_txn(db, oper_id, "2026-04-15", "CC1", "BIL/BPAY/001/I CICI BANK CRED/001", debit_p=2000000)
@@ -208,12 +208,40 @@ def test_card_statement_items_link_unique_card_expenses_only(tmp_path: Path):
             (soc_id,),
         )
     }
-    assert linked == {amazon: pay_id, swiggy: pay_id}
-    assert twin_a not in linked and twin_b not in linked and lonely not in linked
-    assert rec["cc_items_linked"] == 2
-    assert rec["cc_items_ambiguous"] == 2  # the two Flipkart statement lines
-    # idempotent: a second run gives the same links
-    assert reconcile_month(db, soc_id, "2026-04")["cc_items_linked"] == 2
+    assert not linked
+    assert rec["cc_items_linked"] == 0
+    assert db.execute("SELECT classification FROM bank_transactions WHERE id = ?", (pay_id,)).fetchone()[0] == "CC_BILL_PAYMENT"
+    assert reconcile_month(db, soc_id, "2026-04")["cc_items_linked"] == 0
+    db.close()
+
+
+def test_reconcile_removes_old_automatic_card_links_across_months_but_preserves_manual(tmp_path: Path):
+    db = init_db(tmp_path / "legacy-links.db")
+    soc_id, _, account = seed_society(db, tmp_path)
+    bank = add_bank_txn(db, account, "2026-05-10", "CC2", "CREDIT CARD BILL", debit_p=10000)
+    expense = add_expense(db, soc_id, "2026-05-01", 10000, "Shop", "Goods", method="Credit Card")
+    _add_cc_item(db, soc_id, "2026-05-01", "SHOP", 10000, "old-card")
+    db.execute("UPDATE credit_card_items SET linked_bank_txn_id = ? WHERE society_id = ?", (bank, soc_id))
+    db.execute(
+        """INSERT INTO reconciliation_matches
+           (society_id, month_key, bank_txn_id, expense_entry_id, match_tier)
+           VALUES (?, '2026-05', ?, ?, 'TIER3_SPLIT_CC')""",
+        (soc_id, bank, expense),
+    )
+    db.execute(
+        """INSERT INTO reconciliation_matches
+           (society_id, month_key, bank_txn_id, expense_entry_id, match_tier)
+           VALUES (?, '2026-05', ?, ?, 'MANUAL_OVERRIDE')""",
+        (soc_id, bank, expense),
+    )
+    db.commit()
+
+    reconcile_month(db, soc_id, "2026-04")
+    tiers = [row[0] for row in db.execute(
+        "SELECT match_tier FROM reconciliation_matches WHERE month_key = '2026-05'"
+    )]
+    assert tiers == ["MANUAL_OVERRIDE"]
+    assert db.execute("SELECT linked_bank_txn_id FROM credit_card_items").fetchone()[0] is None
     db.close()
 
 

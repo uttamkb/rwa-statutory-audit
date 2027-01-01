@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS vouchers (
     ocr_amount_paise INTEGER NOT NULL DEFAULT 0,
     ocr_confidence TEXT NOT NULL DEFAULT 'UNREAD',
     ocr_raw_text TEXT NOT NULL DEFAULT '',
+    card_manual_details_verified INTEGER NOT NULL DEFAULT 0,
     UNIQUE(society_id, file_hash)
 );
 
@@ -127,6 +128,103 @@ CREATE TABLE IF NOT EXISTS receipt_reviews (
     voucher_file_hash TEXT NOT NULL,
     confirmed_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (society_id, expense_content_key)
+);
+
+CREATE TABLE IF NOT EXISTS card_statements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    file_hash TEXT NOT NULL,
+    source_path TEXT NOT NULL,
+    period_start TEXT,
+    period_end TEXT,
+    opening_paise INTEGER,
+    purchases_paise INTEGER,
+    payments_credits_paise INTEGER,
+    total_due_paise INTEGER,
+    card_ref TEXT,
+    issues_json TEXT NOT NULL DEFAULT '[]',
+    complete INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(society_id, file_hash)
+);
+
+CREATE TABLE IF NOT EXISTS card_statement_sources (
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    source_path TEXT NOT NULL,
+    statement_id INTEGER REFERENCES card_statements(id) ON DELETE SET NULL,
+    observed_hash TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('readable', 'locked', 'unreadable', 'not_statement')),
+    PRIMARY KEY (society_id, source_path)
+);
+
+CREATE TABLE IF NOT EXISTS card_statement_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    statement_id INTEGER NOT NULL REFERENCES card_statements(id) ON DELETE CASCADE,
+    source_key TEXT NOT NULL,
+    page INTEGER NOT NULL,
+    line INTEGER NOT NULL,
+    txn_date TEXT NOT NULL,
+    merchant TEXT NOT NULL,
+    amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+    kind TEXT NOT NULL CHECK(kind IN ('purchase', 'fee', 'payment', 'refund', 'credit_unknown')),
+    reference TEXT,
+    UNIQUE(statement_id, source_key)
+);
+
+CREATE TABLE IF NOT EXISTS card_expense_links (
+    line_id INTEGER PRIMARY KEY REFERENCES card_statement_lines(id) ON DELETE CASCADE,
+    expense_entry_id INTEGER NOT NULL REFERENCES expense_entries(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL CHECK(origin IN ('automatic', 'human')),
+    stale INTEGER NOT NULL DEFAULT 0,
+    evidence_hash TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS card_receipt_links (
+    line_id INTEGER PRIMARY KEY REFERENCES card_statement_lines(id) ON DELETE CASCADE,
+    voucher_id INTEGER NOT NULL REFERENCES vouchers(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL CHECK(origin IN ('automatic', 'human')),
+    stale INTEGER NOT NULL DEFAULT 0,
+    evidence_hash TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS card_receipt_active_voucher
+    ON card_receipt_links(voucher_id) WHERE stale = 0;
+
+CREATE TABLE IF NOT EXISTS card_settlements (
+    statement_id INTEGER PRIMARY KEY REFERENCES card_statements(id) ON DELETE CASCADE,
+    bank_txn_id INTEGER NOT NULL REFERENCES bank_transactions(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL CHECK(origin IN ('automatic', 'human')),
+    stale INTEGER NOT NULL DEFAULT 0,
+    evidence_hash TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS card_settlement_active_bank
+    ON card_settlements(bank_txn_id) WHERE stale = 0;
+
+CREATE TABLE IF NOT EXISTS card_link_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    link_type TEXT NOT NULL,
+    target_id INTEGER NOT NULL,
+    linked_id INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL,
+    note TEXT NOT NULL,
+    archived_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS card_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    society_id INTEGER NOT NULL REFERENCES societies(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT 'line',
+    target_id INTEGER NOT NULL,
+    linked_id INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    stale INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(society_id, action, target_type, target_id, linked_id)
 );
 
 CREATE TABLE IF NOT EXISTS reconciliation_matches (
@@ -255,5 +353,17 @@ def init_db(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.executescript(SCHEMA_SQL)
+    for table, columns in {
+        "card_expense_links": ("evidence_hash", "note"),
+        "card_receipt_links": ("note",),
+        "card_settlements": ("evidence_hash", "note"),
+    }.items():
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for column in columns:
+            if column not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    voucher_columns = {row["name"] for row in conn.execute("PRAGMA table_info(vouchers)")}
+    if "card_manual_details_verified" not in voucher_columns:
+        conn.execute("ALTER TABLE vouchers ADD COLUMN card_manual_details_verified INTEGER NOT NULL DEFAULT 0")
     conn.commit()
     return conn

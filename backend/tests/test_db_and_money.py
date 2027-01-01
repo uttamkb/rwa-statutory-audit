@@ -68,3 +68,23 @@ def test_receipt_review_migration_preserves_existing_links(tmp_path: Path):
         assert conn.execute("SELECT COUNT(*) FROM monthly_overrides").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM receipt_reviews").fetchone()[0] == 0
         conn.close()
+
+
+def test_card_schema_migrates_existing_database_twice(tmp_path: Path):
+    db_file = tmp_path / "legacy-card.db"
+    conn = init_db(db_file)
+    conn.execute(
+        "INSERT INTO societies (name, financial_year, workspace_dir) VALUES ('Test', 'FY 2026-27', '/legacy-card')"
+    )
+    conn.execute(
+        "INSERT INTO credit_card_items (society_id, content_key, txn_date, merchant) VALUES (1, 'legacy-line', '2026-04-01', 'Merchant')"
+    )
+    conn.commit()
+    conn.close()
+
+    for _ in range(2):
+        conn = init_db(db_file)
+        assert conn.execute("SELECT COUNT(*) FROM credit_card_items").fetchone()[0] == 1
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert {"card_statements", "card_statement_lines", "card_statement_sources", "card_decisions"} <= tables
+        conn.close()

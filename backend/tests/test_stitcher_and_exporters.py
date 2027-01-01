@@ -9,6 +9,74 @@ from rwa_audit.exporters.excel_pack import export_excel_audit_pack
 from rwa_audit.exporters.report_md import export_markdown_report
 
 
+def test_card_exports_share_cycle_evidence_and_deduplicate_across_months(tmp_path: Path):
+    from rwa_audit.engine.card_reconciliation import refresh_card_reconciliation, set_card_decision
+
+    db = init_db(tmp_path / "card-export.db")
+    soc_id, _, account = seed_society(db, tmp_path)
+    statement = db.execute(
+        """INSERT INTO card_statements
+           (society_id, file_hash, source_path, period_start, period_end,
+            opening_paise, purchases_paise, payments_credits_paise, total_due_paise, complete)
+           VALUES (?, 'statement', '/statement', '2026-03-17', '2026-04-16',
+                   50000, 30000, 55000, 25000, 1)""",
+        (soc_id,),
+    ).lastrowid
+    charge_ids = []
+    for number, (day, kind, value) in enumerate([
+        ("2026-03-20", "purchase", 10000), ("2026-03-21", "purchase", 10000),
+        ("2026-04-01", "purchase", 10000), ("2026-04-02", "refund", 5000),
+        ("2026-04-03", "payment", 50000),
+    ], 1):
+        line = db.execute(
+            """INSERT INTO card_statement_lines
+               (statement_id, source_key, page, line, txn_date, merchant, amount_paise, kind)
+               VALUES (?, ?, 1, ?, ?, 'Synthetic merchant', ?, ?)""",
+            (statement, f"line-{number}", number, day, value, kind),
+        ).lastrowid
+        if kind == "purchase":
+            charge_ids.append(line)
+    expense = add_expense(db, soc_id, "2026-04-04", 30000, "Various", "Grouped", method="Credit Card")
+    payment = add_bank_txn(db, account, "2026-05-01", "CC", "CREDIT CARD BILL", debit_p=25000)
+    db.execute("UPDATE bank_transactions SET classification = 'CC_BILL_PAYMENT' WHERE id = ?", (payment,))
+    set_card_decision(db, soc_id, "link_expense", expense, charge_ids, "Reviewed grouping")
+    refresh_card_reconciliation(db, soc_id)
+    db.commit()
+
+    workbook_path = export_excel_audit_pack(db, soc_id, ["2026-04", "2026-05"], tmp_path / "card-pack.xlsx")
+    report_path = export_markdown_report(db, soc_id, ["2026-04", "2026-05"], tmp_path / "card-report.md")
+    sheet = openpyxl.load_workbook(workbook_path, data_only=True)["Credit Card & Cut-Off Bridge"]
+    rows = list(sheet.iter_rows(min_row=2, values_only=True))
+    statements = [row for row in rows if row[0] == "Statement"]
+    allocations = [row for row in rows if row[0] == "Allocation"]
+    assert len(statements) == 1
+    assert statements[0][3] == 250
+    assert f"#{payment}" in str(statements[0][7])
+    assert len(allocations) == 1
+    assert allocations[0][3] == 300
+    assert "2026-03" in allocations[0][4] and "2026-04" in allocations[0][4]
+    assert allocations[0][5] == "proposed"
+    report = report_path.read_text(encoding="utf-8")
+    assert report.count("Statement #") == 1
+    assert "₹250.00" in report and "₹300.00" in report
+    assert "2026-03" in report and "2026-04" in report and "proposed" in report
+    assert "unlinked" in report
+    assert "Variance / Unpaid Payable" not in str(rows)
+    ledger = openpyxl.load_workbook(workbook_path, data_only=True)["Bank-to-Book Ledger"]
+    card_row = next(row for row in ledger.iter_rows(min_row=2, values_only=True) if row[3] == "CC")
+    assert card_row[5] == 250 and card_row[6] == 0
+
+    db.execute("UPDATE card_statements SET total_due_paise = NULL, complete = 0 WHERE id = ?", (statement,))
+    refresh_card_reconciliation(db, soc_id)
+    workbook_path = export_excel_audit_pack(db, soc_id, ["2026-04"], tmp_path / "incomplete.xlsx")
+    report_path = export_markdown_report(db, soc_id, ["2026-04"], tmp_path / "incomplete.md")
+    sheet = openpyxl.load_workbook(workbook_path, data_only=True)["Credit Card & Cut-Off Bridge"]
+    incomplete = next(row for row in sheet.iter_rows(min_row=2, values_only=True) if row[0] == "Statement")
+    assert incomplete[3] == "unknown" and "settlement: unknown" in incomplete[5]
+    assert "due: unknown" in report_path.read_text(encoding="utf-8")
+    db.close()
+
+
 def test_exports_distinguish_verified_suggested_and_unlinked_receipts(tmp_path: Path):
     db = init_db(tmp_path / "reviews.db")
     soc, _, account = seed_society(db, tmp_path)

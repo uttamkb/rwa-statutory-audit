@@ -151,6 +151,8 @@ def run_rwa_controls(
     society_id: int,
     month_key: str,
     approval_threshold_paise: int = 2500000,
+    *,
+    commit: bool = True,
 ) -> list[dict]:
     """Run Indian RWA statutory controls for a month and persist into audit_findings."""
     society = conn.execute(
@@ -342,6 +344,9 @@ def run_rwa_controls(
         sample_rows = ", ".join(f"Row {r['source_row_no']}" for r in unvouched[:5])
         if len(unvouched) > 5:
             sample_rows += "..."
+        missing_charge_receipts = sum(r.get("missing_charge_receipts", 0) for r in unvouched)
+        if missing_charge_receipts:
+            sample_rows += f"; {missing_charge_receipts} card charge receipt(s) missing"
         _add(
             "Low",
             "Receipt Verification (Manual Approval)",
@@ -350,7 +355,8 @@ def run_rwa_controls(
             sample_rows,
         )
 
-    conn.commit()
+    if commit:
+        conn.commit()
     refresh_shared_bill_findings(conn, society_id)
     return [
         dict(row)

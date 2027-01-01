@@ -8,6 +8,7 @@ import sqlite3
 from rwa_audit.exporters.period_balances import included_period_balances
 from rwa_audit.branding import COPYRIGHT_LINE
 from rwa_audit.engine.receipt_reviews import reconciled_receipt_reviews
+from rwa_audit.engine.card_reconciliation import get_card_period
 from rwa_audit.licensing import DRAFT_BANNER
 from rwa_audit.exporters.statements import SIGNATORIES, build_statements, signoff_facts
 from rwa_audit.money import format_inr
@@ -129,7 +130,7 @@ def export_markdown_report(
         locked_list = ", ".join(f"`{r['month_key']}/{r['file_name']}`" for r in locked_pdfs)
         lines.append(
             f"- **Locked Corporate CC / Encrypted PDFs Flagged for Human Check ({len(locked_pdfs)}):** {locked_list} "
-            "*(individual card purchases are reconciled via Expense Tracker & monthly bills)*"
+            "*(unlock and review statement evidence before drawing conclusions)*"
         )
     lines.extend([
         "",
@@ -152,12 +153,13 @@ def export_markdown_report(
         "## Treasurer Pre-Audit Action Checklist",
         "",
         "1. Review every item on the **Unrecorded Bank Outflows** tab and either record the missing expense or classify it as a non-expense transfer/refund.",
-        "2. Confirm all **Credit Card & Cut-Off Bridge** variances (March-paid-in-April prior-FY settlements and Nov-unpaid card payables).",
+        "2. Review **Credit Card & Cut-Off Bridge** evidence, proposed allocations, and any unknown or unmatched settlements.",
         "3. Verify **Fund Separation** findings where routine operating expenses were paid from the Corpus account.",
         "4. Obtain missing MC/Treasurer sign-off for high-value payments (≥ ₹25,000) flagged under **Approval Control**.",
         "5. Hand over the organized **Voucher Index** and monthly receipt folders to the statutory auditor for physical/visual vouching.",
         "",
     ])
+    lines.extend(_card_sections(conn, society_id, months))
     lines.extend(_statement_sections(conn, society_id, months))
     lines.extend([
         "---",
@@ -166,6 +168,57 @@ def export_markdown_report(
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
     return out_path
+
+
+def _card_sections(conn: sqlite3.Connection, society_id: int, months: list[str]) -> list[str]:
+    card = get_card_period(conn, society_id, months)
+    lines = [
+        "## Credit Card Cycle Evidence",
+        "",
+        "A bank card payment is a settlement, not another expense. Proposed month allocations do not change the tracker or post accounting adjustments; prior-FY treatment requires review.",
+        "",
+    ]
+
+    def safe(value: object) -> str:
+        return str(value).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+
+    def money(value: int | None) -> str:
+        return format_inr(value) if value is not None else "unknown"
+
+    if not card["statements"]:
+        lines.extend(["No statement evidence was available for the selected period.", ""])
+    for statement in card["statements"]:
+        payment = statement["bank_payment"]
+        lines.extend([
+            f"### Statement #{statement['id']}",
+            "",
+            f"- Period: {safe(statement['period_start'] or 'unknown')} to {safe(statement['period_end'] or 'unknown')}",
+            f"- Opening: {money(statement['opening_paise'])}; purchases/fees: {money(statement['purchases_paise'])}; payments/credits: {money(statement['payments_credits_paise'])}; due: {money(statement['total_due_paise'])}",
+            f"- Balance: {statement['balance_status']}; settlement: {statement['settlement_status']}",
+            f"- Bank evidence: #{payment['id']} on {payment['txn_date']} for {money(payment['debit_paise'])}" if payment else "- Bank evidence: not linked",
+            *[f"- Issue: {safe(issue)}" for issue in statement["issues"]],
+            "",
+        ])
+    if card["purchases"]:
+        lines.extend(["| Purchase date | Merchant | Amount | Purchase | Receipt |", "|---|---|---:|---|---|"])
+        for purchase in card["purchases"]:
+            lines.append(
+                f"| {safe(purchase['txn_date'])} | {safe(purchase['merchant'])} | {money(purchase['amount_paise'])} "
+                f"| {purchase['purchase_status']} | {purchase['receipt_status']} |"
+            )
+        lines.append("")
+    for allocation in card["allocations"]:
+        distribution = "; ".join(f"{key}: {money(value)}" for key, value in sorted(allocation["months"].items()))
+        lines.append(
+            f"- Tracker #{allocation['expense_entry_id']} original {money(allocation['amount_paise'])}; "
+            f"{allocation['review_status']} allocation: {distribution}"
+        )
+    for payment in card["unmatched_bank_payments"]:
+        lines.append(
+            f"- Unmatched bank payment #{payment['id']} on {payment['txn_date']}: {money(payment['debit_paise'])} — review required."
+        )
+    lines.append("")
+    return lines
 
 
 def _statement_sections(conn: sqlite3.Connection, society_id: int, months: list[str]) -> list[str]:

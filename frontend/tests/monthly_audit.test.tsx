@@ -184,6 +184,24 @@ function setupApi(detailProvider: () => any) {
 }
 
 describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tabs", () => {
+  it("explains that a monthly refresh can update cross-month results", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={() => {}} />);
+    expect(await screen.findByText(/Refresh scans all workspace files; cross-month matches and controls may update other months/i)).toBeTruthy();
+  });
+
+  it("shows statement-cycle evidence instead of a calendar-month card variance", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    vi.spyOn(api, "getCardReconciliation").mockResolvedValue({
+      month_key: "2026-04", statements: [], purchases: [], allocations: [],
+      available_expenses: [], available_receipts: [], unmatched_bank_payments: [],
+    });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Credit Card, Cash & TDS/i }));
+    expect(await screen.findByRole("heading", { name: "Credit card reconciliation" })).toBeTruthy();
+    expect(screen.queryByText("Cycle Timing Variance")).toBeNull();
+  });
+
   it("does not display an old society's late month response after switching societies", async () => {
     const oldDetail = makeMonthDetail();
     oldDetail.matched[0].vendor_name = "Old Society Vendor";

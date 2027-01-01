@@ -8,7 +8,7 @@ from datetime import date as _date
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +21,9 @@ from rwa_audit.api.guards import LOOPBACK_ORIGIN_REGEX
 from rwa_audit.branding import COPYRIGHT_LINE, OWNER_NAME, PRODUCT_NAME, SUPPORT_EMAIL
 from rwa_audit.db import init_db
 from rwa_audit.engine.controls import refresh_shared_bill_findings, remediation_for, run_rwa_controls
+from rwa_audit.engine.card_reconciliation import (
+    CardConflictError, CardNotFoundError, get_card_month, refresh_card_reconciliation, set_card_decision,
+)
 from rwa_audit.engine.income import CATEGORIES as INCOME_CATEGORIES, income_rows, set_income_category
 from rwa_audit.engine.reconciler import near_split_hint, reconcile_month
 from rwa_audit.engine.stitcher import apply_override, delete_override, stitch_period, unlink_voucher, unstitch
@@ -50,7 +53,7 @@ from rwa_audit.licensing import canonical_fy, verify_licence
 from rwa_audit.money import to_paise
 from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, OcrPdfReadError, ocr_available, ocr_image, ocr_installed, ocr_pdf_first_page
 from rwa_audit.parsers.balance_check import BalanceMismatchError as SharedBalanceMismatchError
-from rwa_audit.parsers.bills_scanner import extract_pdf_hints, scan_bills_folder
+from rwa_audit.parsers.bills_scanner import _sha256_file, extract_pdf_hints, scan_bills_folder
 from rwa_audit.parsers.expense_tracker import import_expense_tracker
 from rwa_audit.parsers.generic_bank_tabular import UnrecognizedBankFormatError, save_bank_csv_profile
 from rwa_audit.parsers.icici_bank import BalanceMismatchError
@@ -124,6 +127,18 @@ class UnlinkVoucherRequest(BaseModel):
 class ReceiptReviewRequest(BaseModel):
     expense_entry_id: int
     voucher_id: int
+
+
+class CardDecisionRequest(BaseModel):
+    month_key: str
+    action: Literal[
+        "link_expense", "unlink_expense", "reject_expense_suggestion", "restore_expense_suggestion",
+        "link_receipt", "unlink_receipt", "reject_receipt_suggestion", "restore_receipt_suggestion",
+        "link_settlement", "unlink_settlement", "mark_unpaid", "confirm_allocation", "reopen_allocation",
+    ]
+    target_id: int
+    linked_ids: list[int] = []
+    note: str = ""
 
 
 class VoucherCorrectionRequest(BaseModel):
@@ -603,6 +618,7 @@ def create_app(
         fiscal_year = _fiscal_year_for(soc)
         unpaired = {mk for mk in unstitch(conn, soc["id"]) if fiscal_year.contains_month(mk)}
         results = [reconcile_month(conn, soc["id"], mk) for mk in months]
+        refresh_card_reconciliation(conn, soc["id"])
         stitch_period(conn, soc["id"], sorted(unpaired.union(months)))
         return results
 
@@ -1142,6 +1158,49 @@ def create_app(
             rec = _reconcile_months(soc, [month_key])[0]
             return {"reconciliation": rec, "findings": _findings(society_id, month_key)}
 
+    def _refresh_card_controls(soc: sqlite3.Row, months: set[str]) -> None:
+        fiscal_year = _fiscal_year_for(soc)
+        months.update(row[0] for row in conn.execute(
+            """SELECT DISTINCT e.month_key FROM card_expense_links x
+               JOIN expense_entries e ON e.id = x.expense_entry_id WHERE e.society_id = ?""",
+            (soc["id"],),
+        ))
+        for month in sorted(month for month in months if fiscal_year.contains_month(month)):
+            run_rwa_controls(conn, soc["id"], month, soc["approval_threshold_paise"], commit=False)
+
+    @app.get("/workspaces/{society_id}/months/{month_key}/card-reconciliation")
+    def card_reconciliation_month(society_id: int, month_key: str):
+        with db_lock:
+            soc = _get_society(society_id)
+            _require_in_scope_month(soc, month_key)
+            with conn:
+                refresh_card_reconciliation(conn, society_id)
+                _refresh_card_controls(soc, {month_key})
+                return get_card_month(conn, society_id, month_key)
+
+    @app.post("/workspaces/{society_id}/card-reconciliation/decisions")
+    def card_reconciliation_decision(society_id: int, req: CardDecisionRequest):
+        with db_lock:
+            soc = _get_society(society_id)
+            _require_in_scope_month(soc, req.month_key)
+            try:
+                with conn:
+                    refresh_card_reconciliation(conn, society_id)
+                    months = {req.month_key}
+                    months.update(row[0] for row in conn.execute(
+                        """SELECT DISTINCT e.month_key FROM card_expense_links x
+                           JOIN expense_entries e ON e.id = x.expense_entry_id WHERE e.society_id = ?""",
+                        (society_id,),
+                    ))
+                    set_card_decision(conn, society_id, req.action, req.target_id, req.linked_ids, req.note)
+                    refresh_card_reconciliation(conn, society_id)
+                    _refresh_card_controls(soc, months)
+                    return get_card_month(conn, society_id, req.month_key)
+            except CardNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except CardConflictError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.get("/workspaces/{society_id}/months/{month_key}")
     def get_month_detail(society_id: int, month_key: str):
         with db_lock:
@@ -1633,10 +1692,15 @@ def create_app(
                 params.append(d)
             if not sets:
                 raise HTTPException(status_code=400, detail="Nothing to correct.")
+            verified_details = int(
+                req.amount_inr is not None and paise > 0
+                and req.vendor is not None and bool(req.vendor.strip())
+                and req.date is not None and bool(req.date.strip())
+            )
             conn.execute(
-                f"UPDATE vouchers SET {', '.join(sets)}, ocr_confidence = 'MANUAL' "
+                f"UPDATE vouchers SET {', '.join(sets)}, ocr_confidence = 'MANUAL', card_manual_details_verified = ? "
                 "WHERE id = ? AND society_id = ?",
-                (*params, voucher_id, society_id),
+                (*params, verified_details, voucher_id, society_id),
             )
             conn.commit()
             # A corrected amount/vendor can unlock an auto-match: re-reconcile just this month
@@ -1652,7 +1716,7 @@ def create_app(
         with db_lock:
             soc = _get_society(society_id)
             v = conn.execute(
-                "SELECT file_path, file_name, month_key FROM vouchers WHERE id = ? AND society_id = ?",
+                "SELECT file_path, file_name, file_hash, month_key FROM vouchers WHERE id = ? AND society_id = ?",
                 (voucher_id, society_id),
             ).fetchone()
             if not v:
@@ -1663,6 +1727,8 @@ def create_app(
                 raise HTTPException(status_code=403, detail="Unsupported voucher file type")
             if not fpath.is_file():
                 raise HTTPException(status_code=404, detail="Voucher file missing on disk")
+            if _sha256_file(fpath) != v["file_hash"]:
+                raise HTTPException(status_code=409, detail="Receipt file changed; refresh the workspace and review it again")
             return FileResponse(fpath, filename=v["file_name"], content_disposition_type="inline")
 
     @app.post("/workspaces/{society_id}/export")
@@ -1716,6 +1782,7 @@ def create_app(
             ]
             if stale:
                 _reconcile_months(soc, stale)
+            refresh_card_reconciliation(conn, society_id)
             stitched = stitch_period(conn, society_id, months)
             safe_fy = soc["financial_year"].replace(" ", "_").replace("/", "-")
             xlsx_name = f"Statutory_Audit_Pack_{safe_fy}.xlsx"

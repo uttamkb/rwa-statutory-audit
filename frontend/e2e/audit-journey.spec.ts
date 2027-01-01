@@ -103,7 +103,7 @@ test("[QA-BROWSER-001] full user journey: 1-click setup, rupee search, cross-mon
   // Check Credit Card, Cash & TDS tab (Fixes F16!)
   await page.getByRole("tab", { name: /Credit Card, Cash & TDS/i }).click();
   await expect(page.getByText("Petty Cash Imprest")).toBeVisible();
-  await expect(page.getByText("Credit Card Cut-Off Bridge")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Credit card reconciliation" })).toBeVisible();
 
   // 3. Daily Expense Logger — log a new expense with receipt attachment & export Excel register
   await page.getByRole("button", { name: /2\. Log Expense/i }).click();

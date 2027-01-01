@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -15,6 +16,8 @@ from pdfplumber.utils.exceptions import PdfminerException
 
 from rwa_audit.db import content_hash
 from rwa_audit.money import to_paise
+from rwa_audit.parsers.card_rows import parse_card_lines
+from rwa_audit.parsers.card_statement import parse_card_statement
 from rwa_audit.parsers.ocr import MAX_PLAUSIBLE_PAISE, ocr_image, ocr_pdf_first_page, parse_receipt_lines
 
 _SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
@@ -40,53 +43,6 @@ _AMOUNT_RE = re.compile(
     re.I,
 )
 _INV_RE = re.compile(r"(?:invoice|bill|receipt)\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Za-z0-9/\-_]+)", re.I)
-_CC_TXN_RE = re.compile(
-    r"^\s*(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{1,2}[\s\-]+[A-Za-z]{3,9}[\s\-,]+\d{2,4})"
-    r"\s+(.+?)\s+(?:₹|Rs\.?|INR)?\s*([0-9][0-9,]*\.\d{2})\s*(CR|DR|Cr|Dr)?\s*$",
-)
-_MONTHS = {m: i for i, m in enumerate(
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
-_SERIAL_RE = re.compile(r"^\d{8,}\s+")          # bank reference/serial number before the merchant
-_TRAILING_POINTS_RE = re.compile(r"(?:\s+-?\d{1,6})+$")  # reward points / intl flag after the merchant
-
-
-def _parse_card_date(raw: str) -> str:
-    raw = raw.strip()
-    m = re.match(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$", raw)
-    if m:
-        d, mo, y = (int(x) for x in m.groups())
-    else:
-        m = re.match(r"(\d{1,2})[\s\-]+([A-Za-z]{3,9})[\s\-,]+(\d{2,4})$", raw)
-        if not m or m.group(2)[:3].lower() not in _MONTHS:
-            raise ValueError(raw)
-        d, mo, y = int(m.group(1)), _MONTHS[m.group(2)[:3].lower()], int(m.group(3))
-    if y < 100:
-        y += 2000
-    return f"{y:04d}-{mo:02d}-{d:02d}"
-
-
-def parse_card_lines(text: str) -> list[dict]:
-    """Purchases (debits) from the text of a credit-card statement; credits/payments are skipped."""
-    items: list[dict] = []
-    for line in text.splitlines():
-        m = _CC_TXN_RE.search(line.strip())
-        if not m:
-            continue
-        d_raw, merchant, amt_raw, crdr = m.groups()
-        if (crdr or "").upper() == "CR":
-            continue
-        merchant = _TRAILING_POINTS_RE.sub("", _SERIAL_RE.sub("", merchant.strip())).strip()
-        try:
-            txn_date = _parse_card_date(d_raw)
-            amount = to_paise(amt_raw)
-        except ValueError:
-            continue
-        if not merchant or amount <= 0:
-            continue
-        items.append({"txn_date": txn_date, "merchant": merchant, "amount_paise": amount})
-    return items
-
-
 @dataclass
 class BillsScanResult:
     vouchers_added: int = 0
@@ -138,6 +94,7 @@ def extract_pdf_hints(pdf_path: Path, password: str | None = None) -> dict:
     try:
         with pdfplumber.open(pdf_path, password=password or "") as pdf:
             texts = [(p.extract_text() or "") for p in pdf.pages[:10]]
+            pages_truncated = len(pdf.pages) > 10
             full_text = "\n".join(texts).strip()
     except PDFPasswordIncorrect:
         return {"password_required": True, "is_cc_statement": False, "raw_text": ""}
@@ -184,7 +141,128 @@ def extract_pdf_hints(pdf_path: Path, password: str | None = None) -> dict:
         "vendor": parsed.vendor if parsed and not is_cc else "",
         "txn_date": parsed.txn_date if parsed and not is_cc else "",
         "cc_items": cc_items,
+        "page_texts": texts,
+        "pages_truncated": pages_truncated,
     }
+
+
+def _record_card_source(
+    conn: sqlite3.Connection,
+    society_id: int,
+    file_path: Path,
+    file_hash: str,
+    state: str,
+    pages: list[str] | None = None,
+    pages_truncated: bool = False,
+) -> None:
+    source_path = str(file_path)
+    previous = conn.execute(
+        "SELECT statement_id FROM card_statement_sources WHERE society_id = ? AND source_path = ?",
+        (society_id, source_path),
+    ).fetchone()
+    old_id = previous[0] if previous else None
+    statement_id = old_id
+    parsed = parse_card_statement(pages, file_hash) if pages is not None else None
+    if parsed and pages_truncated:
+        parsed["issues"].append("Statement has pages beyond extraction limit")
+        parsed["complete"] = False
+
+    conn.execute("SAVEPOINT card_source")
+    try:
+        if parsed is not None:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO card_statements
+                  (society_id, file_hash, source_path, period_start, period_end, opening_paise,
+                   purchases_paise, payments_credits_paise, total_due_paise, card_ref, issues_json, complete)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    society_id, file_hash, source_path, parsed["period_start"], parsed["period_end"],
+                    parsed["opening_paise"], parsed["purchases_paise"], parsed["payments_credits_paise"],
+                    parsed["total_due_paise"], parsed["card_ref"], json.dumps(parsed["issues"]), int(parsed["complete"]),
+                ),
+            )
+            statement_id = conn.execute(
+                "SELECT id FROM card_statements WHERE society_id = ? AND file_hash = ?",
+                (society_id, file_hash),
+            ).fetchone()[0]
+            for line in parsed["lines"]:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO card_statement_lines
+                      (statement_id, source_key, page, line, txn_date, merchant, amount_paise, kind, reference)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        statement_id, line["source_key"], line["page"], line["line"], line["txn_date"],
+                        line["merchant"], line["amount_paise"], line["kind"], line["reference"],
+                    ),
+                )
+        elif old_id is None:
+            conn.execute("RELEASE SAVEPOINT card_source")
+            return
+
+        conn.execute(
+            """
+            INSERT INTO card_statement_sources (society_id, source_path, statement_id, observed_hash, state)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(society_id, source_path) DO UPDATE SET
+              statement_id = excluded.statement_id, observed_hash = excluded.observed_hash, state = excluded.state
+            """,
+            (society_id, source_path, statement_id, file_hash, state),
+        )
+        if statement_id is not None and state == "readable":
+            conn.execute("UPDATE card_statements SET active = 1 WHERE id = ?", (statement_id,))
+        if old_id is not None and (old_id != statement_id or state != "readable"):
+            still_readable = conn.execute(
+                "SELECT 1 FROM card_statement_sources WHERE statement_id = ? AND state = 'readable' LIMIT 1",
+                (old_id,),
+            ).fetchone()
+            if not still_readable:
+                conn.execute("UPDATE card_statements SET active = 0 WHERE id = ?", (old_id,))
+                conn.execute(
+                    """UPDATE card_decisions SET stale = 1 WHERE society_id = ? AND
+                       ((target_type = 'statement' AND target_id = ?) OR
+                        (target_type = 'line' AND target_id IN
+                          (SELECT id FROM card_statement_lines WHERE statement_id = ?)))""",
+                    (society_id, old_id, old_id),
+                )
+                conn.execute(
+                    """UPDATE card_decisions SET stale = 1
+                       WHERE society_id = ? AND target_type = 'expense' AND action = 'confirm_allocation'
+                         AND target_id IN (
+                             SELECT x.expense_entry_id FROM card_expense_links x
+                             JOIN card_statement_lines l ON l.id = x.line_id WHERE l.statement_id = ?
+                         )""",
+                    (society_id, old_id),
+                )
+                conn.execute(
+                    "UPDATE card_expense_links SET stale = 1 WHERE line_id IN (SELECT id FROM card_statement_lines WHERE statement_id = ?)",
+                    (old_id,),
+                )
+                conn.execute(
+                    "UPDATE card_receipt_links SET stale = 1 WHERE line_id IN (SELECT id FROM card_statement_lines WHERE statement_id = ?)",
+                    (old_id,),
+                )
+                conn.execute("UPDATE card_settlements SET stale = 1 WHERE statement_id = ?", (old_id,))
+        conn.execute("RELEASE SAVEPOINT card_source")
+    except sqlite3.Error:
+        conn.execute("ROLLBACK TO SAVEPOINT card_source")
+        conn.execute("RELEASE SAVEPOINT card_source")
+        raise
+
+
+def _mark_missing_card_sources(conn: sqlite3.Connection, society_id: int, bills_root: Path) -> None:
+    root = bills_root.resolve()
+    sources = conn.execute(
+        "SELECT source_path, observed_hash FROM card_statement_sources WHERE society_id = ? AND state = 'readable'",
+        (society_id,),
+    ).fetchall()
+    for source in sources:
+        path = Path(source["source_path"])
+        if path.resolve().is_relative_to(root) and not path.exists():
+            _record_card_source(conn, society_id, path, source["observed_hash"], "unreadable")
 
 
 def scan_bills_folder(
@@ -200,6 +278,8 @@ def scan_bills_folder(
     bills_root = Path(bills_root)
     result = BillsScanResult()
     if not bills_root.exists():
+        _mark_missing_card_sources(conn, society_id, bills_root)
+        conn.commit()
         return result
 
     passwords = pdf_passwords or {}
@@ -240,6 +320,12 @@ def scan_bills_folder(
                 continue
 
             fhash = _sha256_file(file_path)
+            conn.execute(
+                """UPDATE card_receipt_links SET stale = 1 WHERE stale = 0 AND voucher_id IN (
+                     SELECT id FROM vouchers WHERE society_id = ? AND file_path = ? AND file_hash != ?
+                   )""",
+                (society_id, str(file_path), fhash),
+            )
             existing = conn.execute(
                 "SELECT id, month_key, ocr_confidence FROM vouchers WHERE society_id = ? AND file_hash = ?",
                 (society_id, fhash),
@@ -269,9 +355,11 @@ def scan_bills_folder(
                 if hints.get("password_required"):
                     result.password_required_files.append(str(file_path))
                     ocr_conf = "PASSWORD_REQUIRED"
+                    _record_card_source(conn, society_id, file_path, fhash, "locked")
                 elif hints.get("error"):
                     result.unreadable_files.append(str(file_path))
                     ocr_conf = "PDF_ERROR"
+                    _record_card_source(conn, society_id, file_path, fhash, "unreadable")
                 else:
                     ocr_raw = hints.get("raw_text", "")
                     ocr_inv = hints.get("invoice_no", "")
@@ -283,12 +371,10 @@ def scan_bills_folder(
                         ocr_conf = "PDF_TEXT"
                     if hints.get("is_cc_statement"):
                         result.cc_statements_found.append(str(file_path))
-                        if hints.get("cc_items"):
-                            # a re-scan replaces this statement's lines instead of duplicating them
-                            conn.execute(
-                                "DELETE FROM credit_card_items WHERE society_id = ? AND statement_file = ?",
-                                (society_id, file_path.name),
-                            )
+                        _record_card_source(
+                            conn, society_id, file_path, fhash, "readable",
+                            hints["page_texts"], hints["pages_truncated"],
+                        )
                         for item in hints.get("cc_items", []):
                             ckey = content_hash(
                                 society_id, file_path.name, item["txn_date"], item["merchant"], item["amount_paise"]
@@ -310,6 +396,8 @@ def scan_bills_folder(
                                     item["amount_paise"],
                                 ),
                             )
+                    else:
+                        _record_card_source(conn, society_id, file_path, fhash, "not_statement")
 
             if ext != ".pdf" and run_ocr and not already_ocred:
                 o = ocr_image(file_path)
@@ -401,5 +489,6 @@ def scan_bills_folder(
                 )
                 result.vouchers_added += 1
 
+    _mark_missing_card_sources(conn, society_id, bills_root)
     conn.commit()
     return result
