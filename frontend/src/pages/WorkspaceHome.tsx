@@ -326,11 +326,12 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
     }
   }
 
+  const hasNoBankStatements = Boolean(importRes) && (importRes.bank_statements?.length ?? 0) === 0;
   const hasUnverifiedBank =
-    importRes?.bank_statements?.some((b: any) => !b.balance_verified && b.variance_paise !== 0) ??
+    importRes?.bank_statements?.some((b: any) => !b.balance_verified || b.variance_paise !== 0) ??
     false;
   const hasUnmappedBank = (importRes?.unmapped_bank_files?.length ?? 0) > 0;
-  const needsAttention = hasUnverifiedBank || hasZeroExpenses || hasUnmappedBank;
+  const needsAttention = hasNoBankStatements || hasUnverifiedBank || hasZeroExpenses || hasUnmappedBank;
   const hasAnyEnteredPassword =
     importRes?.password_required_files?.some((fp: string) => Boolean(pdfPasswords[fp]?.trim())) ??
     false;
@@ -635,7 +636,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
             <button
               type="button"
               onClick={() => setShowAdvancedPolicy((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900"
+              className="inline-flex min-h-8 items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900"
             >
               {showAdvancedPolicy ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
               Optional Audit Settings (Petty Cash Box &amp; MC Approval Limit)
@@ -781,6 +782,17 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
               </>
             )}
           </div>
+
+          {hasNoBankStatements && (
+            <p className="text-xs text-amber-950">
+              No bank statements were imported. Add statements before relying on bank balance verification.
+            </p>
+          )}
+          {hasUnverifiedBank && (
+            <p className="text-xs text-amber-950">
+              Bank balances could not be verified for every imported statement. Review the account details below.
+            </p>
+          )}
 
           {hasZeroExpenses && (
             <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-900 text-xs">

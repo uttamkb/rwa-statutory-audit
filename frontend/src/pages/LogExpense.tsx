@@ -693,35 +693,37 @@ export function LogExpense({ api, societyId }: Props) {
       )}
 
       {showCutoverBanner && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-800 flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1 max-w-3xl">
-            <p className="font-semibold text-slate-900">
-              Switched mid-year? Here&apos;s where your old &amp; new expenses live
-            </p>
-            <p className="text-slate-700 leading-relaxed">
-              Your <strong>{effectiveImportedCount}</strong> earlier Excel entries are already
-              loaded below. Record every new daily expense here — the app combines both into{" "}
-              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">
-                audit_output/consolidated/{trackerSync.target_name || "Expense_tracker_AppExport.xlsx"}
-              </code>
-              . Keep your original file in{" "}
-              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>{" "}
-              untouched and do not copy{" "}
-              <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">*_AppExport.xlsx</code>{" "}
-              back into <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>.
-            </p>
+        <details className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-800">
+          <summary className="cursor-pointer font-semibold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">
+            Switched mid-year? Here&apos;s where your old &amp; new expenses live
+          </summary>
+          <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 max-w-3xl">
+              <p className="text-slate-700 leading-relaxed">
+                Your <strong>{effectiveImportedCount}</strong> earlier Excel entries are already
+                loaded below. Record every new daily expense here — the app combines both into{" "}
+                <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">
+                  audit_output/consolidated/{trackerSync.target_name || "Expense_tracker_AppExport.xlsx"}
+                </code>
+                . Keep your original file in{" "}
+                <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>{" "}
+                untouched and do not copy{" "}
+                <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">*_AppExport.xlsx</code>{" "}
+                back into <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">register/</code>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCutoverDismissed(true);
+                writeCutoverDismissed(societyId);
+              }}
+              className="rounded-md border border-blue-300 bg-white px-3 py-1 text-xs font-semibold text-blue-900 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              Got it
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setCutoverDismissed(true);
-              writeCutoverDismissed(societyId);
-            }}
-            className="rounded-md border border-blue-300 bg-white px-3 py-1 text-xs font-semibold text-blue-900 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-          >
-            Got it
-          </button>
-        </div>
+        </details>
       )}
 
       {/* Persistent ARIA live region so assistive tech reliably announces updates */}

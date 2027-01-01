@@ -21,7 +21,12 @@
     "afterPack": "scripts/adhoc-sign.js",
     "files": [
       "main.js",
-      "preload.js"
+      "preload.js",
+      "setup-state.js",
+      "setup.html",
+      "setup.css",
+      "setup-preload.js",
+      "setup-renderer.js"
     ],
     "extraResources": [
       {

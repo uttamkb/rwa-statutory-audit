@@ -286,8 +286,10 @@ describe("LogExpense receipt preview", () => {
 
     render(<LogExpense api={api} societyId={17} />);
     expect(await screen.findByText(/Switched mid-year\?/i)).toBeTruthy();
+    const guidance = screen.getByText(/Switched mid-year\?/i).closest("details");
+    expect(guidance?.open).toBe(false);
+    fireEvent.click(screen.getByText(/Switched mid-year\?/i));
     expect(screen.getByText(/do not copy/i)).toBeTruthy();
-
     fireEvent.click(screen.getByRole("button", { name: /Got it/i }));
     expect(screen.queryByText(/Switched mid-year\?/i)).toBeNull();
   });

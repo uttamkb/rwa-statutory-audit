@@ -67,8 +67,8 @@ test("card cycle review survives refresh with cross-month allocations and receip
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(workspace);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified & 2 Month\(s\) Reconciled/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   await page.getByRole("tab", { name: /Credit Card, Cash & TDS/i }).click();
   const card = page.getByRole("region", { name: "Credit card reconciliation" });
   await expect(card.getByText("ALPHA STORE")).toBeVisible();

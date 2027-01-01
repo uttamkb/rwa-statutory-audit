@@ -1,0 +1,157 @@
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --audit-chrome: #20202f;
+  --audit-chrome-solid: #20202f;
+  --audit-chrome-border: #414154;
+  --audit-control-surface: #29283a;
+  --audit-control-border: #4a495d;
+  --audit-workspace: #171721;
+  --audit-sidebar: #20202f;
+}
+
+:root[data-theme="dark"] body {
+  background-color: #15151f;
+  color: #eeedf6;
+}
+
+:root[data-theme="dark"] .appearance-switch button {
+  color: #c4c3d5;
+}
+
+:root[data-theme="dark"] .appearance-switch button[aria-pressed="true"] {
+  background: #4a4664;
+  color: #fff;
+}
+
+:root[data-theme="dark"] :is(.bg-white, .bg-white\/70, .bg-white\/80, .bg-white\/90) {
+  background-color: #242431;
+}
+
+:root[data-theme="dark"] :is(.bg-slate-50, .bg-slate-100, .bg-slate-100\/80) {
+  background-color: #2b2b3a;
+}
+
+:root[data-theme="dark"] :is(.bg-slate-200, .bg-slate-200\/70, .bg-slate-200\/80) {
+  background-color: #383849;
+}
+
+:root[data-theme="dark"] :is(.bg-blue-50, .bg-blue-50\/70, .bg-blue-100, .bg-indigo-50\/70) {
+  background-color: #252f49;
+}
+
+:root[data-theme="dark"] :is(.bg-emerald-50, .bg-emerald-50\/60, .bg-emerald-100, .bg-emerald-200) {
+  background-color: #193d34;
+}
+
+:root[data-theme="dark"] :is(.bg-amber-50, .bg-amber-50\/40, .bg-amber-100, .bg-amber-200) {
+  background-color: #43331f;
+}
+
+:root[data-theme="dark"] :is(.bg-rose-50, .bg-rose-50\/70, .bg-rose-100, .bg-red-50, .bg-red-100) {
+  background-color: #492832;
+}
+
+:root[data-theme="dark"] :is(.text-slate-700, .text-slate-800, .text-slate-900, .text-slate-950) {
+  color: #eeedf6;
+}
+
+:root[data-theme="dark"] :is(.text-slate-500, .text-slate-600) {
+  color: #bfc0d1;
+}
+
+:root[data-theme="dark"] :is(.text-blue-700, .text-blue-800, .text-blue-900, .text-blue-950, .text-indigo-700, .text-indigo-800) {
+  color: #b8caff;
+}
+
+:root[data-theme="dark"] :is(.text-emerald-700, .text-emerald-800, .text-emerald-900) {
+  color: #a4eacb;
+}
+
+:root[data-theme="dark"] :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-amber-950) {
+  color: #f5d69c;
+}
+
+:root[data-theme="dark"] :is(.text-rose-700, .text-rose-800, .text-rose-900, .text-red-700, .text-red-800) {
+  color: #ffc0c8;
+}
+
+:root[data-theme="dark"] :is(.border-slate-100, .border-slate-200, .border-slate-300, .border-slate-400, .border-indigo-100, .border-indigo-200) {
+  border-color: #484859;
+}
+
+:root[data-theme="dark"] :is(.border-blue-200, .border-blue-300) {
+  border-color: #54698e;
+}
+
+:root[data-theme="dark"] :is(.border-emerald-200, .border-emerald-300, .border-emerald-400) {
+  border-color: #477a67;
+}
+
+:root[data-theme="dark"] :is(.border-amber-200, .border-amber-300, .border-amber-400, .border-amber-500, .border-amber-800) {
+  border-color: #96713e;
+}
+
+:root[data-theme="dark"] :is(.border-rose-200, .border-rose-300, .border-red-200, .border-red-300) {
+  border-color: #95606b;
+}
+
+:root[data-theme="dark"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #484859;
+}
+
+:root[data-theme="dark"] :is(.hover\:bg-white, .hover\:bg-white\/70, .hover\:bg-white\/80, .hover\:bg-slate-50, .hover\:bg-slate-100, .hover\:bg-slate-100\/80, .hover\:bg-slate-200\/70):hover {
+  background-color: #39394b;
+}
+
+:root[data-theme="dark"] :is(.hover\:bg-blue-50, .hover\:bg-blue-100):hover {
+  background-color: #34425f;
+}
+
+:root[data-theme="dark"] :is(.hover\:bg-emerald-50, .hover\:bg-emerald-100, .hover\:bg-emerald-200):hover {
+  background-color: #285548;
+}
+
+:root[data-theme="dark"] .hover\:bg-amber-100:hover {
+  background-color: #5a4528;
+}
+
+:root[data-theme="dark"] .hover\:bg-rose-50:hover {
+  background-color: #60343e;
+}
+
+:root[data-theme="dark"] :is(.hover\:text-slate-900, .hover\:text-slate-950):hover {
+  color: #fff;
+}
+
+:root[data-theme="dark"] .inspector-button:not(.bg-blue-700) {
+  background-color: #2b2b3a;
+  border-color: #555568;
+  color: #eeedf6;
+}
+
+:root[data-theme="dark"] .inspector-button:not(.bg-blue-700):hover:not(:disabled) {
+  background-color: #39394b;
+}
+
+:root[data-theme="dark"] :is(input, textarea, select) {
+  caret-color: #c5d2ff;
+}
+
+:root[data-theme="dark"] :is(input, textarea)::placeholder,
+:root[data-theme="dark"] .audit-workbench :is(input, textarea)::placeholder {
+  color: #b7bacb;
+  opacity: 1;
+}
+
+:root[data-theme="dark"] ::selection {
+  background-color: #53548d;
+  color: #fff;
+}
+
+:root[data-theme="dark"] * {
+  scrollbar-color: #686a80 transparent;
+}
+
+:root[data-theme="dark"] *::-webkit-scrollbar-thumb {
+  background-color: #686a80;
+}

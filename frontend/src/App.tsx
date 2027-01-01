@@ -5,6 +5,15 @@ import { LogExpense } from "./pages/LogExpense";
 import { MonthlyAudit } from "./pages/MonthlyAudit";
 import { ConsolidatedExport } from "./pages/ConsolidatedExport";
 import { DriveBackup } from "./pages/DriveBackup";
+import { useUiPref } from "./lib/useUiPref";
+import { Moon, Sun } from "lucide-react";
+
+type Appearance = "light" | "dark";
+
+function readAppearanceCookie(): Appearance | null {
+  const saved = document.cookie.split("; ").find((cookie) => cookie.startsWith("rwa_audit_appearance="))?.split("=")[1];
+  return saved === "light" || saved === "dark" ? saved : null;
+}
 
 class AppErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -36,6 +45,11 @@ class AppErrorBoundary extends Component<
 
 export function App() {
   const api = useMemo(() => new AuditApiClient(), []);
+  const [localAppearance, setLocalAppearance] = useUiPref<Appearance>("appearance", "light");
+  const [activeAppearance, setActiveAppearance] = useState<Appearance>(
+    () => readAppearanceCookie() ?? (localAppearance === "dark" ? "dark" : "light")
+  );
+  const [appearanceWarning, setAppearanceWarning] = useState("");
   const [screen, setScreen] = useState<"home" | "log" | "monthly" | "export" | "backup">(() => {
     const saved = sessionStorage.getItem("rwa_screen");
     return saved === "log" || saved === "monthly" || saved === "export" || saved === "backup"
@@ -53,6 +67,23 @@ export function App() {
   const [showGuide, setShowGuide] = useState(false);
 
   useEffect(() => {
+    document.documentElement.dataset.theme = activeAppearance;
+  }, [activeAppearance]);
+
+  function changeAppearance(next: Appearance) {
+    setLocalAppearance(next);
+    setActiveAppearance(next);
+    try {
+      document.cookie = `rwa_audit_appearance=${next}; Path=/; Max-Age=31536000; SameSite=Strict`;
+      if (readAppearanceCookie() !== next) throw new Error("The browser did not save the appearance preference.");
+      setAppearanceWarning("");
+    } catch (error) {
+      console.warn("Could not save appearance across app restarts.", error);
+      setAppearanceWarning("Could not remember appearance across app restarts. Check browser cookie settings.");
+    }
+  }
+
+  useEffect(() => {
     sessionStorage.setItem("rwa_screen", screen);
     if (societyId !== null) sessionStorage.setItem("rwa_society_id", String(societyId));
     if (societyName) sessionStorage.setItem("rwa_society_name", societyName);
@@ -61,27 +92,27 @@ export function App() {
   return (
     <AppErrorBoundary>
       <div className="min-h-screen flex flex-col">
-        <header className="min-h-14 bg-slate-900 text-white px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <header className="app-chrome min-h-14 px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <span className="font-bold tracking-tight whitespace-nowrap">RWA Statutory Audit</span>
-            <span className="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+            <span className="font-semibold tracking-tight text-slate-900 whitespace-nowrap">RWA Statutory Audit</span>
+            <span className="hidden 2xl:inline-block text-[11px] px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700">
               Offline Local Engine
             </span>
             {societyName && (
-              <span className="text-xs px-2 py-0.5 rounded bg-blue-900/70 text-blue-100 truncate max-w-[150px] sm:max-w-[260px]">
+              <span className="text-xs px-2 py-0.5 rounded-md bg-blue-100 text-blue-900 truncate max-w-[150px] 2xl:max-w-[260px]">
                 {societyName}
               </span>
             )}
           </div>
 
-          <nav aria-label="Primary audit steps" className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
+          <nav aria-label="Primary audit steps" className="app-navigation flex flex-wrap items-center justify-end gap-1 text-xs">
                 <button
                   type="button"
                   title="Select your society folder, bank PDFs, expense tracker, and bills"
                   aria-current={screen === "home" ? "page" : undefined}
                   onClick={() => setScreen("home")}
                   className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
-                    screen === "home" ? "bg-white text-slate-900 shadow-sm" : "text-slate-200 hover:bg-slate-800 hover:text-white"
+                    screen === "home" ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200" : "text-slate-700 hover:bg-white/70 hover:text-slate-950"
                   }`}
                 >
                   1. Workspace
@@ -95,8 +126,8 @@ export function App() {
                   onClick={() => setScreen("log")}
                   className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "log"
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
+                      ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200"
+                      : "text-slate-700 hover:bg-white/70 hover:text-slate-950"
                   }`}
                 >
                   2. Log Expense
@@ -108,8 +139,8 @@ export function App() {
                   onClick={() => setScreen("monthly")}
                   className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "monthly"
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
+                      ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200"
+                      : "text-slate-700 hover:bg-white/70 hover:text-slate-950"
                   }`}
                 >
                   3. Monthly Audit
@@ -125,8 +156,8 @@ export function App() {
                   }}
                   className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "export"
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
+                      ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200"
+                      : "text-slate-700 hover:bg-white/70 hover:text-slate-950"
                   }`}
                 >
                   4. Export Pack
@@ -138,8 +169,8 @@ export function App() {
                   onClick={() => setScreen("backup")}
                   className={`min-h-8 px-3 py-1.5 rounded-lg font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                     screen === "backup"
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-200 hover:bg-slate-800 hover:text-white"
+                      ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200"
+                      : "text-slate-700 hover:bg-white/70 hover:text-slate-950"
                   }`}
                 >
                   5. Drive Backup
@@ -149,12 +180,36 @@ export function App() {
             <button
               type="button"
               onClick={() => setShowGuide((v) => !v)}
-              className="min-h-8 px-2.5 py-1.5 rounded-lg border border-slate-600 text-slate-200 transition-colors duration-150 hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ml-1"
+              className="min-h-8 px-2.5 py-1.5 rounded-lg border border-slate-300 text-slate-700 transition-colors duration-150 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ml-1"
             >
               ? Quick Guide
             </button>
           </nav>
+          <div role="group" aria-label="Appearance" className="appearance-switch">
+            <button
+              type="button"
+              aria-label="Light appearance"
+              aria-pressed={activeAppearance === "light"}
+              onClick={() => changeAppearance("light")}
+            >
+              <Sun className="h-4 w-4" aria-hidden="true" /> Light
+            </button>
+            <button
+              type="button"
+              aria-label="Dark appearance"
+              aria-pressed={activeAppearance === "dark"}
+              onClick={() => changeAppearance("dark")}
+            >
+              <Moon className="h-4 w-4" aria-hidden="true" /> Dark
+            </button>
+          </div>
         </header>
+
+        {appearanceWarning && (
+          <div role="alert" className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950">
+            {appearanceWarning}
+          </div>
+        )}
 
         {showGuide && (
           <aside

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+    <title>RWA Statutory Audit — Setup</title>
+    <link rel="stylesheet" href="setup.css">
+    <script defer src="setup-renderer.js"></script>
+  </head>
+  <body>
+    <main>
+      <div id="choices">
+        <h1>Choose your setup</h1>
+        <p>Decide how to start RWA Statutory Audit on this computer.</p>
+        <div class="options">
+          <button type="button" id="upgrade" class="option">
+            <strong>Upgrade</strong>
+            <span>Continue with your existing audit data and settings.</span>
+          </button>
+          <button type="button" id="fresh" class="option">
+            <strong>Fresh setup</strong>
+            <span>Start with an empty audit. Your existing data stays on this computer.</span>
+          </button>
+        </div>
+        <p class="note">Your original bank statements, expense registers, and receipts are never changed by setup.</p>
+        <button type="button" id="quit" class="quiet">Quit</button>
+      </div>
+      <div id="confirm" hidden>
+        <h1>Start a fresh setup?</h1>
+        <p>Your current audit data and Drive credentials will remain in their existing folder. The fresh setup starts separately and will not show them.</p>
+        <p class="note">You will need to connect Google Drive again. Source files are not moved or deleted.</p>
+        <div class="actions">
+          <button type="button" id="back" class="quiet">Back</button>
+          <button type="button" id="start-fresh" class="primary">Start fresh</button>
+        </div>
+      </div>
+      <p id="error" role="alert" hidden></p>
+    </main>
+  </body>
+</html>

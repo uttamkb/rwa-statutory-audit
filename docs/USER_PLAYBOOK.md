@@ -11,6 +11,13 @@ The installers are not signed with a paid developer certificate, so your compute
 - **macOS:** open the `.dmg` and drag the app to **Applications**. Open it; macOS blocks it the first time. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
 - **Windows:** run the `.exe`. If **Windows protected your PC** appears, click **More info → Run anyway**.
 
+When the app first opens after a newly detected installation, choose:
+
+- **Upgrade** to continue using the current audit database and Google Drive setup.
+- **Fresh setup** to start with a separate, empty audit database. The previous database and Drive credentials stay in their existing app-data folder; they are not automatically imported into the fresh setup. Reconnect Drive if needed. Original workspace files are not changed.
+
+The app remembers your choice for normal restarts. It detects a replacement installation using the app version and installed-file metadata; if a reinstall preserves all of that metadata, the choice may not reappear. Keep a separate backup of important audit data: the preserved previous data is not an independent backup, and the app does not yet provide a way to switch back to it.
+
 After upgrading, open your audit and click **Reconcile All** once.
 
 ## The screen flow
@@ -52,6 +59,7 @@ On first use, enter the society name and financial year, choose the society fold
 After import, check the result:
 
 - **Verified ₹0.00** means each imported bank statement's running-balance arithmetic ties out. It does **not** mean every expense or receipt has been audited.
+- If no bank statement was imported, or a statement has no verifiable running balance, the app warns that bank balances are not verified. You can still open the workbench to review available records.
 - If a password-protected PDF is found, enter its password in the **Action Required** area and choose **Unlock & Re-Scan PDFs**. You can also continue and review the other records.
 - New PDF passwords stay in memory only for the current app session; you must enter them again after restarting. The receipt inspector can also prompt for a password to preview a PDF locally.
 - Older versions may have stored PDF passwords in plaintext. If the workbench reports saved passwords, you can explicitly remove the records for that audit. New Drive database backups omit them, but older local databases and backups may still contain them; removing records does not securely erase those copies.
@@ -66,7 +74,7 @@ Choose a month in the left **Audit Months** list. The labels are counts that tel
 |---|---|---|
 | **X gaps** and **₹ at risk** | X bank debits have no matching Expense Tracker entry. The amount is the total of those debits, not a confirmed loss. | Open **Unrecorded Bank Debits**. Record a missing expense or resolve the bank debit with an audit note. |
 | **X controls** | X audit findings need review. A control is a finding, not necessarily a bank mismatch. | Open **Audit Controls** and read each finding and its evidence. |
-| **Complete** | No unrecorded bank debits or open control findings are currently listed. | Still review **Unmatched Register** and receipt vouching before export. |
+| **Reconciled** | The month has been reconciled and no unrecorded bank debits or open control findings are currently listed. | Still review **Unmatched Register** and receipt vouching before export. |
 
 For example, the January screenshot shows **1 control**. Open **Audit Controls** to see the finding. In this example it is an approval check; another month may show a different finding.
 
@@ -83,6 +91,10 @@ For example, the January screenshot shows **1 control**. Open **Audit Controls**
 Payments that clear the bank in the following month (within 7 days) are paired automatically.
 
 Select a month, then click **Refresh & Reconcile [Month Year]** after adding or changing source files in the workspace folder. This scans and imports files across the workspace, then reruns the selected month's main reconciliation. It also recomputes cross-month pairings and controls for previously reconciled months, so results in other months can change. **Reconcile Imported Data** skips the file scan but has the same cross-month effects. If you use **Pick Files Directly**, refresh those sources from Workspace before using the month action. **Reconcile All** at the top of the month list reruns every month's main reconciliation against the data already imported. Saved auditor overrides and bill links are preserved.
+
+Use **Alt + Shift + Left/Right Arrow** (Option instead of Alt on Mac) to move between months when you are not typing or using a dialog. In the matched and unmatched views, the visible **View layout** controls offer table and receipt-pane arrangements; the choice is remembered.
+
+Use **Light** or **Dark** in the top toolbar to change the app's appearance. Your choice is remembered on this device.
 
 ### Review a credit-card cycle
 
@@ -126,7 +138,7 @@ For an advance, select **Advance payment** and enter the **Agreed total (₹)**.
 
 ## 6. Generate the handover in **4. Export Pack**
 
-Select the months to include (all available months are selected by default), then click **Stitch Period & Generate Statutory Audit Pack**. Stitching rechecks months and handles eligible cross-month timing differences. Review any remaining unrecorded outflows before sharing the files.
+Select the months to include (all available months are selected by default), then click **Stitch Period & Generate Statutory Audit Pack** below the month selector. Stitching rechecks months and handles eligible cross-month timing differences. Review any remaining unrecorded outflows before sharing the files.
 
 ![Export screen showing month selection and the generate button](user-guide-screenshots/04-export-pack.png)
 

@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2026-12-25 15:52:34 UTC
-- **Branch / Commit:** `release/v1.0.1` @ `f19fcbd` — build: seal the macOS app so downloads are not reported as damaged
+- **Updated:** 2027-01-01 07:42:32 UTC
+- **Branch / Commit:** `feat/credit-card-cycle-reconciliation` @ `5a4f22a` — feat: add credit card cycle reconciliation
 
 ---
 
@@ -31,6 +31,8 @@
 | `backend/rwa_audit/api/guards.py` | Keep the local engine reachable only from this computer's own app pages. |
 | `backend/rwa_audit/branding.py` | Product identity, owner and support contact shown in the app and on every exported report. |
 | `backend/rwa_audit/db.py` | SQLite database initialization, schema migrations, and content-hash helpers. |
+| `backend/rwa_audit/engine/card_common.py` | Shared credit-card payment classification. |
+| `backend/rwa_audit/engine/card_reconciliation.py` | Evidence-based credit-card statement reconciliation. |
 | `backend/rwa_audit/engine/controls.py` | Standard Indian RWA statutory audit control checks. |
 | `backend/rwa_audit/engine/income.py` | Classify bank credits into income categories for the receipts statements. |
 | `backend/rwa_audit/engine/receipt_reviews.py` | Receipt review state for distinct reconciled expenses. |
@@ -51,6 +53,8 @@
 | `backend/rwa_audit/parsers/balance_check.py` | Shared 0-paise running-balance proof for all Indian bank statement parsers. |
 | `backend/rwa_audit/parsers/base.py` | Abstract base classes and dataclasses for pluggable RWA parsers. |
 | `backend/rwa_audit/parsers/bills_scanner.py` | All Bills folder scanner, month normalizer, and safe digital PDF / CC statement extractor. |
+| `backend/rwa_audit/parsers/card_rows.py` | Shared parsing helpers for transaction rows in card statements. |
+| `backend/rwa_audit/parsers/card_statement.py` | Conservative parsing of explicitly labelled credit-card statements. |
 | `backend/rwa_audit/parsers/expense_tracker.py` | Expense tracker importer for Expense_tracker_2026 (.xlsx/.csv) and Society_Expense_Register.xlsx. |
 | `backend/rwa_audit/parsers/generic_bank_tabular.py` | Universal CSV & Excel (.xlsx) bank statement parser for all Indian banks. |
 | `backend/rwa_audit/parsers/hdfc_bank.py` | HDFC Bank PDF statement parser with 0-paise running-balance proof. |
@@ -67,49 +71,51 @@
 
 | Method | Route | Handler | Line |
 |---|---|---|---|
-| `GET` | `/health` | `health` | L572 |
-| `GET` | `/workspaces/{society_id}/income` | `get_income` | L648 |
-| `GET` | `/workspaces/{society_id}/statements` | `get_statements` | L659 |
-| `PUT` | `/workspaces/{society_id}/income/{txn_id}` | `put_income_category` | L667 |
-| `GET` | `/workspaces/{society_id}/licence` | `get_licence` | L693 |
-| `POST` | `/workspaces/{society_id}/licence` | `post_licence` | L699 |
-| `GET` | `/about` | `about` | L716 |
-| `GET` | `/workspaces` | `list_workspaces` | L726 |
-| `POST` | `/workspaces/open` | `open_workspace` | L732 |
-| `GET` | `/workspaces/{society_id}/pdf-passwords` | `legacy_pdf_password_count` | L813 |
-| `DELETE` | `/workspaces/{society_id}/pdf-passwords` | `remove_legacy_pdf_passwords` | L822 |
-| `POST` | `/workspaces/{society_id}/import` | `import_workspace` | L830 |
-| `POST` | `/workspaces/{society_id}/bank-csv-profiles` | `create_bank_csv_profile` | L958 |
-| `POST` | `/workspaces/{society_id}/accounts/{account_id}/fund-type` | `update_account_fund_type` | L976 |
-| `GET` | `/workspaces/{society_id}/findings/summary` | `findings_summary` | L1004 |
-| `GET` | `/workspaces/{society_id}/months` | `list_months` | L1039 |
-| `POST` | `/workspaces/{society_id}/reconcile-all` | `run_reconcile_all` | L1112 |
-| `POST` | `/workspaces/{society_id}/months/{month_key}/reconcile` | `run_month_reconcile` | L1137 |
-| `GET` | `/workspaces/{society_id}/months/{month_key}` | `get_month_detail` | L1145 |
-| `GET` | `/workspaces/{society_id}/vouchers` | `list_fy_vouchers` | L1377 |
-| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L1385 |
-| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L1470 |
-| `POST` | `/workspaces/{society_id}/receipt-reviews` | `confirm_receipt_review` | L1488 |
-| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L1528 |
-| `POST` | `/workspaces/{society_id}/vouchers/{voucher_id}/reread` | `reread_voucher` | L1545 |
-| `PATCH` | `/workspaces/{society_id}/vouchers/{voucher_id}` | `correct_voucher` | L1598 |
-| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L1650 |
-| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L1668 |
-| `POST` | `/workspaces/{society_id}/agm-budget-insights` | `export_agm_budget_insights` | L1737 |
-| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L1758 |
-| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L1772 |
-| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L1866 |
-| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L1923 |
-| `POST` | `/workspaces/{society_id}/expenses/{expense_id}/receipt` | `attach_expense_receipt` | L1955 |
-| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L1989 |
-| `POST` | `/workspaces/{society_id}/expenses/sync-tracker` | `retry_expense_tracker_sync` | L2021 |
-| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L2027 |
-| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L2047 |
-| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L2052 |
-| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L2074 |
-| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L2087 |
-| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L2094 |
-| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L2122 |
+| `GET` | `/health` | `health` | L587 |
+| `GET` | `/workspaces/{society_id}/income` | `get_income` | L664 |
+| `GET` | `/workspaces/{society_id}/statements` | `get_statements` | L675 |
+| `PUT` | `/workspaces/{society_id}/income/{txn_id}` | `put_income_category` | L683 |
+| `GET` | `/workspaces/{society_id}/licence` | `get_licence` | L709 |
+| `POST` | `/workspaces/{society_id}/licence` | `post_licence` | L715 |
+| `GET` | `/about` | `about` | L732 |
+| `GET` | `/workspaces` | `list_workspaces` | L742 |
+| `POST` | `/workspaces/open` | `open_workspace` | L748 |
+| `GET` | `/workspaces/{society_id}/pdf-passwords` | `legacy_pdf_password_count` | L829 |
+| `DELETE` | `/workspaces/{society_id}/pdf-passwords` | `remove_legacy_pdf_passwords` | L838 |
+| `POST` | `/workspaces/{society_id}/import` | `import_workspace` | L846 |
+| `POST` | `/workspaces/{society_id}/bank-csv-profiles` | `create_bank_csv_profile` | L974 |
+| `POST` | `/workspaces/{society_id}/accounts/{account_id}/fund-type` | `update_account_fund_type` | L992 |
+| `GET` | `/workspaces/{society_id}/findings/summary` | `findings_summary` | L1020 |
+| `GET` | `/workspaces/{society_id}/months` | `list_months` | L1055 |
+| `POST` | `/workspaces/{society_id}/reconcile-all` | `run_reconcile_all` | L1128 |
+| `POST` | `/workspaces/{society_id}/months/{month_key}/reconcile` | `run_month_reconcile` | L1153 |
+| `GET` | `/workspaces/{society_id}/months/{month_key}/card-reconciliation` | `card_reconciliation_month` | L1171 |
+| `POST` | `/workspaces/{society_id}/card-reconciliation/decisions` | `card_reconciliation_decision` | L1181 |
+| `GET` | `/workspaces/{society_id}/months/{month_key}` | `get_month_detail` | L1204 |
+| `GET` | `/workspaces/{society_id}/vouchers` | `list_fy_vouchers` | L1436 |
+| `POST` | `/workspaces/{society_id}/overrides` | `save_override` | L1444 |
+| `DELETE` | `/workspaces/{society_id}/overrides/{override_id}` | `remove_override` | L1529 |
+| `POST` | `/workspaces/{society_id}/receipt-reviews` | `confirm_receipt_review` | L1547 |
+| `POST` | `/workspaces/{society_id}/vouchers/unlink` | `unlink_expense_voucher` | L1587 |
+| `POST` | `/workspaces/{society_id}/vouchers/{voucher_id}/reread` | `reread_voucher` | L1604 |
+| `PATCH` | `/workspaces/{society_id}/vouchers/{voucher_id}` | `correct_voucher` | L1657 |
+| `GET` | `/workspaces/{society_id}/vouchers/{voucher_id}/file` | `get_voucher_file` | L1714 |
+| `POST` | `/workspaces/{society_id}/export` | `export_pack` | L1734 |
+| `POST` | `/workspaces/{society_id}/agm-budget-insights` | `export_agm_budget_insights` | L1804 |
+| `GET` | `/workspaces/{society_id}/exports/{filename}` | `download_export_file` | L1825 |
+| `GET` | `/workspaces/{society_id}/expenses` | `list_expenses` | L1839 |
+| `POST` | `/workspaces/{society_id}/expenses` | `create_expense` | L1933 |
+| `PUT` | `/workspaces/{society_id}/expenses/{expense_id}` | `edit_expense` | L1990 |
+| `POST` | `/workspaces/{society_id}/expenses/{expense_id}/receipt` | `attach_expense_receipt` | L2022 |
+| `DELETE` | `/workspaces/{society_id}/expenses/{expense_id}` | `remove_expense` | L2056 |
+| `POST` | `/workspaces/{society_id}/expenses/sync-tracker` | `retry_expense_tracker_sync` | L2088 |
+| `POST` | `/workspaces/{society_id}/expenses/export-xlsx` | `export_expenses_xlsx` | L2094 |
+| `GET` | `/workspaces/{society_id}/gdrive/status` | `gdrive_status` | L2114 |
+| `POST` | `/workspaces/{society_id}/gdrive/config` | `gdrive_save_config` | L2119 |
+| `POST` | `/workspaces/{society_id}/gdrive/connect` | `gdrive_connect` | L2141 |
+| `POST` | `/workspaces/{society_id}/gdrive/disconnect` | `gdrive_disconnect` | L2154 |
+| `POST` | `/workspaces/{society_id}/gdrive/sync` | `gdrive_sync` | L2161 |
+| `POST` | `/workspaces/{society_id}/gdrive/restore` | `gdrive_restore` | L2189 |
 
 ## 5. SQLite Database Schema (`backend/rwa_audit/db.py`)
 
@@ -122,8 +128,16 @@
 | `expense_advances` | `expense_entry_id`, `agreed_total_paise` |
 | `pdf_passwords` | `society_id`, `file_name`, `password` |
 | `credit_card_items` | `id`, `society_id`, `content_key`, `statement_file`, `statement_month`, `txn_date`, `merchant`, `amount_paise`, `linked_bank_txn_id` |
-| `vouchers` | `id`, `society_id`, `voucher_code`, `month_key`, `file_path`, `file_name`, `file_hash`, `file_type`, `drive_url`, `ocr_vendor`, `ocr_date`, `ocr_invoice_no`, `ocr_amount_paise`, `ocr_confidence`, `ocr_raw_text` |
+| `vouchers` | `id`, `society_id`, `voucher_code`, `month_key`, `file_path`, `file_name`, `file_hash`, `file_type`, `drive_url`, `ocr_vendor`, `ocr_date`, `ocr_invoice_no`, `ocr_amount_paise`, `ocr_confidence`, `ocr_raw_text`, `card_manual_details_verified` |
 | `receipt_reviews` | `society_id`, `expense_content_key`, `voucher_file_hash`, `confirmed_at` |
+| `card_statements` | `id`, `society_id`, `file_hash`, `source_path`, `period_start`, `period_end`, `opening_paise`, `purchases_paise`, `payments_credits_paise`, `total_due_paise`, `card_ref`, `issues_json`, `complete`, `active` |
+| `card_statement_sources` | `society_id`, `source_path`, `statement_id`, `observed_hash`, `state` |
+| `card_statement_lines` | `id`, `statement_id`, `source_key`, `page`, `line`, `txn_date`, `merchant`, `amount_paise`, `kind`, `reference` |
+| `card_expense_links` | `line_id`, `expense_entry_id`, `origin`, `stale`, `evidence_hash`, `note` |
+| `card_receipt_links` | `line_id`, `voucher_id`, `origin`, `stale`, `evidence_hash`, `note` |
+| `card_settlements` | `statement_id`, `bank_txn_id`, `origin`, `stale`, `evidence_hash`, `note` |
+| `card_link_history` | `id`, `society_id`, `link_type`, `target_id`, `linked_id`, `origin`, `evidence_hash`, `note`, `archived_at` |
+| `card_decisions` | `id`, `society_id`, `action`, `target_type`, `target_id`, `linked_id`, `note`, `stale`, `created_at` |
 | `reconciliation_matches` | `id`, `society_id`, `month_key`, `bank_txn_id`, `expense_entry_id`, `voucher_id`, `paired_bank_txn_id`, `match_tier`, `tds_paise`, `status`, `notes`, `created_at` |
 | `monthly_overrides` | `id`, `society_id`, `month_key`, `target_type`, `target_content_key`, `resolution_type`, `linked_content_key`, `note`, `resolved_by`, `created_at` |
 | `income_overrides` | `id`, `society_id`, `bank_content_key`, `category` |
@@ -145,6 +159,7 @@
 
 **Components:**
 - `frontend/src/components/AuditorPackPanel.tsx`
+- `frontend/src/components/CardReconciliation.tsx`
 - `frontend/src/components/Collapsible.tsx`
 - `frontend/src/components/ExceptionTable.tsx`
 - `frontend/src/components/HelpTip.tsx`
@@ -171,13 +186,13 @@
 
 ## 8. Recent Commits
 
+- `5a4f22a` 2027-01-01 — feat: add credit card cycle reconciliation
+- `67fcd98` 2026-12-31 — fix(ui): repair MonthlyAudit split grid, add full-width Stacked layout, and polish contrast and a11y for v1.0.1
+- `a443c2c` 2026-12-26 — ci: build Apple Silicon on macos-26
+- `4df9f99` 2026-12-25 — release: version 1.0.1 and install notes
 - `f19fcbd` 2026-12-25 — build: seal the macOS app so downloads are not reported as damaged
 - `a578b0b` 2026-12-25 — fix: take transfer and name matching from each workspace, not one society
 - `676174c` 2026-12-25 — test: compare desktop paths with Windows short names expanded
 - `c3b8541` 2026-12-25 — ci: find the Windows app where the one-click installer puts it
 - `5c3a4b6` 2026-12-25 — fix: poll the parent pipe on Windows so library loads are not stalled
 - `2032a10` 2026-12-25 — fix: address branch review findings
-- `e41044d` 2026-12-25 — test: defect cases now pass as regressions
-- `84afe87` 2026-12-25 — fix: read a bill total from words when the digits are unusable
-- `32e200d` 2026-12-25 — fix: recognise a squashed payee name in split-payment hints
-- `7d5a17e` 2026-12-25 — fix: recover, single instance and no orphan engine

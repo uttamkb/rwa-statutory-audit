@@ -57,6 +57,202 @@ function createDesktopTestWorkspace(): { wsDir: string; csvPath: string; csvSha2
   return { wsDir, csvPath, csvSha256 };
 }
 
+test("installation setup preserves existing audit data when starting fresh", async ({}, testInfo) => {
+  test.setTimeout(150_000);
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-setup-workspace-"));
+  const freshWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-fresh-workspace-"));
+  const trackerPath = path.join(wsDir, "Expense_tracker_2026.csv");
+  const tracker = [
+    "date,Month,Quarter,Category,Subcategory,Description,Amount,Payment Method,Vendor Name,Receipt Number,Approved By",
+    "2026-04-05,April,Q2,Utilities,Electricity,Power bill,100,NEFT,Example,,Treasurer",
+  ].join("\n");
+  fs.writeFileSync(trackerPath, tracker);
+  fs.writeFileSync(path.join(freshWorkspace, "existing-note.txt"), "untouched");
+  function checkWorkspaceFolders(directory: string) {
+    for (const relative of ["statements", "register", "All Bills", "audit_output/consolidated"]) {
+      expect(fs.statSync(path.join(directory, relative)).isDirectory()).toBe(true);
+    }
+    const months = [
+      "April 2026", "May 2026", "June 2026", "July 2026", "August 2026", "September 2026",
+      "October 2026", "November 2026", "December 2026", "January 2027", "February 2027", "March 2027",
+    ];
+    for (const month of months) expect(fs.statSync(path.join(directory, "All Bills", month)).isDirectory()).toBe(true);
+  }
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-setup-userdata-"));
+  const options = resolveElectronLaunch({
+    packagedPath: packagedAppBin, devPath: devElectronBin, desktopDir, userData,
+    requirePackaged: process.env.RWA_QA_REQUIRE_PACKAGED === "1",
+  });
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  let app: ElectronApplication | undefined;
+  async function launch() {
+    app = await electron.launch({ executablePath: options.executablePath, args: options.args, env });
+    return app;
+  }
+  async function mainWindow(instance: ElectronApplication) {
+    try {
+      await expect.poll(() => instance.windows().some((window) => window.url().startsWith("http://127.0.0.1:")), {
+        timeout: 30_000,
+      }).toBe(true);
+    } catch (error) {
+      console.error("Desktop windows at startup:", instance.windows().map((window) => window.url()));
+      throw error;
+    }
+    return instance.windows().find((window) => window.url().startsWith("http://127.0.0.1:"))!;
+  }
+  function simulateReinstall() {
+    const statePath = path.join(userData, "setup-state.json");
+    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    state.installation = "synthetic-previous-installation";
+    fs.writeFileSync(statePath, JSON.stringify(state));
+  }
+  try {
+    let instance = await launch();
+    let setup = await instance.firstWindow();
+    await expect(setup.getByRole("heading", { name: "Choose your setup" })).toBeVisible();
+    await setup.screenshot({ path: testInfo.outputPath("setup.png") });
+    await setup.getByRole("button", { name: /Upgrade/i }).click();
+    let page = await mainWindow(instance);
+    if (process.env.RWA_QA_REQUIRE_PACKAGED === "1") {
+      const state = JSON.parse(fs.readFileSync(path.join(userData, "setup-state.json"), "utf8"));
+      const identity = JSON.parse(state.installation);
+      expect(identity[5]).toBe(fs.statSync(identity[1]).size);
+      expect(identity[5]).toBeGreaterThan(0);
+    }
+    await page.getByLabel("Society / RWA Name").fill("Synthetic Setup Society");
+    await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+    await instance.evaluate(({ dialog }, directory) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+    }, wsDir);
+    await page.getByRole("button", { name: "Browse" }).click();
+    await expect(page.getByLabel("Local Workspace Folder Path")).toHaveValue(wsDir);
+    await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+    await expect(page.getByText(/No bank statements were imported/i)).toBeVisible({ timeout: 30_000 });
+    checkWorkspaceFolders(wsDir);
+    expect(fs.readFileSync(trackerPath, "utf8")).toBe(tracker);
+    await instance.close();
+    app = undefined;
+
+    fs.unlinkSync(path.join(userData, "setup-state.json"));
+    instance = await launch();
+    setup = await instance.firstWindow();
+    await setup.getByRole("button", { name: /Upgrade/i }).click();
+    page = await mainWindow(instance);
+    await expect(page.getByText("Synthetic Setup Society").first()).toBeVisible();
+    await instance.close();
+    app = undefined;
+    const originalDatabase = fs.readFileSync(path.join(userData, "rwa_audit.db"));
+
+    simulateReinstall();
+    instance = await launch();
+    setup = await instance.firstWindow();
+    await setup.getByRole("button", { name: /Fresh setup/i }).click();
+    await setup.getByRole("button", { name: /Start fresh/i }).click();
+    page = await mainWindow(instance);
+    await expect(page.getByRole("heading", { name: "Society Audit Workspace" })).toBeVisible();
+    await expect(page.getByText("Synthetic Setup Society")).toHaveCount(0);
+    await page.getByLabel("Society / RWA Name").fill("Fresh Synthetic Society");
+    await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+    await instance.evaluate(({ dialog }, directory) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+    }, freshWorkspace);
+    await page.getByRole("button", { name: "Browse" }).click();
+    await expect(page.getByLabel("Local Workspace Folder Path")).toHaveValue(freshWorkspace);
+    await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+    await expect(page.getByText(/no bank statements or Expense Tracker files were found/i)).toBeVisible({ timeout: 30_000 });
+    checkWorkspaceFolders(freshWorkspace);
+    expect(fs.readFileSync(path.join(freshWorkspace, "existing-note.txt"), "utf8")).toBe("untouched");
+    await instance.close();
+    app = undefined;
+    expect(fs.readFileSync(path.join(userData, "rwa_audit.db"))).toEqual(originalDatabase);
+
+    instance = await launch();
+    page = await mainWindow(instance);
+    await expect(page.getByText("Synthetic Setup Society")).toHaveCount(0);
+  } finally {
+    if (app) await app.close();
+    fs.rmSync(userData, { recursive: true, force: true });
+    fs.rmSync(wsDir, { recursive: true, force: true });
+    fs.rmSync(freshWorkspace, { recursive: true, force: true });
+  }
+});
+
+test("cancelling fresh setup leaves existing data unchanged", async () => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-setup-cancel-"));
+  const dbPath = path.join(userData, "rwa_audit.db");
+  fs.writeFileSync(dbPath, "synthetic existing data");
+  const options = resolveElectronLaunch({
+    packagedPath: packagedAppBin, devPath: devElectronBin, desktopDir, userData,
+    requirePackaged: process.env.RWA_QA_REQUIRE_PACKAGED === "1",
+  });
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const instance = await electron.launch({ executablePath: options.executablePath, args: options.args, env });
+  const electronProcess = instance.process();
+  try {
+    const setup = await instance.firstWindow();
+    await setup.getByRole("button", { name: /Fresh setup/i }).click();
+    await setup.getByRole("button", { name: "Back" }).click();
+    await setup.getByRole("button", { name: "Quit" }).click();
+    await expect.poll(() => electronProcess.exitCode, { timeout: 10_000 }).not.toBeNull();
+    expect(fs.readFileSync(dbPath, "utf8")).toBe("synthetic existing data");
+    expect(fs.existsSync(path.join(userData, "setup-state.json"))).toBe(false);
+  } finally {
+    if (electronProcess.exitCode === null) await instance.close();
+    fs.rmSync(userData, { recursive: true, force: true });
+  }
+});
+
+test("dark appearance survives an Electron restart", async () => {
+  const isolatedUserData = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-appearance-userdata-"));
+  const launchOpts = resolveElectronLaunch({
+    packagedPath: packagedAppBin,
+    devPath: devElectronBin,
+    desktopDir,
+    userData: isolatedUserData,
+    requirePackaged: process.env.RWA_QA_REQUIRE_PACKAGED === "1",
+  });
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  let app: ElectronApplication | undefined;
+
+  async function launchMainWindow(): Promise<Page> {
+    app = await electron.launch({ executablePath: launchOpts.executablePath, args: launchOpts.args, env });
+    const first = await app.firstWindow();
+    await expect.poll(() => first.url()).not.toBe("about:blank");
+    if (first.url().startsWith("file:")) {
+      await first.getByRole("button", { name: /Upgrade/i }).click();
+    }
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const main = app.windows().find((window) => window.url().startsWith("http://127.0.0.1:"));
+      if (main) {
+        await main.waitForLoadState("domcontentloaded");
+        return main;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error("Electron main window did not start");
+  }
+
+  try {
+    const first = await launchMainWindow();
+    await first.getByRole("button", { name: "Dark appearance" }).click();
+    await expect(first.getByRole("button", { name: "Dark appearance" })).toHaveAttribute("aria-pressed", "true");
+    await first.evaluate(() => localStorage.removeItem("appearance"));
+    await app!.close();
+    app = undefined;
+
+    const reopened = await launchMainWindow();
+    await expect(reopened.getByRole("button", { name: "Dark appearance" })).toHaveAttribute("aria-pressed", "true");
+    await expect(reopened.locator("html")).toHaveCSS("color-scheme", "dark");
+  } finally {
+    if (app) await app.close();
+    fs.rmSync(isolatedUserData, { recursive: true, force: true });
+  }
+});
+
 test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IPC folder picker, audit controls, read-only safety, export, and clean shutdown", async ({}, testInfo) => {
   const { wsDir, csvPath, csvSha256 } = createDesktopTestWorkspace();
   const isolatedUserData = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-electron-userdata-"));
@@ -83,6 +279,11 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
       args: launchOpts.args,
       env,
     });
+    const setup = await electronApp.firstWindow();
+    await expect.poll(() => setup.url()).not.toBe("about:blank");
+    if (setup.url().startsWith("file:")) {
+      await setup.getByRole("button", { name: /Upgrade/i }).click();
+    }
     const identity = await electronApp.evaluate(({ app }) => ({
       packaged: app.isPackaged,
       executable: app.getPath("exe"),
@@ -133,8 +334,16 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
     expect(bridgeInfo.hasRequire).toBe(false);
     expect(bridgeInfo.hasBridge).toBe(true);
     expect(bridgeInfo.apiBaseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-    expect(bridgeInfo.methods).toEqual(["getApiBaseUrl", "openPath", "pickFiles", "pickFolder"]);
+    expect(bridgeInfo.methods).toEqual(["getApiBaseUrl", "openGoogleCloudConsole", "openPath", "pickFiles", "pickFolder"]);
     apiBaseUrl = bridgeInfo.apiBaseUrl;
+
+    // Verify the setup link uses its fixed destination without opening an external browser.
+    await electronApp.evaluate(({ shell }) => {
+      shell.openExternal = async (url) => {
+        if (url !== "https://console.cloud.google.com/") throw new Error(`Unexpected external URL: ${url}`);
+      };
+    });
+    await page.evaluate(() => window.desktopBridge!.openGoogleCloudConsole!());
 
     if (process.env.RWA_QA_REQUIRE_OCR === "1") {
       const healthResp = await fetch(`${apiBaseUrl}/health`);
@@ -169,10 +378,10 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
 
     // 3. Run 1-click Import, Verify & Reconcile
     await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-    await expect(page.getByText(/Balances Verified & 2 Month\(s\) Reconciled/i)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/No bank statements were imported/i)).toBeVisible({ timeout: 20_000 });
 
     // 4. Open Monthly Audit Workbench & verify ₹25,000 Approval Control finding in May 2026
-    await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+    await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
     await expect(page.getByRole("heading", { name: "Apr 2026", exact: true })).toBeVisible();
     await page.getByRole("button", { name: /May 2026/i }).click();
     await expect(page.getByRole("heading", { name: "May 2026", exact: true })).toBeVisible();

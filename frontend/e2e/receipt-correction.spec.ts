@@ -25,7 +25,7 @@ test("[QA-BROWSER-004] protected PDF: retry a wrong password and preview with th
   await page.getByPlaceholder("Enter PDF password (optional)").fill("fixture-only-password");
   await page.getByRole("button", { name: /Unlock & Re-Scan PDFs/i }).click();
   await expect(page.getByText(/1 password-protected PDF/i)).toHaveCount(0);
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
   const viewer = page.getByRole("region", { name: "Receipt viewer" });
   await viewer.getByRole("group", { name: "All bills" }).getByRole("button", { name: /protected\.pdf/i }).click();
@@ -70,8 +70,8 @@ test("[QA-BROWSER-007] re-reading a receipt reports unavailable OCR", async ({ p
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
   await page.route("**/vouchers/*/reread", (route) =>
     route.fulfill({ json: { outcome: "ocr_unavailable", voucher: {} } }));
@@ -87,8 +87,8 @@ test("[QA-BROWSER-008] unreadable bill: enter what is printed on it, pick the su
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
 
   const viewer = page.getByRole("region", { name: "Receipt viewer" });
@@ -137,8 +137,8 @@ test("[QA-BROWSER-009] selecting an expense shortlists its likely bill and shows
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
 
   const viewer = page.getByRole("region", { name: "Receipt viewer" });
@@ -196,8 +196,8 @@ test("[QA-BROWSER-010] switching to an expense with no likely bill leaves the pr
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
   const viewer = page.getByRole("region", { name: "Receipt viewer" });
 
@@ -282,8 +282,8 @@ test("[QA-BROWSER-011] cross-month PDF bill: inspect PDF with magnifier & full w
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
 
   const monthRail = page.locator('aside[aria-label="Audit months"]');
 
@@ -355,8 +355,8 @@ test("[QA-BROWSER-012] stage payments in different months and review each shared
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   const rail = page.locator('aside[aria-label="Audit months"]');
   await rail.getByRole("button", { name: /^Apr 2026/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();
@@ -396,7 +396,7 @@ test("[QA-BROWSER-014] link a suggested cross-month group and unlink only one pa
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   const rail = page.locator('aside[aria-label="Audit months"]');
   await rail.getByRole("button", { name: /^Apr 2026/i }).click();
   await page.getByRole("tab", { name: /Unmatched Register/i }).click();

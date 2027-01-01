@@ -387,11 +387,12 @@ export const ReceiptViewer: React.FC<Props> = ({
   return (
     <section
       aria-label="Receipt viewer"
-      className="flex flex-col h-full border border-slate-200 rounded-xl bg-white overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+      className="flex flex-col h-full border border-indigo-200 rounded-xl bg-white overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
     >
-      <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+      <div className="px-4 py-3 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/70">
         <div>
           <h3 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+            <FileText className="h-4 w-4 text-indigo-700" aria-hidden="true" />
             Receipt Gallery &amp; Viewer
             <HelpTip
               align="left"

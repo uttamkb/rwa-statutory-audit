@@ -251,8 +251,8 @@ export const ExceptionTable: React.FC<Props> = ({
         />
       </div>
 
-      <div className="overflow-x-auto max-h-[540px]">
-        <table aria-label={title} className="w-full text-left text-xs">
+      <div role="region" aria-label={`${title} table`} tabIndex={0} className="overflow-x-auto max-h-[540px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-blue-600">
+        <table aria-label={title} className="w-full min-w-[640px] text-left text-xs">
           <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
             <tr>
               {onToggleStagedExpense && (kind === "matched" || kind === "unmatched") && (
@@ -262,7 +262,7 @@ export const ExceptionTable: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => toggleSort("date")}
-                  className="inline-flex items-center gap-1 font-semibold hover:text-slate-900"
+                  className="inline-flex min-h-6 items-center gap-1 font-semibold hover:text-slate-900"
                 >
                   Date <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
                 </button>
@@ -279,7 +279,7 @@ export const ExceptionTable: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => toggleSort("amount")}
-                  className="inline-flex items-center gap-1 font-semibold hover:text-slate-900"
+                  className="inline-flex min-h-6 items-center gap-1 font-semibold hover:text-slate-900"
                 >
                   Amount <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
                 </button>

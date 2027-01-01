@@ -335,7 +335,7 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
           <button
             type="button"
             onClick={() => setShowOauthForm((v) => !v)}
-            className="text-xs text-blue-700 hover:underline font-medium"
+            className="inline-flex min-h-8 items-center text-xs text-blue-700 hover:underline font-medium"
           >
             {showOauthForm
               ? "Hide One-Time OAuth Credentials"
@@ -344,6 +344,14 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
               : "Configure One-Time Society OAuth Client ID"}
           </button>
         </div>
+
+        {status && !status.connected && !status.client_configured && (
+          <p className="text-xs text-slate-600">
+            {showOauthForm
+              ? "Save the OAuth client credentials below before connecting."
+              : "Open the OAuth credentials setup and save the client credentials before connecting."}
+          </p>
+        )}
 
         {showOauthForm && (
           <form
@@ -356,7 +364,24 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
               </div>
               <ol className="list-decimal pl-5 space-y-0.5">
                 <li>
-                  Sign in to <strong>console.cloud.google.com</strong> with the Society&apos;s Gmail
+                  Sign in to{" "}
+                  <a
+                    href="https://console.cloud.google.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-blue-700 underline"
+                    onClick={(event) => {
+                      if (window.desktopBridge?.openGoogleCloudConsole) {
+                        event.preventDefault();
+                        window.desktopBridge.openGoogleCloudConsole().catch((err: unknown) => {
+                          setError(err instanceof Error ? err.message : "Could not open Google Cloud Console.");
+                        });
+                      }
+                    }}
+                  >
+                    Google Cloud Console
+                  </a>{" "}
+                  with the Society&apos;s Gmail
                   and create a project (e.g. <em>Society Audit Backup</em>).
                 </li>
                 <li>

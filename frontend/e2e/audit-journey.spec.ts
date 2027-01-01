@@ -30,6 +30,145 @@ function createTempWorkspace(): string {
   return dir;
 }
 
+test("primary expense and export actions stay prominent at desktop size", async ({ page }) => {
+  const wsDir = createTempWorkspace();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Synthetic Workflow Layout");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
+  await page.getByRole("button", { name: "2. Log Expense" }).click();
+  const formHeading = await page.getByRole("heading", { name: "Record New Expense" }).boundingBox();
+  expect(formHeading?.y).toBeLessThan(320);
+  await page.getByRole("button", { name: "4. Export Pack" }).click();
+  const exportButton = page.getByRole("button", { name: /Stitch Period & Generate Statutory Audit Pack/i });
+  const exportBox = await exportButton.boundingBox();
+  expect(exportBox && exportBox.y + exportBox.height).toBeLessThanOrEqual(800);
+  const clearBox = await page.getByRole("button", { name: "Clear", exact: true }).boundingBox();
+  expect(clearBox?.height).toBeGreaterThanOrEqual(24);
+  const typography = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return {
+      body: getComputedStyle(document.body).fontFamily,
+      heading: getComputedStyle(document.querySelector("main h1")!).fontFamily,
+      loaded: [...document.fonts].filter((font) => font.status === "loaded").map((font) => font.family),
+    };
+  });
+  expect(typography.body).toContain("Commissioner");
+  expect(typography.heading).toContain("Archivo");
+  expect(typography.loaded).toEqual(expect.arrayContaining(["Commissioner", "Archivo"]));
+  await exportButton.click();
+  await expect(page.getByText(/Statutory Audit Pack Generated/i)).toBeVisible();
+  await expect(page.getByText(/100% Bank Outflows Reconciled/i)).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("Enter a licence key in Auditor & AGM Pack");
+});
+
+test("all workspace screens render without document overflow in both appearances", async ({ page }, testInfo) => {
+  const wsDir = createTempWorkspace();
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Synthetic Appearance Review");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
+
+  const screens = [
+    ["1. Workspace", "Society Audit Workspace"],
+    ["2. Log Expense", "Daily Expense Logger"],
+    ["3. Monthly Audit", "Apr 2026"],
+    ["4. Export Pack", "Consolidated Stitch & Statutory Audit Pack"],
+    ["5. Drive Backup", "Society Google Drive Backup"],
+  ] as const;
+  for (const appearance of ["Light", "Dark"] as const) {
+    await page.getByRole("button", { name: `${appearance} appearance` }).click();
+    for (const [navigation, heading] of screens) {
+      const currentStep = page.getByRole("button", { name: navigation });
+      await currentStep.click();
+      await expect(currentStep).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 800 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (width === 1280) {
+          await page.screenshot({ path: testInfo.outputPath(`${appearance.toLowerCase()}-${navigation[0]}.png`), animations: "disabled" });
+        }
+      }
+    }
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
+  });
+  expect(await page.evaluate(() => matchMedia("(prefers-reduced-transparency: reduce)").matches)).toBe(true);
+  await expect(page.locator(".app-chrome")).toHaveCSS("background-color", "rgb(32, 32, 47)");
+  await expect(page.locator(".app-chrome")).toHaveCSS("backdrop-filter", "none");
+  await cdp.detach();
+});
+
+test("monthly actions and guidance align with the bank tie-out at different widths", async ({ page }) => {
+  const wsDir = createTempWorkspace();
+  await page.goto("/");
+  await page.getByLabel("Society / RWA Name").fill("Synthetic Alignment Test");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
+  const tieOut = page.locator(".audit-summary");
+  const heading = page.getByRole("heading", { name: "Apr 2026", exact: true });
+  const refresh = page.getByRole("button", { name: "Refresh & Reconcile Apr 2026" });
+  const imported = page.getByRole("button", { name: "Reconcile Imported Data" });
+  const guidance = page.getByText("Refresh scans all workspace files;", { exact: false });
+  const statements = page.getByText("Add new bank statements to", { exact: false });
+  await expect(tieOut).toBeVisible();
+
+  for (const width of [390, 1024, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [panelBox, headingBox, refreshBox, importedBox, guidanceBox, statementsBox] = await Promise.all(
+      [tieOut, heading, refresh, imported, guidance, statements].map((element) => element.boundingBox())
+    );
+    expect(panelBox && headingBox && refreshBox && importedBox && guidanceBox && statementsBox).toBeTruthy();
+    for (const box of [headingBox!, refreshBox!, guidanceBox!, statementsBox!]) {
+      expect(Math.abs(box.x - panelBox!.x), `left alignment at ${width}px`).toBeLessThanOrEqual(1);
+    }
+    if (width >= 1024) {
+      const refreshCenter = refreshBox!.y + refreshBox!.height / 2;
+      const importedCenter = importedBox!.y + importedBox!.height / 2;
+      expect(Math.abs(refreshCenter - importedCenter), `button alignment at ${width}px`).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
+test("dark appearance persists and keeps the audit workbench readable", async ({ page }) => {
+  const wsDir = createTempWorkspace();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Dark appearance" }).click();
+  await expect(page.getByRole("button", { name: "Dark appearance" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await page.getByLabel("Society / RWA Name").fill("Synthetic Dark Theme");
+  await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
+  await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
+  await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+  await expect(page.getByRole("region", { name: "Receipt viewer" })).toBeVisible();
+  const contrast = await page.getByRole("heading", { name: "Apr 2026", exact: true }).evaluate((element) => {
+    const rgb = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+    const luminance = (color: number[]) =>
+      color.map((value) => {
+        const channel = value / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      }).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+    const foreground = luminance(rgb(getComputedStyle(element).color));
+    const background = luminance(rgb(getComputedStyle(element.closest(".audit-workbench")!).backgroundColor));
+    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  });
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Dark appearance" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: "Apr 2026", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Light appearance" }).click();
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+});
+
 test("[QA-BROWSER-001] full user journey: 1-click setup, rupee search, cross-month isolation, receipt vouching, and export", async ({
   page,
 }) => {
@@ -52,8 +191,8 @@ test("[QA-BROWSER-001] full user journey: 1-click setup, rupee search, cross-mon
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
 
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified & 2 Month\(s\) Reconciled/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
 
   // 2. Monthly Audit Workbench — Apr 2026 loaded with accessible tabs
   await expect(page.getByRole("heading", { name: "Apr 2026", exact: true })).toBeVisible();
@@ -168,7 +307,7 @@ test("[QA-BROWSER-001] full user journey: 1-click setup, rupee search, cross-mon
   ).toBeVisible();
 });
 
-test("[QA-BROWSER-005] locked PDF inside All Bills/ does not skip auto-reconcile, keeps green verified banner, and shows All Bills relative path", async ({
+test("[QA-BROWSER-005] locked PDF inside All Bills/ preserves the no-bank warning and shows All Bills relative path", async ({
   page,
 }) => {
   const wsDir = createTempWorkspace();
@@ -209,12 +348,11 @@ test("[QA-BROWSER-005] locked PDF inside All Bills/ does not skip auto-reconcile
 
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
 
-  // 1. Auto-reconcile MUST still run and show the green verified banner (not "Action Required Before Proceeding")
-  await expect(page.getByText(/Balances Verified & 2 Month\(s\) Reconciled/i)).toBeVisible();
-  await expect(page.getByText(/Action Required Before Proceeding/i)).toHaveCount(0);
+  // The missing bank statements remain a warning even when a bill is locked.
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await expect(page.getByText(/Action Required Before Proceeding/i)).toBeVisible();
 
-  // 2. Primary green "Open Monthly Audit Workbench →" button is shown (not "Skip Warnings & Open Workbench Anyway")
-  await expect(page.getByRole("button", { name: /Open Monthly Audit Workbench/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Open Workbench Anyway/i })).toBeVisible();
 
   // 3. Quiet 1-line note flags locked PDF in Final Audit Report; password inputs stay collapsed behind optional toggle
   await expect(page.getByText(/flagged in the Final Audit Report/i)).toBeVisible();
@@ -235,7 +373,7 @@ test("[QA-BROWSER-013] record and correct an advance without changing the amount
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
   await page.getByRole("button", { name: /2\. Log Expense/i }).click();
   await page.getByLabel("Expense Date *").fill("2026-12-20");
   await page.getByLabel("Amount (₹) *").fill("30000");
@@ -268,8 +406,8 @@ test("[QA-BROWSER-006] manager daily expense logger: ₹25k guardrail, duplicate
   await page.getByLabel("Financial Year").selectOption("FY 2026-27");
   await page.getByLabel("Local Workspace Folder Path").fill(wsDir);
   await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
-  await expect(page.getByText(/Balances Verified/i)).toBeVisible();
-  await page.getByRole("button", { name: /Open Monthly Audit Workbench/i }).click();
+  await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+  await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
 
   await page.getByRole("button", { name: /2\. Log Expense/i }).click();
   await expect(page.getByRole("heading", { name: "Daily Expense Logger" })).toBeVisible();

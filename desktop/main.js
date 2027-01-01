@@ -1,14 +1,69 @@
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
+const originalFs = require("original-fs");
 const http = require("http");
 const path = require("path");
+const { getSetupStatus, saveSetupChoice } = require("./setup-state");
 
 let sidecarProc = null;
 let splashWin = null;
 let apiBaseUrl = "http://127.0.0.1:8000";
 let engineRestarts = 0;
+let activeDataDir = null;
+let starting = true;
 const MAX_ENGINE_RESTARTS = 3;
+
+function installationIdentity() {
+  const appPath = app.getAppPath();
+  const installFile = app.isPackaged ? appPath : path.join(appPath, "main.js");
+  const info = (app.isPackaged ? originalFs : fs).statSync(installFile);
+  return JSON.stringify([app.getVersion(), installFile, info.ino, info.birthtimeMs, info.mtimeMs, info.size]);
+}
+
+function chooseSetup(root, installation) {
+  return new Promise((resolve) => {
+    const win = new BrowserWindow({
+      width: 660,
+      height: 580,
+      minWidth: 480,
+      minHeight: 480,
+      title: "RWA Statutory Audit — Setup",
+      show: false,
+      webPreferences: {
+        preload: path.join(__dirname, "setup-preload.js"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    let completed = false;
+    ipcMain.handle("setup-choice", (event, choice) => {
+      if (event.sender !== win.webContents) throw new Error("Invalid setup request.");
+      if (choice === "cancel") {
+        completed = true;
+        resolve(null);
+        win.close();
+        return;
+      }
+      const directory = saveSetupChoice(root, installation, choice);
+      completed = true;
+      resolve(directory);
+      win.close();
+    });
+    win.on("closed", () => {
+      ipcMain.removeHandler("setup-choice");
+      if (!completed) resolve(null);
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (event) => event.preventDefault());
+    win.once("ready-to-show", () => win.show());
+    win.loadFile(path.join(__dirname, "setup.html")).catch((error) => {
+      dialog.showErrorBox("Could not open setup", error.message);
+      win.close();
+    });
+  });
+}
 
 function createSplashWindow() {
   splashWin = new BrowserWindow({
@@ -45,7 +100,7 @@ function getSidecarCommand(port) {
   const exeName = process.platform === "win32" ? "rwa-audit-backend.exe" : "rwa-audit-backend";
   const staticDir = getStaticDir();
   // --exit-with-parent: the engine stops when this process, and so its stdin pipe, goes away
-  const baseArgs = ["--port", String(port), "--data-dir", app.getPath("userData"), "--exit-with-parent"];
+  const baseArgs = ["--port", String(port), "--data-dir", activeDataDir, "--exit-with-parent"];
   if (staticDir) baseArgs.push("--static-dir", staticDir);
 
   const packagedBin = path.join(process.resourcesPath || "", "backend", exeName);
@@ -203,11 +258,24 @@ ipcMain.handle("open-path", async (_event, targetPath) => {
   if (targetPath) await shell.openPath(targetPath);
 });
 
+ipcMain.handle("open-google-cloud-console", async () => {
+  await shell.openExternal("https://console.cloud.google.com/");
+});
+
 async function launch() {
-  createSplashWindow();
   try {
+    const root = app.getPath("userData");
+    const installation = installationIdentity();
+    const setup = getSetupStatus(root, installation);
+    activeDataDir = setup.needsChoice ? await chooseSetup(root, installation) : setup.dataDir;
+    if (!activeDataDir) {
+      app.quit();
+      return;
+    }
+    createSplashWindow();
     await startSidecar();
     createWindow();
+    starting = false;
     if (splashWin && !splashWin.isDestroyed()) {
       splashWin.close();
       splashWin = null;
@@ -237,6 +305,7 @@ if (app.requestSingleInstanceLock()) {
 
 app.on("before-quit", stopSidecar);
 app.on("window-all-closed", () => {
+  if (starting) return;
   stopSidecar();
   app.quit();
 });

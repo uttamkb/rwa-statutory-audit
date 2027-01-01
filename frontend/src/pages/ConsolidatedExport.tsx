@@ -156,7 +156,7 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
                 type="button"
                 onClick={() => setSelectedMonths([...months])}
                 disabled={selectedMonths.length === months.length}
-                className="font-semibold text-blue-700 hover:underline disabled:opacity-40"
+                className="inline-flex min-h-8 items-center px-1 font-semibold text-blue-700 hover:underline disabled:opacity-40"
               >
                 Select all
               </button>
@@ -165,7 +165,7 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
                 type="button"
                 onClick={() => setSelectedMonths([])}
                 disabled={selectedMonths.length === 0}
-                className="font-semibold text-slate-600 hover:text-slate-900 hover:underline disabled:opacity-40"
+                className="inline-flex min-h-8 items-center px-1 font-semibold text-slate-600 hover:text-slate-900 hover:underline disabled:opacity-40"
               >
                 Clear
               </button>
@@ -193,6 +193,139 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
         </div>
       </section>
 
+      {error && (
+        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+          {error}
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleExport}
+          disabled={busy || selectedMonths.length === 0}
+          className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+        >
+          <Download className="w-4 h-4" aria-hidden="true" />
+          {busy ? "Stitching & Exporting..." : "Stitch Period & Generate Statutory Audit Pack"}
+        </button>
+        <HelpTip
+          align="left"
+          label="What is inside the Statutory Audit Pack"
+          text="Generates an 8-tab Excel workbook (Executive Summary, Bank-to-Book Ledger, Unrecorded Outflows, Unmatched Register, Credit Card Bridge, Petty Cash Roll-Forward, Voucher Index, Audit Findings) plus a Management-Letter Markdown report."
+        />
+      </div>
+
+      {result && (
+        <section aria-live="polite" className="space-y-5">
+          <div
+            className={`border rounded-2xl p-6 space-y-4 ${
+              hasOpenUnrecorded
+                ? "bg-amber-50 border-amber-300"
+                : "bg-emerald-50 border-emerald-200"
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 font-semibold text-sm ${
+                hasOpenUnrecorded ? "text-amber-950" : "text-emerald-900"
+              }`}
+            >
+              {hasOpenUnrecorded ? (
+                <>
+                  <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  Audit Pack Generated — {result.stitched.unrecorded_bank_debits_count} Unrecorded
+                  Outflow(s) Require Treasurer Action
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  Statutory Audit Pack Generated — No Unrecorded Bank Outflows Found
+                </>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div className="p-3.5 rounded-xl bg-white border border-slate-200">
+                <div className="text-slate-600">Total Bank Outflows</div>
+                <div className="font-bold tabular-nums text-sm text-slate-900 mt-0.5">
+                  {formatInrFromPaise(result.stitched.total_bank_debits_paise)}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-white border border-slate-200">
+                <div className="text-slate-600 inline-flex items-center gap-1">
+                  Cross-Month Timing Resolved
+                  <HelpTip
+                    label="What cross-month timing means"
+                    text="Expenses booked at month-end (e.g., 30 Apr) whose bank debit cleared in the next month (e.g., 01 May) are automatically paired here so they are not flagged as exceptions."
+                  />
+                </div>
+                <div className="font-bold tabular-nums text-sm text-slate-900 mt-0.5">
+                  {result.stitched.cross_month_matches}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                <div className="text-rose-800 font-medium">Remaining Unrecorded</div>
+                <div className="font-bold tabular-nums text-sm text-rose-900 mt-0.5">
+                  {result.stitched.unrecorded_bank_debits_count} (
+                  {formatInrFromPaise(result.stitched.unrecorded_bank_debits_paise)})
+                </div>
+              </div>
+            </div>
+
+            {result.licensed === false && (
+              <div role="status" className="p-3 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-xs font-semibold">
+                DRAFT — UNLICENSED COPY. Every page of this pack is marked DRAFT. Enter a licence key in Auditor &amp; AGM Pack and
+                generate again to produce the signable pack.
+              </div>
+            )}
+
+            <div className="text-xs font-mono text-slate-700 space-y-1 break-all">
+              <div>Excel Pack: {result.excel_path}</div>
+              <div>Audit Report: {result.report_path}</div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {window.desktopBridge?.openPath && (
+                <button
+                  type="button"
+                  onClick={() => window.desktopBridge?.openPath?.(result.output_dir)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                >
+                  <FolderOpen className="w-4 h-4" aria-hidden="true" /> Open Output Folder
+                </button>
+              )}
+              {result.excel_filename && (
+                <a
+                  href={api.exportDownloadUrl(societyId, result.excel_filename)}
+                  download
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Download Excel Pack
+                </a>
+              )}
+              {result.report_filename && (
+                <a
+                  href={api.exportDownloadUrl(societyId, result.report_filename)}
+                  download
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <FileText className="w-4 h-4" aria-hidden="true" /> Download Management Report
+                </a>
+              )}
+            </div>
+          </div>
+
+          {/* Inline Management-Letter Report Preview (F24) */}
+          {result.report_markdown && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
+              <h2 className="text-sm font-bold text-slate-900">Management-Letter Report Preview</h2>
+              <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap bg-slate-50 p-4 rounded-xl border border-slate-200 max-h-96 overflow-y-auto">
+                {result.report_markdown}
+              </pre>
+            </div>
+          )}
+        </section>
+      )}
       <AuditorPackPanel api={api} societyId={societyId} months={selectedMonths} />
 
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
@@ -279,139 +412,6 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
         )}
       </section>
 
-      {error && (
-        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
-          {error}
-        </div>
-      )}
-
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={handleExport}
-          disabled={busy || selectedMonths.length === 0}
-          className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
-        >
-          <Download className="w-4 h-4" aria-hidden="true" />
-          {busy ? "Stitching & Exporting..." : "Stitch Period & Generate Statutory Audit Pack"}
-        </button>
-        <HelpTip
-          align="left"
-          label="What is inside the Statutory Audit Pack"
-          text="Generates an 8-tab Excel workbook (Executive Summary, Bank-to-Book Ledger, Unrecorded Outflows, Unmatched Register, Credit Card Bridge, Petty Cash Roll-Forward, Voucher Index, Audit Findings) plus a Management-Letter Markdown report."
-        />
-      </div>
-
-      {result && (
-        <section aria-live="polite" className="space-y-5">
-          <div
-            className={`border rounded-2xl p-6 space-y-4 ${
-              hasOpenUnrecorded
-                ? "bg-amber-50 border-amber-300"
-                : "bg-emerald-50 border-emerald-200"
-            }`}
-          >
-            <div
-              className={`flex items-center gap-2 font-semibold text-sm ${
-                hasOpenUnrecorded ? "text-amber-950" : "text-emerald-900"
-              }`}
-            >
-              {hasOpenUnrecorded ? (
-                <>
-                  <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
-                  Audit Pack Generated — {result.stitched.unrecorded_bank_debits_count} Unrecorded
-                  Outflow(s) Require Treasurer Action
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
-                  Statutory Audit Pack Generated — 100% Bank Outflows Reconciled
-                </>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-                <div className="text-slate-600">Total Bank Outflows</div>
-                <div className="font-bold tabular-nums text-sm text-slate-900 mt-0.5">
-                  {formatInrFromPaise(result.stitched.total_bank_debits_paise)}
-                </div>
-              </div>
-              <div className="p-3.5 rounded-xl bg-white border border-slate-200">
-                <div className="text-slate-600 inline-flex items-center gap-1">
-                  Cross-Month Timing Resolved
-                  <HelpTip
-                    label="What cross-month timing means"
-                    text="Expenses booked at month-end (e.g., 30 Apr) whose bank debit cleared in the next month (e.g., 01 May) are automatically paired here so they are not flagged as exceptions."
-                  />
-                </div>
-                <div className="font-bold tabular-nums text-sm text-slate-900 mt-0.5">
-                  {result.stitched.cross_month_matches}
-                </div>
-              </div>
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
-                <div className="text-rose-800 font-medium">Remaining Unrecorded</div>
-                <div className="font-bold tabular-nums text-sm text-rose-900 mt-0.5">
-                  {result.stitched.unrecorded_bank_debits_count} (
-                  {formatInrFromPaise(result.stitched.unrecorded_bank_debits_paise)})
-                </div>
-              </div>
-            </div>
-
-            {result.licensed === false && (
-              <div role="status" className="p-3 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-xs font-semibold">
-                DRAFT — UNLICENSED COPY. Every page of this pack is marked DRAFT. Enter a licence key above and
-                generate again to produce the signable pack.
-              </div>
-            )}
-
-            <div className="text-xs font-mono text-slate-700 space-y-1 break-all">
-              <div>Excel Pack: {result.excel_path}</div>
-              <div>Audit Report: {result.report_path}</div>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {window.desktopBridge?.openPath && (
-                <button
-                  type="button"
-                  onClick={() => window.desktopBridge?.openPath?.(result.output_dir)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
-                >
-                  <FolderOpen className="w-4 h-4" aria-hidden="true" /> Open Output Folder
-                </button>
-              )}
-              {result.excel_filename && (
-                <a
-                  href={api.exportDownloadUrl(societyId, result.excel_filename)}
-                  download
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
-                >
-                  <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Download Excel Pack
-                </a>
-              )}
-              {result.report_filename && (
-                <a
-                  href={api.exportDownloadUrl(societyId, result.report_filename)}
-                  download
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50"
-                >
-                  <FileText className="w-4 h-4" aria-hidden="true" /> Download Management Report
-                </a>
-              )}
-            </div>
-          </div>
-
-          {/* Inline Management-Letter Report Preview (F24) */}
-          {result.report_markdown && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
-              <h2 className="text-sm font-bold text-slate-900">Management-Letter Report Preview</h2>
-              <pre className="text-xs font-mono text-slate-800 whitespace-pre-wrap bg-slate-50 p-4 rounded-xl border border-slate-200 max-h-96 overflow-y-auto">
-                {result.report_markdown}
-              </pre>
-            </div>
-          )}
-        </section>
-      )}
     </main>
   );
 };

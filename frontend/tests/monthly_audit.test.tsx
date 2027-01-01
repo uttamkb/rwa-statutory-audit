@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AuditApiClient } from "../src/api/client";
 import { MonthlyAudit } from "../src/pages/MonthlyAudit";
 
@@ -184,6 +184,98 @@ function setupApi(detailProvider: () => any) {
 }
 
 describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tabs", () => {
+  it("labels the month as reconciled without implying receipt review is complete", async () => {
+    const api = setupApi(() => makeMonthDetail({ unmatched_expenses: [{ id: 8 }] }));
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+
+    expect(await screen.findByText("Reconciled")).toBeTruthy();
+    expect(screen.queryByText("Complete")).toBeNull();
+    expect(screen.getByText(/does not confirm bank statements are present/i)).toBeTruthy();
+    expect(screen.getByText(/review unmatched expenses and receipts/i)).toBeTruthy();
+  });
+
+  it("navigates months with the advertised shortcut without intercepting text entry", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    const april = (await api.listMonths(1)).months[0];
+    vi.mocked(api.listMonths).mockResolvedValue({
+      months: [april, { ...april, month_key: "2026-05" }],
+    });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+
+    expect(await screen.findByText(/Alt \+ Shift \+ ←\/→/i)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Apr 2026" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true, shiftKey: true });
+    expect(await screen.findByRole("heading", { name: "May 2026" })).toBeTruthy();
+
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: "ArrowLeft", altKey: true, shiftKey: true });
+    expect(screen.getByRole("heading", { name: "May 2026" })).toBeTruthy();
+    input.remove();
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true, shiftKey: true });
+    expect(await screen.findByRole("heading", { name: "Apr 2026" })).toBeTruthy();
+  });
+
+  it("does not change months with the shortcut while a modal dialog is open", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    const april = (await api.listMonths(1)).months[0];
+    vi.mocked(api.listMonths).mockResolvedValue({
+      months: [april, { ...april, month_key: "2026-05" }],
+    });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    expect(await screen.findByRole("heading", { name: "Apr 2026" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true, shiftKey: true });
+    expect(await screen.findByRole("heading", { name: "May 2026" })).toBeTruthy();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true, shiftKey: true });
+    expect(screen.getByRole("heading", { name: "May 2026" })).toBeTruthy();
+    dialog.remove();
+  });
+
+  it("keeps the active audit view when switching months from a focused tab", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    const april = (await api.listMonths(1)).months[0];
+    vi.mocked(api.listMonths).mockResolvedValue({
+      months: [april, { ...april, month_key: "2026-05" }],
+    });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    const tab = await screen.findByRole("tab", { name: /Matched & Vouching/i });
+    fireEvent.click(tab);
+    tab.focus();
+    fireEvent.keyDown(tab, { key: "ArrowRight", altKey: true, shiftKey: true });
+    expect(await screen.findByRole("heading", { name: "May 2026" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /Matched & Vouching/i }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("shows layout choices without opening a menu and remembers the selection", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    const view = render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    const layouts = screen.getByRole("group", { name: "Workbench pane split" });
+    expect(layouts.closest("details")).toBeNull();
+    expect(within(layouts).getByRole("button", { name: "60/40" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(layouts).getByRole("button", { name: "50/50" }));
+    expect(storage.get("pane-split")).toBe('"50/50"');
+    expect(within(layouts).getByRole("button", { name: "50/50" }).getAttribute("aria-pressed")).toBe("true");
+    view.unmount();
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Matched & Vouching/i }));
+    expect(screen.getByRole("button", { name: "50/50" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("presents each bank account as a separate labelled summary", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    const operating = await screen.findByRole("group", { name: "ICICI Bank · OPERATING (100000000002)" });
+    const corpus = screen.getByRole("group", { name: "ICICI Bank · CORPUS (100000000001)" });
+    expect(within(operating).getByText(/Outflows:/).textContent).toContain("1,00,000.00");
+    expect(within(corpus).getByText(/Inflows:/).textContent).toContain("50,000.00");
+  });
+
   it("explains that a monthly refresh can update cross-month results", async () => {
     const api = setupApi(() => makeMonthDetail());
     render(<MonthlyAudit api={api} societyId={1} onGoExport={() => {}} />);

@@ -35,6 +35,7 @@ function setup(detected = { bank_pdfs: [] as string[], trackers: [] as string[] 
     expense_rows_imported: 7,
     expense_rows_updated: 0,
     vouchers_added: 0,
+    vouchers_existing: 0,
     password_required_files: [],
     audit_scope: {
       financial_year: "FY 2026-27",
@@ -46,7 +47,7 @@ function setup(detected = { bank_pdfs: [] as string[], trackers: [] as string[] 
   vi.spyOn(api, "reconcileAll").mockResolvedValue({ months_reconciled: ["2026-04"] } as any);
   const onReady = vi.fn();
   render(<WorkspaceHome api={api} onWorkspaceReady={onReady} />);
-  return { open, onReady };
+  return { api, open, onReady };
 }
 
 const run = () => fireEvent.click(screen.getByRole("button", { name: /Import, Verify & Reconcile/ }));
@@ -54,6 +55,49 @@ const showSettings = () => fireEvent.click(screen.getByRole("button", { name: /^
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 
 describe("WorkspaceHome saved settings", () => {
+  it("warns when expenses were imported without a bank statement", async () => {
+    setup({ bank_pdfs: [], trackers: ["/synthetic/ws/tracker.csv"] });
+    fireEvent.change(screen.getByLabelText("Local Workspace Folder Path"), { target: { value: "/synthetic/ws" } });
+    run();
+
+    expect(await screen.findByText(/No bank statements were imported/i)).toBeTruthy();
+    expect(screen.queryByText(/Balances Verified/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /Open Workbench Anyway/ })).toBeTruthy();
+  });
+
+  it("does not claim verification for a statement without running balances", async () => {
+    const { api } = setup({ bank_pdfs: ["/synthetic/ws/bank.csv"], trackers: ["/synthetic/ws/tracker.csv"] });
+    const imported = await api.importWorkspace(1);
+    vi.mocked(api.importWorkspace).mockResolvedValue({
+      ...imported,
+      bank_statements: [{
+        account_no: "123", fund_type: "OPERATING", txns: 1,
+        closing_balance_paise: 0, balance_verified: false, variance_paise: 0,
+      }],
+    });
+    fireEvent.change(screen.getByLabelText("Local Workspace Folder Path"), { target: { value: "/synthetic/ws" } });
+    run();
+
+    expect(await screen.findByText(/Bank balances could not be verified/i)).toBeTruthy();
+    expect(screen.queryByText(/Balances Verified/i)).toBeNull();
+  });
+
+  it("retains verified status when an imported statement is verified", async () => {
+    const { api } = setup({ bank_pdfs: ["/synthetic/ws/bank.pdf"], trackers: ["/synthetic/ws/tracker.csv"] });
+    const imported = await api.importWorkspace(1);
+    vi.mocked(api.importWorkspace).mockResolvedValue({
+      ...imported,
+      bank_statements: [{
+        account_no: "123", fund_type: "OPERATING", txns: 1,
+        closing_balance_paise: 0, balance_verified: true, variance_paise: 0,
+      }],
+    });
+    fireEvent.change(screen.getByLabelText("Local Workspace Folder Path"), { target: { value: "/synthetic/ws" } });
+    run();
+
+    expect(await screen.findByText(/Balances Verified & 1 Month/)).toBeTruthy();
+  });
+
   it("shows the saved petty cash and approval limit on Re-Scan", async () => {
     setup();
     fireEvent.click(await screen.findByRole("button", { name: "Re-Scan / Add Month" }));
@@ -71,7 +115,7 @@ describe("WorkspaceHome saved settings", () => {
     fireEvent.change(field("Approval Limit (₹)"), { target: { value: "9000" } });
     run();
 
-    fireEvent.click(await screen.findByRole("button", { name: /Open Monthly Audit Workbench/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open Workbench Anyway/ }));
     const payload = open.mock.calls[0][0];
     expect(payload.society_name).toBeUndefined();
     expect(payload.opening_petty_cash_inr).toBeUndefined();

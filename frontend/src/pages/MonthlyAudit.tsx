@@ -81,6 +81,25 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   const [paneSplit, setPaneSplit] = useUiPref<PaneSplit>("pane-split", "60/40");
 
   useEffect(() => {
+    function handleMonthShortcut(event: KeyboardEvent) {
+      if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || event.isComposing || busy) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
+      const index = months.findIndex((month) => month.month_key === activeMonth);
+      if (index < 0) return;
+      const next = index + (event.key === "ArrowRight" ? 1 : -1);
+      if (next < 0 || next >= months.length) return;
+      event.preventDefault();
+      setActiveMonth(months[next].month_key);
+    }
+
+    window.addEventListener("keydown", handleMonthShortcut);
+    return () => window.removeEventListener("keydown", handleMonthShortcut);
+  }, [activeMonth, busy, months]);
+
+  useEffect(() => {
     api.health().then((h) => setOcrMissing(h.ocr === "missing")).catch(() => undefined);
   }, [api]);
 
@@ -531,11 +550,11 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
   }
 
   return (
-    <div className="flex flex-col md:flex-row min-h-[calc(100vh-56px)]">
+    <div className="audit-workbench flex flex-col md:flex-row min-h-[calc(100vh-56px)]">
       {/* Responsive Left Month Rail */}
       <aside
         aria-label="Audit months"
-        className={`w-full ${monthRailCollapsed ? "md:w-11" : "md:w-64"} border-b md:border-b-0 md:border-r border-slate-200 bg-white flex flex-col shrink-0`}
+        className={`audit-rail w-full ${monthRailCollapsed ? "md:w-11" : "md:w-64"} border-b md:border-b-0 md:border-r border-slate-200 flex flex-col shrink-0`}
       >
         <Collapsible
           label="Audit months"
@@ -569,7 +588,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               ? `${m.unrecorded_count} gaps`
               : m.findings_count > 0
               ? `${m.findings_count} controls`
-              : "Complete";
+              : "Reconciled";
             const badgeCls = !m.reconciled
               ? "bg-slate-200 text-slate-800"
               : m.unrecorded_count > 0
@@ -583,25 +602,25 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 type="button"
                 aria-current={isActive ? "page" : undefined}
                 onClick={() => setActiveMonth(m.month_key)}
-                className={`w-full text-left px-3 py-2.5 rounded-lg text-xs flex items-center justify-between gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                className={`w-full text-left px-3 py-3 rounded-lg text-xs flex items-center justify-between gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   isActive
-                    ? "bg-blue-700 text-white font-semibold"
-                    : "hover:bg-slate-100 text-slate-800"
+                    ? "bg-indigo-700 text-white font-semibold shadow-sm"
+                    : "hover:bg-white/70 text-slate-800"
                 }`}
               >
                 <div>
                   <div>{formatMonthLabel(m.month_key)}</div>
                   {m.unrecorded_paise > 0 && (
                     <div
-                      className={`text-[11px] tabular-nums ${
-                        isActive ? "text-blue-100" : "text-rose-700"
+                      className={`text-xs tabular-nums ${
+                        isActive ? "text-white" : "text-rose-700"
                       }`}
                     >
                       {formatInrFromPaise(m.unrecorded_paise)} at risk
                     </div>
                   )}
                 </div>
-                <span className={`px-2 py-0.5 rounded text-[11px] font-medium shrink-0 ${badgeCls}`}>
+                <span className={`px-2 py-0.5 rounded text-xs font-medium shrink-0 ${badgeCls}`}>
                   {badgeText}
                 </span>
               </button>
@@ -610,11 +629,15 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
         </div>
 
         <div className="p-3 border-t border-slate-200">
+          <p className="mb-2 text-xs leading-relaxed text-slate-600">
+            Reconciled means no listed bank gaps or control findings; it does not confirm bank statements are present.
+            Review unmatched expenses and receipts separately.
+          </p>
           <button
             type="button"
             disabled={months.length === 0}
             onClick={() => onGoExport(months.map((m) => m.month_key))}
-            className="w-full py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+            className="w-full py-2 rounded-lg border border-slate-300 bg-white/80 text-slate-800 text-xs font-semibold hover:bg-white disabled:opacity-50"
           >
             Stitch & Export Audit Pack →
           </button>
@@ -624,45 +647,19 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
       </aside>
 
       {/* Main Workbench */}
-      <main className="flex-1 min-w-0 overflow-y-auto p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">
+      <main className="flex-1 min-w-0 overflow-y-auto p-4 lg:p-6 space-y-5">
+        <div className="flex flex-col items-start gap-4">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
               {activeMonth ? formatMonthLabel(activeMonth) : "Monthly Audit"}
             </h1>
-            <p className="text-xs text-slate-600">
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
               Deterministic Bank ↔ Expense Tracker reconciliation & human-auditor receipt vouching
             </p>
-            {showReceiptPane && (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-semibold text-slate-600">Layout:</span>
-                <div
-                  role="group"
-                  aria-label="Workbench pane split"
-                  className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-100 p-0.5"
-                >
-                  {PANE_SPLIT_OPTIONS.map(({ id: split, label, title }) => (
-                    <button
-                      key={split}
-                      type="button"
-                      title={title}
-                      aria-pressed={paneSplit === split}
-                      onClick={() => setPaneSplit(split)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                        paneSplit === split
-                          ? "bg-white text-slate-900 shadow-sm"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            <p className="mt-1 text-xs text-slate-600">Switch months: Alt + Shift + ←/→ (Option on Mac)</p>
           </div>
-          <div className="flex flex-col items-end gap-1">
-            <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-col items-start gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleRefreshAndReconcileMonth()}
@@ -687,10 +684,10 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 text="Refresh & Reconcile scans all workspace files and reruns the selected month's main reconciliation. Cross-month matches and controls are also refreshed and can change other months. Reconcile Imported Data skips the file scan but has the same cross-month effects. With Pick Files Directly, refresh sources from Workspace first. Reconcile All reruns every month's main reconciliation. Saved overrides and receipt links are preserved."
               />
             </div>
-            <p className="text-[11px] text-slate-600">
+            <p className="text-xs leading-relaxed text-slate-600">
               Refresh scans all workspace files; cross-month matches and controls may update other months. App-logged expenses stay intact.
             </p>
-            <p className="text-[11px] text-slate-600">
+            <p className="text-xs text-slate-600">
               Add new bank statements to <code className="rounded bg-slate-100 px-1 py-0.5">statements/</code> before refreshing.
             </p>
           </div>
@@ -748,13 +745,18 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 {" · "}{detail.accounts.length} account(s)
               </div>
             }
-            className="rounded-xl border border-slate-200 bg-slate-50"
+            className="audit-summary rounded-xl border border-slate-200 bg-white/70"
           >
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-4 p-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-3 px-3 pb-3">
             {detail.accounts.map((a: any) => (
-              <div key={a.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
-                <div className="flex items-center justify-between text-xs gap-2">
-                  <span className="font-bold text-slate-800">
+              <div
+                key={a.id}
+                role="group"
+                aria-label={`${a.bank_name ? `${a.bank_name} · ` : ""}${a.fund_type} (${a.account_no})`}
+                className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3 space-y-2"
+              >
+                <div className="flex flex-wrap items-start justify-between text-xs gap-2">
+                  <span className="min-w-0 break-words font-bold text-slate-800">
                     {a.bank_name ? `${a.bank_name} · ` : ""}
                     {a.fund_type} ({a.account_no})
                   </span>
@@ -776,7 +778,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 <div className="text-base font-bold tabular-nums text-slate-900">
                   Outflows: {formatInrFromPaise(a.month_debits_paise || 0)}
                 </div>
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-600 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 tabular-nums">
                   <span>Inflows: {formatInrFromPaise(a.month_credits_paise || 0)}</span>
                   <button
                     type="button"
@@ -791,7 +793,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               </div>
             ))}
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 space-y-2">
               <div className="text-xs font-bold text-slate-800">Month Exceptions</div>
               <div
                 className={`text-base font-bold tabular-nums ${
@@ -865,7 +867,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
             </span>
           </div>
         )}
-        <div role="tablist" aria-label="Audit views" className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
+        <div role="tablist" aria-label="Audit views" className="flex flex-wrap items-center gap-1 border-b border-slate-200 pb-2">
           {(
             [
               [
@@ -909,6 +911,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 if (key !== "matched" && key !== "unmatched") setShowCombinedExpenses(false);
               }}
               onKeyDown={(event) => {
+                if (event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
                 let nextIdx: number | null = null;
                 if (event.key === "ArrowRight") nextIdx = (idx + 1) % allTabs.length;
                 else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + allTabs.length) % allTabs.length;
@@ -923,8 +926,8 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
               }}
               className={`min-h-8 px-3 py-1.5 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                 tab === key
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-700 hover:bg-slate-200"
+                  ? "bg-white text-blue-800 shadow-sm ring-1 ring-slate-200"
+                  : "text-slate-700 hover:bg-white/80"
               }`}
             >
               {label}
@@ -948,6 +951,32 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
             text="Start with Unrecorded Bank Debits to catch missing expenses, review Matched & Vouching to attach one bill to multiple split payments using the zoomable full-window inspector, verify Credit Card/Cash/TDS bridges, and resolve Audit Controls before exporting."
           />
         </div>
+
+        {showReceiptPane && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700">View layout</span>
+            <div
+              role="group"
+              aria-label="Workbench pane split"
+              className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1"
+            >
+              {PANE_SPLIT_OPTIONS.map(({ id: split, label, title }) => (
+                <button
+                  key={split}
+                  type="button"
+                  title={title}
+                  aria-pressed={paneSplit === split}
+                  onClick={() => setPaneSplit(split)}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    paneSplit === split ? "bg-indigo-700 text-white" : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {selectedExp?.originTab && (tab !== selectedExp.originTab || showCombinedExpenses) && (
           <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">

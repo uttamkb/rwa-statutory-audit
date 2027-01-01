@@ -6,6 +6,7 @@ export interface DesktopBridge {
     filters?: Array<{ name: string; extensions: string[] }>;
   }) => Promise<string[]>;
   openPath?: (targetPath: string) => Promise<void>;
+  openGoogleCloudConsole?: () => Promise<void>;
 }
 
 export interface TrackerSyncStatus {

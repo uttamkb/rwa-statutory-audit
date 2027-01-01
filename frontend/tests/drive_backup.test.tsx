@@ -8,6 +8,7 @@ import { DriveBackup } from "../src/pages/DriveBackup";
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  delete window.desktopBridge;
 });
 
 function createApi() {
@@ -43,6 +44,28 @@ function createApi() {
 }
 
 describe("DriveBackup restore confirmation", () => {
+  it("explains the connection prerequisite and links to the setup console", async () => {
+    const api = createApi();
+    const status = await api.getGDriveStatus(17);
+    vi.mocked(api.getGDriveStatus).mockResolvedValue({
+      ...status,
+      client_configured: false,
+      connected: false,
+    });
+    render(<DriveBackup api={api} societyId={17} />);
+
+    const connect = await screen.findByRole("button", { name: "Connect Society Google Drive" });
+    expect(connect.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/Save the OAuth client credentials below before connecting/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Google Cloud Console/i }).getAttribute("href"))
+      .toBe("https://console.cloud.google.com/");
+    const openGoogleCloudConsole = vi.fn().mockRejectedValue(new Error("Could not open browser"));
+    window.desktopBridge = { openGoogleCloudConsole };
+    fireEvent.click(screen.getByRole("link", { name: /Google Cloud Console/i }));
+    await waitFor(() => expect(openGoogleCloudConsole).toHaveBeenCalledOnce());
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not open browser");
+  });
+
   it("shows restore identity and consequences, then cancels accessibly", async () => {
     const api = createApi();
     render(<DriveBackup api={api} societyId={17} societyName="Greenwood RWA" />);
