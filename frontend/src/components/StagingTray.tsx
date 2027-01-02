@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link2, X } from "lucide-react";
 import { formatInrFromPaise } from "../api/client";
 import type { ExpenseCandidate } from "../lib/receiptMatch";
+import { ProcessingButton } from "./ProcessingButton";
 
 interface Props {
   rows: ExpenseCandidate[];
@@ -69,15 +70,16 @@ export const StagingTray: React.FC<Props> = ({
         </p>
       )}
       {error && <div role="alert" className="basis-full text-xs text-rose-800">{error}</div>}
-      <button
+      <ProcessingButton
         type="button"
         onClick={linkRows}
+        pendingLabel="Linking staged payments..."
         disabled={linking || activeVoucherId === null || hasConflictingReceipt}
         className="inline-flex min-h-8 items-center gap-1 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
       >
         <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
         {linking ? "Linking…" : "Link bill to all"}
-      </button>
+      </ProcessingButton>
       <button
         type="button"
         onClick={onClear}

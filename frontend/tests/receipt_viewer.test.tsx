@@ -79,6 +79,31 @@ function renderViewer(
 }
 
 describe("ReceiptViewer multi-payment behavior", () => {
+  it("keeps likely expenses visible above the preview when opening a linked bill", () => {
+    const api = new AuditApiClient("http://127.0.0.1:8000");
+    vi.spyOn(api, "voucherFileUrl").mockReturnValue("/receipts/1");
+    const { container } = render(
+      <ReceiptViewer
+        api={api}
+        societyId={17}
+        vouchers={[bill(1, {
+          is_linked: true,
+          ocr_vendor: candidate.vendor,
+          ocr_amount_paise: candidate.amountPaise,
+        })]}
+        focusVoucherId={1}
+        selectedExpense={{ id: 9, month_key: "2026-05", label: "Previous payment", voucherId: 1 }}
+        expenseCandidates={[candidate]}
+        onLinkVoucher={async () => {}}
+        onLinkSuggestion={async () => {}}
+      />
+    );
+    const suggestions = screen.getByText("Likely expense for this bill");
+    const preview = container.querySelector('[aria-label="Receipt inspector"]');
+    expect(preview).toBeTruthy();
+    expect(suggestions.compareDocumentPosition(preview!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it("labels OCR amounts as estimates and offers an explicit re-read", async () => {
     const api = new AuditApiClient("http://127.0.0.1:8000");
     vi.spyOn(api, "voucherFileUrl").mockReturnValue("/receipts/1");

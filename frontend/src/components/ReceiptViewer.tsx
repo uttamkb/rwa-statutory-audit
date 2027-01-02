@@ -7,6 +7,7 @@ import { allocationLabel, allocationOf, tdsBridge } from "../lib/allocation";
 import { ReceiptInspector } from "./ReceiptInspector";
 import { Collapsible } from "./Collapsible";
 import { useUiPref } from "../lib/useUiPref";
+import { ProcessingButton } from "./ProcessingButton";
 
 type VoucherPatch = { amount_inr?: string; vendor?: string; date?: string };
 
@@ -138,7 +139,6 @@ export const ReceiptViewer: React.FC<Props> = ({
     if (focusVoucherId && displayVouchers.some((v) => v.id === focusVoucherId)) {
       setActiveId(focusVoucherId);
       setTextOpen(false);
-      setSuggestionsCollapsed(true);
       setThumbnailsCollapsed(true);
     }
   }, [focusVoucherId, displayVouchers]);
@@ -408,14 +408,15 @@ export const ReceiptViewer: React.FC<Props> = ({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {active && selectedExpense && selectedPayment?.receipt_review_status === "suggested" && onConfirmReceipt && (
-            <button
+            <ProcessingButton
               type="button"
               onClick={handleConfirmReceipt}
+              pendingLabel="Confirming receipt..."
               disabled={linking}
               className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
             >
               Confirm receipt
-            </button>
+            </ProcessingButton>
           )}
           {visibleVouchers.length > 1 && (
             <>
@@ -439,13 +440,14 @@ export const ReceiptViewer: React.FC<Props> = ({
           )}
 
           {active && selectedExpense && (
-            <button
+            <ProcessingButton
               type="button"
               onClick={
                 selectedExpense.voucherId === active.id && onUnlinkVoucher
                   ? handleUnlinkSelected
                   : handleLink
               }
+              pendingLabel={selectedExpense.voucherId === active.id && onUnlinkVoucher ? "Unlinking bill..." : "Linking bill..."}
               disabled={linking}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 max-w-[220px]"
             >
@@ -457,7 +459,7 @@ export const ReceiptViewer: React.FC<Props> = ({
                     ? "Unlink bill"
                     : `Link to ${selectedExpense.label}`}
               </span>
-            </button>
+            </ProcessingButton>
           )}
         </div>
       </div>
@@ -549,6 +551,51 @@ export const ReceiptViewer: React.FC<Props> = ({
         </label>
       )}
 
+      {active && suggestions.length > 0 && (
+        <Collapsible
+          label="Likely expenses for this bill"
+          collapsed={suggestionsCollapsed}
+          onToggle={() => setSuggestionsCollapsed(!suggestionsCollapsed)}
+          className="border-t border-slate-200 bg-emerald-50/60"
+        >
+        <div className="px-4 pb-2.5 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Likely expense for this bill
+          </div>
+          <ul className="space-y-1.5">
+            {suggestions.map((sg) => (
+              <li
+                key={sg.expense.id}
+                className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-slate-900 truncate">
+                    <strong>{sg.expense.vendor || sg.expense.description || "Expense"}</strong>
+                    <span className="tabular-nums text-slate-700">
+                      {" "}· {formatInrFromPaise(sg.expense.amountPaise)}
+                    </span>
+                    {sg.expense.date && <span className="text-slate-600"> · {sg.expense.date}</span>}
+                  </div>
+                  <div className="text-[11px] text-emerald-800 truncate">{sg.reasons.join(" · ")}</div>
+                </div>
+                <ProcessingButton
+                  type="button"
+                  onClick={() => handleLinkSuggestion(sg.expense)}
+                  pendingLabel="Linking suggested expense..."
+                  disabled={linkingSuggestion !== null}
+                  aria-label={`Link this bill to ${sg.expense.label}`}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-1"
+                >
+                  <Link2 className="w-3 h-3" aria-hidden="true" />
+                  {linkingSuggestion === sg.expense.id ? "Linking..." : "Link"}
+                </ProcessingButton>
+              </li>
+            ))}
+          </ul>
+        </div>
+        </Collapsible>
+      )}
+
       <div className="min-h-[340px] flex-1">
         {!active ? (
           <div className="flex h-full items-center justify-center text-sm text-slate-700">
@@ -575,23 +622,25 @@ export const ReceiptViewer: React.FC<Props> = ({
                     <span>{selectedPayment.receipt_review_status === "verified" ? "Verified" : "Suggested · Needs review"}</span>
                   )}
                   {selectedExpense.voucherId === active.id && onUnlinkVoucher ? (
-                    <button
+                    <ProcessingButton
                       type="button"
                       onClick={handleUnlinkSelected}
+                      pendingLabel="Unlinking bill..."
                       disabled={linking}
                       className="ml-auto rounded bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                     >
                       Unlink bill
-                    </button>
+                    </ProcessingButton>
                   ) : (
-                    <button
+                    <ProcessingButton
                       type="button"
                       onClick={handleLink}
+                      pendingLabel="Linking bill..."
                       disabled={linking}
                       className="ml-auto rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                     >
                       {linking ? "Linking..." : "Link to this expense"}
-                    </button>
+                    </ProcessingButton>
                   )}
                 </div>
               ) : null
@@ -639,10 +688,10 @@ export const ReceiptViewer: React.FC<Props> = ({
           </div>
           <span className="truncate max-w-[240px] text-slate-600">{active.file_name}</span>
           {onRereadVoucher && (
-            <button type="button" onClick={handleRereadVoucher} disabled={rereading}
+            <ProcessingButton type="button" onClick={handleRereadVoucher} disabled={rereading} pendingLabel="Re-reading receipt OCR..."
               className="rounded border border-slate-400 px-2 py-1 font-semibold text-slate-800 disabled:opacity-50">
               {rereading ? "Re-reading…" : "Re-read OCR"}
-            </button>
+            </ProcessingButton>
           )}
           {activePayments.length > 0 && (
             <ul className="w-full space-y-1" aria-label="Receipt payment reviews">
@@ -686,60 +735,17 @@ export const ReceiptViewer: React.FC<Props> = ({
                   </div>
                   <div className="text-[11px] text-sky-800 truncate">{g.reasons.join(" · ")}</div>
                 </div>
-                <button
+                <ProcessingButton
                   type="button"
                   onClick={() => handleLinkGroup(g.expenses)}
+                  pendingLabel="Linking payment group..."
                   disabled={linkingGroup}
                   aria-label={`Link this bill to all ${g.expenses.length} payments`}
                   className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-700 text-white text-xs font-semibold hover:bg-sky-800 disabled:opacity-50"
                 >
                   <Link2 className="w-3 h-3" aria-hidden="true" />
                   {linkingGroup ? "Linking..." : `Link all ${g.expenses.length}`}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-        </Collapsible>
-      )}
-
-      {active && suggestions.length > 0 && (
-        <Collapsible
-          label="Likely expenses for this bill"
-          collapsed={suggestionsCollapsed}
-          onToggle={() => setSuggestionsCollapsed(!suggestionsCollapsed)}
-          className="border-t border-slate-200 bg-emerald-50/60"
-        >
-        <div className="px-4 pb-2.5 space-y-1.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Likely expense for this bill
-          </div>
-          <ul className="space-y-1.5">
-            {suggestions.map((sg) => (
-              <li
-                key={sg.expense.id}
-                className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs text-slate-900 truncate">
-                    <strong>{sg.expense.vendor || sg.expense.description || "Expense"}</strong>
-                    <span className="tabular-nums text-slate-700">
-                      {" "}· {formatInrFromPaise(sg.expense.amountPaise)}
-                    </span>
-                    {sg.expense.date && <span className="text-slate-600"> · {sg.expense.date}</span>}
-                  </div>
-                  <div className="text-[11px] text-emerald-800 truncate">{sg.reasons.join(" · ")}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleLinkSuggestion(sg.expense)}
-                  disabled={linkingSuggestion !== null}
-                  aria-label={`Link this bill to ${sg.expense.label}`}
-                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-1"
-                >
-                  <Link2 className="w-3 h-3" aria-hidden="true" />
-                  {linkingSuggestion === sg.expense.id ? "Linking..." : "Link"}
-                </button>
+                </ProcessingButton>
               </li>
             ))}
           </ul>
@@ -842,14 +848,16 @@ export const ReceiptViewer: React.FC<Props> = ({
                       className="mt-0.5 w-full text-xs px-2 py-1 border border-slate-300 rounded-md text-slate-900"
                     />
                   </label>
-                  <button
+                  <ProcessingButton
                     type="submit"
+                    busy={saving}
+                    pendingLabel="Saving receipt correction..."
                     disabled={!dirty || saving}
                     className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
                   >
                     <Save className="w-3 h-3" aria-hidden="true" />
                     {saving ? "Saving..." : "Save"}
-                  </button>
+                  </ProcessingButton>
                 </form>
               )}
 
@@ -878,14 +886,16 @@ export const ReceiptViewer: React.FC<Props> = ({
             >
               This month
             </button>
-            <button
+            <ProcessingButton
               type="button"
               aria-pressed={voucherScope === "fy"}
               onClick={() => setVoucherScope("fy")}
+              busy={fyLoading && voucherScope === "fy"}
+              pendingLabel="Loading financial-year bills..."
               className={`min-h-8 border-l border-slate-300 px-2.5 py-1 transition-colors duration-150 ${voucherScope === "fy" ? "bg-slate-900 text-white font-semibold" : "bg-white text-slate-700 hover:bg-slate-50"}`}
             >
               All FY
-            </button>
+            </ProcessingButton>
           </div>
           <div className="flex rounded-lg border border-slate-300 overflow-hidden text-xs">
             <button

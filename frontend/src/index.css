@@ -230,6 +230,19 @@
   }
 }
 
+@keyframes processing-spin {
+  to { transform: rotate(360deg); }
+}
+
+.processing-spinner {
+  animation: processing-spin 900ms linear infinite;
+}
+
+.processing-button[aria-busy="true"]:disabled {
+  cursor: progress;
+  opacity: 1;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .app-chrome,
   .audit-rail {
@@ -239,7 +252,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-spin {
+  .animate-spin,
+  .processing-spinner {
     animation: none;
   }
 

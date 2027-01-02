@@ -44,6 +44,25 @@ function createApi() {
 }
 
 describe("DriveBackup restore confirmation", () => {
+  it("shows restore progress and prevents a second confirmation while Drive is pending", async () => {
+    const api = createApi();
+    const restored = await api.restoreGDrive(17);
+    let finish!: (result: typeof restored) => void;
+    const pending = new Promise<typeof restored>((resolve) => { finish = resolve; });
+    vi.mocked(api.restoreGDrive).mockClear().mockReturnValueOnce(pending);
+    render(<DriveBackup api={api} societyId={17} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Latest DB from Drive" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Latest DB" }));
+    const button = screen.getByRole("button", { name: "Restoring database..." }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector(".processing-spinner")).toBeTruthy();
+    fireEvent.click(button);
+    expect(api.restoreGDrive).toHaveBeenCalledTimes(1);
+    finish(restored);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByRole("button", { name: "Restore Latest DB from Drive" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("explains the connection prerequisite and links to the setup console", async () => {
     const api = createApi();
     const status = await api.getGDriveStatus(17);

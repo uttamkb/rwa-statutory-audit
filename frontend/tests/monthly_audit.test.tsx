@@ -184,6 +184,44 @@ function setupApi(detailProvider: () => any) {
 }
 
 describe("MonthlyAudit collapsible workbench, refresh preservation, and ARIA tabs", () => {
+  it("keeps only the chosen reconciliation action spinning until refresh finishes", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    let finish!: (result: Awaited<ReturnType<AuditApiClient["reconcileAll"]>>) => void;
+    const pending = new Promise<Awaited<ReturnType<AuditApiClient["reconcileAll"]>>>((resolve) => { finish = resolve; });
+    const reconcile = vi.spyOn(api, "reconcileAll").mockReturnValue(pending);
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    await screen.findByRole("heading", { name: "Apr 2026" });
+    fireEvent.click(screen.getByRole("button", { name: "Reconcile All" }));
+    const active = screen.getByRole("button", { name: "Reconciling all months..." }) as HTMLButtonElement;
+    expect(active.disabled).toBe(true);
+    expect(active.querySelector(".processing-spinner")).toBeTruthy();
+    const other = screen.getByRole("button", { name: "Refresh & Reconcile Apr 2026" }) as HTMLButtonElement;
+    expect(other.disabled).toBe(true);
+    expect(other.querySelector(".processing-spinner")).toBeNull();
+    fireEvent.click(active);
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ months_reconciled: ["2026-04"], results: [] }));
+    expect(await screen.findByText("Reconciled all 1 month(s).")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Reconcile All" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("clears reconciliation feedback after failure and allows retry", async () => {
+    const api = setupApi(() => makeMonthDetail());
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_resolve, reject) => { fail = reject; });
+    const reconcile = vi.spyOn(api, "reconcileMonth").mockReturnValueOnce(pending)
+      .mockResolvedValue({ reconciliation: {}, findings: [] });
+    render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);
+    await screen.findByRole("heading", { name: "Apr 2026" });
+    fireEvent.click(screen.getByRole("button", { name: "Reconcile Imported Data" }));
+    expect(screen.getByRole("button", { name: "Reconciling imported data..." }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => fail(new Error("Database is temporarily busy.")));
+    expect(await screen.findByText("Database is temporarily busy.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Reconcile Imported Data" }));
+    expect(await screen.findByText("Reconciled Apr 2026 using imported data.")).toBeTruthy();
+    expect(reconcile).toHaveBeenCalledTimes(2);
+  });
+
   it("labels the month as reconciled without implying receipt review is complete", async () => {
     const api = setupApi(() => makeMonthDetail({ unmatched_expenses: [{ id: 8 }] }));
     render(<MonthlyAudit api={api} societyId={1} onGoExport={vi.fn()} />);

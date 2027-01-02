@@ -8,6 +8,7 @@ import {
 } from "../api/client";
 import { HelpTip } from "../components/HelpTip";
 import { ReceiptInspector } from "../components/ReceiptInspector";
+import { ProcessingButton } from "../components/ProcessingButton";
 import { AlertTriangle, Eye, FileText, Pencil, Trash2, Upload, X } from "lucide-react";
 
 interface Props {
@@ -624,13 +625,14 @@ export function LogExpense({ api, societyId }: Props) {
                     Download .xlsx
                   </a>
                   {window.desktopBridge?.openPath && trackerSync.output_dir && (
-                    <button
+                    <ProcessingButton
                       type="button"
                       onClick={() => window.desktopBridge?.openPath?.(trackerSync.output_dir!)}
+                      pendingLabel="Opening register folder..."
                       className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                     >
                       Open Folder
-                    </button>
+                    </ProcessingButton>
                   )}
                 </>
               ) : (
@@ -650,14 +652,15 @@ export function LogExpense({ api, societyId }: Props) {
           )}
         </div>
         <div className="flex items-center gap-2">
-          <button
+          <ProcessingButton
             type="button"
             onClick={handleExportXlsx}
+            pendingLabel="Exporting Excel register..."
             disabled={exporting}
             className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           >
             {exporting ? "Exporting..." : "Export Updated Excel Register (.xlsx)"}
-          </button>
+          </ProcessingButton>
           <HelpTip
             align="right"
             side="bottom"
@@ -679,14 +682,15 @@ export function LogExpense({ api, societyId }: Props) {
               {trackerSync.last_error ? ` ${trackerSync.last_error}` : ""}
             </span>
             {trackerSync.configured && (
-              <button
+              <ProcessingButton
                 type="button"
                 onClick={handleRetryTrackerSync}
+                pendingLabel="Updating expense tracker..."
                 disabled={syncingTracker}
                 className="rounded-md border border-amber-500 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 {syncingTracker ? "Retrying..." : "Retry tracker update"}
-              </button>
+              </ProcessingButton>
             )}
           </div>
         </div>
@@ -741,13 +745,14 @@ export function LogExpense({ api, societyId }: Props) {
                   Download .xlsx
                 </a>
                 {window.desktopBridge?.openPath && (
-                  <button
+                  <ProcessingButton
                     type="button"
                     onClick={() => window.desktopBridge?.openPath?.(exportResult.output_dir)}
+                    pendingLabel="Opening export folder..."
                     className="px-3 py-1 rounded border border-emerald-400 bg-white text-emerald-900 text-xs font-semibold hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                   >
                     Open Folder
-                  </button>
+                  </ProcessingButton>
                 )}
               </div>
             )}
@@ -1116,14 +1121,15 @@ export function LogExpense({ api, societyId }: Props) {
             >
               <p>{duplicateWarning}</p>
               <div className="flex items-center gap-2">
-                <button
+                <ProcessingButton
                   type="button"
                   onClick={() => submitExpense(true)}
+                  pendingLabel="Saving expense..."
                   disabled={saving}
                   className="px-3 py-1 rounded bg-amber-800 text-white font-semibold hover:bg-amber-900 disabled:opacity-50"
                 >
                   Save Anyway
-                </button>
+                </ProcessingButton>
                 <button
                   type="button"
                   onClick={() => setDuplicateWarning(null)}
@@ -1136,8 +1142,10 @@ export function LogExpense({ api, societyId }: Props) {
           )}
 
           <div className="flex items-center gap-2">
-            <button
+            <ProcessingButton
               type="submit"
+              busy={saving}
+              pendingLabel={editingId !== null ? "Updating expense..." : "Saving expense..."}
               disabled={saving || loading}
               className="flex-1 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
             >
@@ -1146,7 +1154,7 @@ export function LogExpense({ api, societyId }: Props) {
                 : editingId !== null
                 ? "Update Expense"
                 : "Save Expense"}
-            </button>
+            </ProcessingButton>
             <button
               type="button"
               onClick={() => resetForm(true)}
@@ -1380,14 +1388,15 @@ export function LogExpense({ api, societyId }: Props) {
                             {row.source === "APP_LOGGED" ? (
                               isConfirming ? (
                                 <div className="inline-flex items-center gap-1.5">
-                                  <button
+                                  <ProcessingButton
                                     type="button"
                                     disabled={deletingId === row.id}
                                     onClick={() => handleConfirmDelete(row.id)}
+                                    pendingLabel="Deleting expense..."
                                     className="px-2 py-0.5 rounded bg-rose-700 text-white font-semibold hover:bg-rose-800 disabled:opacity-50"
                                   >
                                     {deletingId === row.id ? "..." : "Confirm"}
-                                  </button>
+                                  </ProcessingButton>
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteId(null)}

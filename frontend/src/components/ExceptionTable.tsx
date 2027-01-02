@@ -9,6 +9,7 @@ import {
 import { allocationLabel } from "../lib/allocation";
 import { ArrowUpDown, RotateCcw, Unlink } from "lucide-react";
 import { groupSplitMatches, matchedRowAmountPaise } from "../lib/findings";
+import { ProcessingButton } from "./ProcessingButton";
 
 interface Props {
   title: string;
@@ -417,18 +418,19 @@ export const ExceptionTable: React.FC<Props> = ({
                                       onClick={() => onSelectExpense(it.expense_entry_id, it.vendor_name || `Row #${it.source_row_no}`, it.voucher_id)}
                                       className={`ml-auto px-2 py-0.5 rounded-md border font-medium whitespace-nowrap ${sel ? "border-blue-700 bg-blue-600 text-white" : "border-blue-600 text-blue-800 hover:bg-blue-50"}`}
                                     >
-                                      {sel ? "Selected" : it.voucher_code ? "View / Change Bill" : "Attach Bill"}
+                                      {it.voucher_code ? "View / Change Bill" : sel ? "Selected" : "Attach Bill"}
                                     </button>
                                 {it.voucher_code && onUnlinkVoucher && (
-                                  <button
+                                  <ProcessingButton
                                     type="button"
                                     aria-label={`Unlink receipt ${it.voucher_code}`}
                                     onClick={() => onUnlinkVoucher(it.expense_entry_id, it.voucher_id, it.month_key)}
+                                    pendingLabel="Unlinking receipt..."
                                     className="inline-flex min-h-7 min-w-7 items-center justify-center rounded border border-slate-300 text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                                     title="Unlink receipt"
                                   >
                                     <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
-                                  </button>
+                                  </ProcessingButton>
                                 )}
                                   </div>
                                 </div>
@@ -553,14 +555,15 @@ export const ExceptionTable: React.FC<Props> = ({
                         </button>
                       )}
                       {kind === "matched" && r.override_id && onRevertOverride && (
-                        <button
+                        <ProcessingButton
                           type="button"
                           onClick={() => onRevertOverride(r.override_id)}
+                          pendingLabel="Reverting override..."
                           className="inline-flex min-h-7 items-center gap-1 px-2 py-1 rounded-md border border-rose-300 text-rose-800 transition-colors duration-150 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                           title="Revert manual override"
                         >
                           <RotateCcw className="w-3 h-3" aria-hidden="true" /> Undo
-                        </button>
+                        </ProcessingButton>
                       )}
                       {expId && !nonExp && (
                         <button
@@ -579,23 +582,24 @@ export const ExceptionTable: React.FC<Props> = ({
                               : "border-blue-600 text-blue-800 hover:bg-blue-50"
                           }`}
                         >
-                          {isSelected
-                            ? "Selected"
-                            : r.voucher_code
+                          {r.voucher_code
                             ? "View / Change Bill"
+                            : isSelected
+                            ? "Selected"
                             : "Attach Bill"}
                         </button>
                       )}
                       {kind !== "unrecorded" && r.voucher_code && expId && onUnlinkVoucher && (
-                        <button
+                        <ProcessingButton
                           type="button"
                           aria-label={`Unlink receipt ${r.voucher_code}`}
                           onClick={() => onUnlinkVoucher(expId, r.voucher_id, r.month_key)}
+                          pendingLabel="Unlinking receipt..."
                           className="inline-flex min-h-7 min-w-7 items-center justify-center rounded border border-slate-300 text-slate-700 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                           title="Unlink receipt"
                         >
                           <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
+                        </ProcessingButton>
                       )}
                     </div>
                   </td>
@@ -690,14 +694,15 @@ export const ExceptionTable: React.FC<Props> = ({
               className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white flex-1 min-w-[200px]"
             />
 
-            <button
+            <ProcessingButton
               type="button"
               disabled={submitting}
               onClick={submitResolution}
+              pendingLabel="Saving audit override..."
               className="px-3.5 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-50"
             >
               {submitting ? "Saving..." : "Save Override"}
-            </button>
+            </ProcessingButton>
             <button
               type="button"
               onClick={() => setResolvingRow(null)}

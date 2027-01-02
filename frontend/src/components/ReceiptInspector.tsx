@@ -10,12 +10,14 @@ import {
   ChevronRight,
   Maximize2,
   Minimize2,
+  Loader2,
   RotateCw,
   Search,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { lensSource } from "../lib/lens";
+import { ProcessingButton } from "./ProcessingButton";
 
 type InspectorMode = "inline" | "window";
 
@@ -301,7 +303,8 @@ export const ReceiptInspector: React.FC<Props> = ({
         />
       )}
       {loading && !error && (
-        <div role="status" className="absolute left-1/2 top-5 -translate-x-1/2 rounded bg-white/90 px-3 py-1 text-xs text-slate-700 shadow">
+        <div role="status" className="absolute left-1/2 top-5 -translate-x-1/2 inline-flex items-center gap-1.5 rounded bg-white/90 px-3 py-1 text-xs text-slate-700 shadow">
+          <Loader2 className="processing-spinner h-4 w-4" aria-hidden="true" />
           Loading…
         </div>
       )}
@@ -387,9 +390,9 @@ export const ReceiptInspector: React.FC<Props> = ({
           </div>
         )}
         {canOpenSystem && (
-          <button type="button" onClick={openInSystemViewer} className="inspector-button text-xs">
+          <ProcessingButton type="button" onClick={openInSystemViewer} pendingLabel="Opening system viewer..." className="inspector-button text-xs">
             Open in System Viewer
-          </button>
+          </ProcessingButton>
         )}
         <button
           type="button"

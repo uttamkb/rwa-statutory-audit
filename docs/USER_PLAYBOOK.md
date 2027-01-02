@@ -20,6 +20,32 @@ The app remembers your choice for normal restarts. It detects a replacement inst
 
 After upgrading, open your audit and click **Reconcile All** once.
 
+### Manually test new UI changes without rebuilding
+
+With the backend virtualenv and frontend dependencies already installed, run one command from the repository root:
+
+```bash
+./dev.sh
+```
+
+This starts the backend and Vite, checks that both are ready, and opens `http://127.0.0.1:5173` in your browser. Frontend edits refresh automatically. Press **Ctrl+C** to stop both services; restart the command after backend edits. There is no installer build.
+
+Development uses a separate database under `~/.rwa_audit-dev`, not the installed desktop app's data. Use synthetic input files or a copied workspace: import and export can create files inside the workspace you select. In the browser, enter the workspace path manually; native dialogs and installer/setup behavior still require Electron testing.
+
+On macOS or Linux, use `./dev.sh --no-open` to leave the browser unopened. On Windows without Bash, use `node scripts/dev.mjs` instead. Set `RWA_DEV_DATA_DIR` to choose another development data folder. If port 8000 or 5173 is occupied, the launcher reports it without stopping the existing process.
+
+### Build a local macOS installer
+
+After manual verification, run this from the repository root on a Mac:
+
+```bash
+./build_mac.sh
+```
+
+The script builds the frontend, bundles the Python backend with offline OCR, smoke-tests the backend, packages a DMG, and verifies the app's ad-hoc signature. Development dependencies must already be installed, including the backend OCR and PyInstaller dependencies. It prefers `backend/.venv312` when available, otherwise `backend/.venv`, and matches the Electron architecture to that Python environment.
+
+The resulting DMG is printed at the end and saved in a new `desktop/dist/local-mac-*` folder, preserving existing installers. Nothing is pushed or published. The app is not notarized; the macOS first-open instructions above still apply.
+
 ## The screen flow
 
 ```text
@@ -116,6 +142,8 @@ The bill step is manual when the app has not found a confident match. It does no
 4. Inspect the preview. Use **← / →** or the arrow buttons to browse, and zoom or rotate images if needed. **All** shows linked and unlinked bills.
 5. If the suggested bill is correct, select the expense, inspect the bill, then choose **Confirm receipt**. Otherwise choose the correct bill and click **Link to [expense]**, or use **Unlink**. Browsing alone does not confirm a link.
 
+After linking, the selected row immediately offers **View / Change Bill** while keeping its selection highlight. In the gallery, likely expenses for the displayed bill appear above the receipt preview; suggestions still require your review before linking.
+
 OCR amounts are estimates. Use **Re-read OCR** to retry a receipt explicitly, or enter the printed amount, vendor, and date manually. A manual correction does not confirm the receipt link. If OCR is unavailable or the amount is uncertain, inspect the original and enter the details yourself.
 
 One receipt can cover multiple payments. Review each expense separately: confirming or unlinking one does not verify the others. A fully allocated receipt is not necessarily verified. The export remains available with pending receipt reviews disclosed. A **Shared Bill** finding stays in Audit Controls and the audit pack until the bill's total covers all its payments (enter the printed total if it was not read) or the unsupported payment is unlinked.
@@ -147,6 +175,8 @@ The generated handover contains an eight-tab Excel Audit Pack and a Management-L
 For a General Body Meeting, choose **Generate AGM insights** in the same screen. It creates a category-wise actual-spend view, a run-rate projection for the financial year, monthly register coverage, and practical review ideas in an Excel workbook and Markdown report. The projection is based on expenses entered so far; it is not an approved budget and does not assume future contracts, inflation, seasonality, or missing entries. Review the confidence and coverage, then confirm annual contracts, statutory work, planned replacements, and reserves before proposing a budget. Suggestions include service-quality and safety guardrails.
 
 ## Button guide
+
+Background actions such as importing, reconciling, saving an expense, linking a receipt, exporting, and Drive backup/restore show a spinner and an action-specific progress label. The active button is disabled until its request and required refresh finish, so do not click it repeatedly. Existing success messages or errors appear when the action finishes; after an error, correct the issue and retry. Workspace import labels also show the current phase. If your system prefers reduced motion, the spinner stays still and the progress text remains visible.
 
 | Button | What it does |
 |---|---|

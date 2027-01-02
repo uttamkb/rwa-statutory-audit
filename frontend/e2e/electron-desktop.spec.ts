@@ -383,6 +383,43 @@ test("[QA-DESKTOP-001] Electron desktop app functional suite: sidecar launch, IP
     // 4. Open Monthly Audit Workbench & verify ₹25,000 Approval Control finding in May 2026
     await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
     await expect(page.getByRole("heading", { name: "Apr 2026", exact: true })).toBeVisible();
+    let finishReconcile!: () => void;
+    const reconcileGate = new Promise<void>((resolve) => { finishReconcile = resolve; });
+    await page.route("**/workspaces/*/reconcile-all", async (route) => {
+      await reconcileGate;
+      await route.continue();
+    });
+    try {
+      await page.getByRole("button", { name: "Reconcile All", exact: true }).click();
+      const pendingReconcile = page.getByRole("button", { name: "Reconciling all months..." });
+      await expect(pendingReconcile).toBeDisabled();
+      await expect(pendingReconcile).toHaveAttribute("aria-busy", "true");
+      await expect(pendingReconcile.locator(".processing-spinner")).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("desktop-processing-feedback.png"), animations: "allow" });
+    } finally {
+      finishReconcile();
+    }
+    await expect(page.getByRole("button", { name: "Reconcile All", exact: true })).toBeEnabled();
+    await page.unroute("**/workspaces/*/reconcile-all");
+    await page.getByRole("tab", { name: /Unmatched Register/i }).click();
+    const receiptRow = page.getByRole("row").filter({ hasText: "BESCOM" }).first();
+    const unlink = receiptRow.getByRole("button", { name: /Unlink receipt/i });
+    if (await unlink.count()) {
+      await unlink.click();
+      await expect(receiptRow.getByRole("button", { name: "Attach Bill" })).toBeVisible();
+    }
+    await receiptRow.getByRole("button", { name: /^(Attach Bill|Selected)$/ }).click();
+    await expect(receiptRow.getByRole("button", { name: "Selected" })).toHaveAttribute("aria-pressed", "true");
+    const receiptViewer = page.getByRole("region", { name: "Receipt viewer" });
+    const suggestionsTop = await receiptViewer.getByText("Likely expense for this bill").boundingBox();
+    const receiptTop = await receiptViewer.locator('[aria-label="Receipt inspector"]').boundingBox();
+    expect(suggestionsTop).not.toBeNull();
+    expect(receiptTop).not.toBeNull();
+    expect(suggestionsTop!.y).toBeLessThan(receiptTop!.y);
+    await receiptViewer.getByRole("button", { name: /Link to BESCOM/i }).click();
+    await expect(receiptRow.getByRole("button", { name: "View / Change Bill" })).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: testInfo.outputPath("receipt-link-feedback.png") });
+
     await page.getByRole("button", { name: /May 2026/i }).click();
     await expect(page.getByRole("heading", { name: "May 2026", exact: true })).toBeVisible();
     await page.getByRole("tab", { name: /Audit Controls/i }).click();

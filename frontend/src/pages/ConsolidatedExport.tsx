@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AuditorPackPanel } from "../components/AuditorPackPanel";
 import { HelpTip } from "../components/HelpTip";
+import { ProcessingButton } from "../components/ProcessingButton";
 
 interface Props {
   api: AuditApiClient;
@@ -200,15 +201,16 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
       )}
 
       <div className="flex items-center gap-2">
-        <button
+        <ProcessingButton
           type="button"
           onClick={handleExport}
+          pendingLabel="Stitching & exporting..."
           disabled={busy || selectedMonths.length === 0}
           className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
         >
           <Download className="w-4 h-4" aria-hidden="true" />
           {busy ? "Stitching & Exporting..." : "Stitch Period & Generate Statutory Audit Pack"}
-        </button>
+        </ProcessingButton>
         <HelpTip
           align="left"
           label="What is inside the Statutory Audit Pack"
@@ -286,13 +288,14 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
 
             <div className="flex flex-wrap gap-2">
               {window.desktopBridge?.openPath && (
-                <button
+                <ProcessingButton
                   type="button"
                   onClick={() => window.desktopBridge?.openPath?.(result.output_dir)}
+                  pendingLabel="Opening output folder..."
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
                 >
                   <FolderOpen className="w-4 h-4" aria-hidden="true" /> Open Output Folder
-                </button>
+                </ProcessingButton>
               )}
               {result.excel_filename && (
                 <a
@@ -337,15 +340,16 @@ export const ConsolidatedExport: React.FC<Props> = ({ api, societyId, months, on
               this FY&apos;s expense register. The forecast is a planning baseline, not an approved budget.
             </p>
           </div>
-          <button
+          <ProcessingButton
             type="button"
             onClick={handleGenerateAgmInsights}
+            pendingLabel="Generating AGM insights..."
             disabled={agmBusy}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-800 text-white text-xs font-semibold hover:bg-blue-900 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
           >
             <BarChart3 className="w-4 h-4" aria-hidden="true" />
             {agmBusy ? "Analysing expense register..." : "Generate AGM insights"}
-          </button>
+          </ProcessingButton>
         </div>
 
         {agmError && (

@@ -11,6 +11,7 @@ import { Collapsible } from "../components/Collapsible";
 import { useUiPref } from "../lib/useUiPref";
 import { StagingTray } from "../components/StagingTray";
 import { CardReconciliation } from "../components/CardReconciliation";
+import { ProcessingButton } from "../components/ProcessingButton";
 
 interface Props {
   api: AuditApiClient;
@@ -564,14 +565,15 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
         >
           <>
             <div className="px-3 pb-3 border-b border-slate-200 flex items-center justify-end">
-              <button
+              <ProcessingButton
                 type="button"
                 disabled={busy || months.length === 0}
                 onClick={handleReconcileAll}
+                pendingLabel="Reconciling all months..."
                 className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
               >
                 Reconcile All
-              </button>
+              </ProcessingButton>
             </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-60 md:max-h-none">
@@ -660,23 +662,25 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
           </div>
           <div className="flex flex-col items-start gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <button
+              <ProcessingButton
                 type="button"
                 onClick={() => handleRefreshAndReconcileMonth()}
+                pendingLabel="Refreshing & reconciling..."
                 disabled={busy || !activeMonth}
                 className="inline-flex min-h-8 items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
-                <RefreshCw className={`w-4 h-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
-                {busy ? "Refreshing & reconciling..." : `Refresh & Reconcile ${formatMonthLabel(activeMonth)}`}
-              </button>
-              <button
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                Refresh &amp; Reconcile {formatMonthLabel(activeMonth)}
+              </ProcessingButton>
+              <ProcessingButton
                 type="button"
                 onClick={handleReconcileMonth}
+                pendingLabel="Reconciling imported data..."
                 disabled={busy || !activeMonth}
                 className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 Reconcile Imported Data
-              </button>
+              </ProcessingButton>
               <HelpTip
                 align="right"
                 side="bottom"
@@ -708,7 +712,7 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
             <p>This audit has {legacyPasswordCount} legacy PDF password(s) stored in plaintext. New Drive backups omit them; older backups may still contain them.</p>
             {confirmPasswordRemoval ? (
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={removingPasswords} onClick={removeLegacyPasswords} className="rounded border border-amber-800 px-3 py-1 font-semibold disabled:opacity-50">Confirm removal</button>
+                <ProcessingButton type="button" disabled={removingPasswords} onClick={removeLegacyPasswords} pendingLabel="Removing saved passwords..." className="rounded border border-amber-800 px-3 py-1 font-semibold disabled:opacity-50">Confirm removal</ProcessingButton>
                 <button type="button" disabled={removingPasswords} onClick={() => setConfirmPasswordRemoval(false)} className="rounded border border-slate-400 px-3 py-1">Cancel</button>
               </div>
             ) : (
@@ -720,13 +724,14 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
           <div role="status" aria-live="polite" className="flex items-center justify-between gap-3 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
             <span>{toast}</span>
             {undoLink && (
-              <button
+              <ProcessingButton
                 type="button"
                 onClick={handleUndoUnlink}
+                pendingLabel="Restoring receipt link..."
                 className="shrink-0 rounded border border-emerald-700 px-2.5 py-1 font-semibold text-emerald-900 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 Undo
-              </button>
+              </ProcessingButton>
             )}
           </div>
         )}
@@ -780,15 +785,16 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 tabular-nums">
                   <span>Inflows: {formatInrFromPaise(a.month_credits_paise || 0)}</span>
-                  <button
+                  <ProcessingButton
                     type="button"
                     disabled={busy}
                     onClick={() => handleToggleAccountFund(a.id, a.fund_type)}
+                    pendingLabel="Updating account fund..."
                     title="Switch between Operating and Corpus fund to re-check Fund Separation controls"
                     className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
                   >
                     Switch to {a.fund_type === "CORPUS" ? "Operating" : "Corpus"}
-                  </button>
+                  </ProcessingButton>
                 </div>
               </div>
             ))}
@@ -845,13 +851,15 @@ export const MonthlyAudit: React.FC<Props> = ({ api, societyId, onGoExport }) =>
                 />
               </div>
             ))}
-            <button
+            <ProcessingButton
               type="submit"
+              busy={busy}
+              pendingLabel="Unlocking & reconciling..."
               disabled={busy || !Object.values(pdfPw).some((v) => v.trim())}
               className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold disabled:opacity-50"
             >
               Unlock &amp; re-reconcile
-            </button>
+            </ProcessingButton>
           </form>
         )}
         {ocrMissing && (

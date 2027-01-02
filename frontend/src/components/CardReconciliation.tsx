@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ProcessingButton } from "./ProcessingButton";
 import {
   AuditApiClient, formatDisplayDate, formatInrFromPaise, formatMonthLabel,
   type CardDecisionAction, type CardMonth,
@@ -134,20 +135,20 @@ export const CardReconciliation: React.FC<Props> = ({ api, societyId, monthKey, 
                     ))}
                   </select>
                 </label>
-                <button disabled={busy || !paymentSelections[statement.id]} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
-                  onClick={() => decide("link_settlement", statement.id, [Number(paymentSelections[statement.id])])}>Link payment</button>
+                <ProcessingButton pendingLabel="Linking settlement..." disabled={busy || !paymentSelections[statement.id]} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
+                  onClick={() => decide("link_settlement", statement.id, [Number(paymentSelections[statement.id])])}>Link payment</ProcessingButton>
               </div>
             )}
             {(statement.bank_txn_id != null || statement.settlement_status === "unpaid") && (
-              <button disabled={busy} className="mt-3 rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
-                onClick={() => decide("unlink_settlement", statement.id)}>Undo settlement decision</button>
+              <ProcessingButton pendingLabel="Undoing settlement..." disabled={busy} className="mt-3 rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
+                onClick={() => decide("unlink_settlement", statement.id)}>Undo settlement decision</ProcessingButton>
             )}
             {statement.settlement_status === "review" && statement.bank_txn_id == null && (
               <div className="mt-3 flex flex-wrap items-end gap-2">
                 <label>Non-payment as of <input aria-label="Non-payment as-of date" type="date" value={asOf} onChange={(event) => setAsOf(event.target.value)}
                   className="ml-2 rounded border border-slate-300 p-2" /></label>
-                <button disabled={busy || !asOf || !note.trim()} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
-                  onClick={() => decide("mark_unpaid", statement.id, [], `${asOf}: ${note}`)}>Record unpaid</button>
+                <ProcessingButton pendingLabel="Recording unpaid settlement..." disabled={busy || !asOf || !note.trim()} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
+                  onClick={() => decide("mark_unpaid", statement.id, [], `${asOf}: ${note}`)}>Record unpaid</ProcessingButton>
               </div>
             )}
           </div>
@@ -205,33 +206,33 @@ export const CardReconciliation: React.FC<Props> = ({ api, societyId, monthKey, 
                   const expense = data.available_expenses.find((item) => item.id === candidate);
                   return <div key={`expense-${candidate}`} className="flex flex-wrap items-center gap-2 text-slate-700">
                     <span>Tracker suggestion: {expense?.vendor_name || expense?.description || `#${candidate}`}</span>
-                    <button disabled={busy} className="rounded border border-slate-400 px-2 py-1 disabled:opacity-50"
-                      onClick={() => decide("reject_expense_suggestion", purchase.line_id!, [candidate])}>Reject tracker suggestion</button>
+                    <ProcessingButton pendingLabel="Rejecting tracker suggestion..." disabled={busy} className="rounded border border-slate-400 px-2 py-1 disabled:opacity-50"
+                      onClick={() => decide("reject_expense_suggestion", purchase.line_id!, [candidate])}>Reject tracker suggestion</ProcessingButton>
                   </div>;
                 })}
-                {(purchase.rejected_expense_ids ?? []).map((candidate) => <button key={`restore-expense-${candidate}`} disabled={busy}
+                {(purchase.rejected_expense_ids ?? []).map((candidate) => <ProcessingButton pendingLabel="Restoring tracker suggestion..." key={`restore-expense-${candidate}`} disabled={busy}
                   className="mr-2 rounded border border-slate-400 px-2 py-1 disabled:opacity-50"
-                  onClick={() => decide("restore_expense_suggestion", purchase.line_id!, [candidate])}>Restore tracker suggestion #{candidate}</button>)}
+                  onClick={() => decide("restore_expense_suggestion", purchase.line_id!, [candidate])}>Restore tracker suggestion #{candidate}</ProcessingButton>)}
                 {purchase.voucher_id == null && purchase.candidate_voucher_ids.map((candidate) => {
                   const receipt = data.available_receipts.find((item) => item.id === candidate);
                   return <div key={`receipt-${candidate}`} className="flex flex-wrap items-center gap-2 text-slate-700">
                     <span>Receipt suggestion: {receipt?.voucher_code || `#${candidate}`}</span>
-                    <button disabled={busy} className="rounded border border-slate-400 px-2 py-1 disabled:opacity-50"
+                    <ProcessingButton pendingLabel="Rejecting receipt suggestion..." disabled={busy} className="rounded border border-slate-400 px-2 py-1 disabled:opacity-50"
                       aria-label={`Reject receipt suggestion ${receipt?.voucher_code || candidate}`}
-                      onClick={() => decide("reject_receipt_suggestion", purchase.line_id!, [candidate])}>Reject suggestion</button>
+                      onClick={() => decide("reject_receipt_suggestion", purchase.line_id!, [candidate])}>Reject suggestion</ProcessingButton>
                   </div>;
                 })}
-                {(purchase.rejected_voucher_ids ?? []).map((candidate) => <button key={`restore-receipt-${candidate}`} disabled={busy}
+                {(purchase.rejected_voucher_ids ?? []).map((candidate) => <ProcessingButton pendingLabel="Restoring receipt suggestion..." key={`restore-receipt-${candidate}`} disabled={busy}
                   className="mr-2 rounded border border-slate-400 px-2 py-1 disabled:opacity-50"
-                  onClick={() => decide("restore_receipt_suggestion", purchase.line_id!, [candidate])}>Restore receipt suggestion #{candidate}</button>)}
-                {purchase.expense_entry_id != null && <button disabled={busy} className="mr-2 rounded border border-slate-400 px-3 py-1.5 disabled:opacity-50"
-                  onClick={() => decide("unlink_expense", purchase.line_id!)}>Undo tracker link</button>}
+                  onClick={() => decide("restore_receipt_suggestion", purchase.line_id!, [candidate])}>Restore receipt suggestion #{candidate}</ProcessingButton>)}
+                {purchase.expense_entry_id != null && <ProcessingButton pendingLabel="Undoing tracker link..." disabled={busy} className="mr-2 rounded border border-slate-400 px-3 py-1.5 disabled:opacity-50"
+                  onClick={() => decide("unlink_expense", purchase.line_id!)}>Undo tracker link</ProcessingButton>}
                 {purchase.voucher_id != null ? (
                   <>
                     <a className="mr-2 text-blue-700 underline" href={api.voucherFileUrl(societyId, purchase.voucher_id)} target="_blank" rel="noreferrer">View receipt</a>
-                    <button aria-label={`Undo receipt for ${purchase.merchant}`} disabled={busy}
+                    <ProcessingButton pendingLabel="Undoing receipt link..." aria-label={`Undo receipt for ${purchase.merchant}`} disabled={busy}
                       className="rounded border border-slate-400 px-3 py-1.5 disabled:opacity-50"
-                      onClick={() => decide("unlink_receipt", purchase.line_id!)}>Undo receipt</button>
+                      onClick={() => decide("unlink_receipt", purchase.line_id!)}>Undo receipt</ProcessingButton>
                   </>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -245,8 +246,8 @@ export const CardReconciliation: React.FC<Props> = ({ api, societyId, monthKey, 
                         ))}
                       </select>
                     </label>
-                    <button disabled={busy || !purchase.statement_active || !receiptSelections[purchase.line_id]} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
-                      onClick={() => decide("link_receipt", purchase.line_id!, [Number(receiptSelections[purchase.line_id!])])}>Verify receipt</button>
+                    <ProcessingButton pendingLabel="Verifying receipt..." disabled={busy || !purchase.statement_active || !receiptSelections[purchase.line_id]} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
+                      onClick={() => decide("link_receipt", purchase.line_id!, [Number(receiptSelections[purchase.line_id!])])}>Verify receipt</ProcessingButton>
                     {receiptSelections[purchase.line_id] && <a className="self-center text-blue-700 underline"
                       href={api.voucherFileUrl(societyId, Number(receiptSelections[purchase.line_id]))} target="_blank" rel="noreferrer">View selected receipt</a>}
                   </div>
@@ -266,8 +267,8 @@ export const CardReconciliation: React.FC<Props> = ({ api, societyId, monthKey, 
                   {formatDisplayDate(expense.txn_date)} · {expense.vendor_name || expense.description} · {amount(expense.amount_paise)}
                 </option>)}
               </select>
-              <button disabled={busy || !expenseId || selectedLines.length === 0} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
-                onClick={() => decide("link_expense", Number(expenseId), selectedLines)}>Link selected charges</button>
+              <ProcessingButton pendingLabel="Linking selected charges..." disabled={busy || !expenseId || selectedLines.length === 0} className="rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
+                onClick={() => decide("link_expense", Number(expenseId), selectedLines)}>Link selected charges</ProcessingButton>
             </div>
             <p className="mt-2 text-slate-600">The selected charges must total the original tracker amount.</p>
           </div>
@@ -280,11 +281,11 @@ export const CardReconciliation: React.FC<Props> = ({ api, societyId, monthKey, 
           <p className="mt-2 font-medium">{allocation.review_status === "confirmed" ? "Confirmed allocation" : "Proposed allocation"}</p>
           <ul className="mt-1 text-slate-700">{Object.entries(allocation.months).map(([month, value]) =>
             <li key={month}>{formatMonthLabel(month)} · {amount(value)}</li>)}</ul>
-          <button disabled={busy || (allocation.review_status === "proposed" && !note.trim())}
+          <ProcessingButton pendingLabel={allocation.review_status === "confirmed" ? "Reopening allocation..." : "Confirming allocation..."} disabled={busy || (allocation.review_status === "proposed" && !note.trim())}
             className="mt-3 rounded border border-slate-400 px-3 py-2 disabled:opacity-50"
             onClick={() => decide(allocation.review_status === "confirmed" ? "reopen_allocation" : "confirm_allocation", allocation.expense_entry_id)}>
             {allocation.review_status === "confirmed" ? "Reopen allocation" : "Confirm allocation"}
-          </button>
+          </ProcessingButton>
         </div>)}
       </section>}
     </section>

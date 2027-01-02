@@ -55,6 +55,24 @@ const showSettings = () => fireEvent.click(screen.getByRole("button", { name: /^
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 
 describe("WorkspaceHome saved settings", () => {
+  it("shows import phase feedback and blocks another import until the workflow finishes", async () => {
+    const { api } = setup({ bank_pdfs: [], trackers: ["/synthetic/ws/tracker.csv"] });
+    const imported = await api.importWorkspace(1);
+    let finish!: (result: typeof imported) => void;
+    const pending = new Promise<typeof imported>((resolve) => { finish = resolve; });
+    vi.mocked(api.importWorkspace).mockClear().mockReturnValueOnce(pending);
+    fireEvent.change(screen.getByLabelText("Local Workspace Folder Path"), { target: { value: "/synthetic/ws" } });
+    run();
+    const button = await screen.findByRole("button", { name: "Importing statements & verifying running balances..." }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector(".processing-spinner")).toBeTruthy();
+    fireEvent.click(button);
+    expect(api.importWorkspace).toHaveBeenCalledTimes(1);
+    finish(imported);
+    expect(await screen.findByText(/No bank statements were imported/i)).toBeTruthy();
+    expect((await screen.findByRole("button", { name: /Import, Verify & Reconcile/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("warns when expenses were imported without a bank statement", async () => {
     setup({ bank_pdfs: [], trackers: ["/synthetic/ws/tracker.csv"] });
     fireEvent.change(screen.getByLabelText("Local Workspace Folder Path"), { target: { value: "/synthetic/ws" } });

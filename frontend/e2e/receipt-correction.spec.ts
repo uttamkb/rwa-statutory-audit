@@ -80,7 +80,7 @@ test("[QA-BROWSER-007] re-reading a receipt reports unavailable OCR", async ({ p
   await expect(page.getByText("OCR is unavailable. The saved receipt details have not changed.")).toBeVisible();
 });
 
-test("[QA-BROWSER-008] unreadable bill: enter what is printed on it, pick the suggested expense, link and move on", async ({ page }) => {
+test("[QA-BROWSER-008] unreadable bill: enter what is printed on it, pick the suggested expense, link and move on", async ({ page }, testInfo) => {
   const wsDir = createWorkspaceWithUnreadableBill();
   await page.goto("/");
   await page.getByLabel("Society / RWA Name").fill("Receipt Correction RWA");
@@ -110,6 +110,18 @@ test("[QA-BROWSER-008] unreadable bill: enter what is printed on it, pick the su
   // Same amount on two expenses -> not unique, so it stays unlinked and the app suggests both
   await viewer.getByRole("button", { name: /^All \(1\)/ }).click();
   await expect(viewer.getByText("Likely expense for this bill")).toBeVisible();
+  for (const appearance of ["Light", "Dark"]) {
+    await page.getByRole("button", { name: `${appearance} appearance` }).click();
+    for (const width of [1360, 900]) {
+      await page.setViewportSize({ width, height: 860 });
+      const suggestionTop = await viewer.getByText("Likely expense for this bill").boundingBox();
+      const previewTop = await viewer.locator('[aria-label="Receipt inspector"]').boundingBox();
+      expect(suggestionTop).not.toBeNull();
+      expect(previewTop).not.toBeNull();
+      expect(suggestionTop!.y).toBeLessThan(previewTop!.y);
+      await viewer.screenshot({ path: testInfo.outputPath(`receipt-suggestions-${appearance}-${width}.png`) });
+    }
+  }
   await expect(viewer.getByText("Amount matches")).toHaveCount(2);
   await viewer.getByRole("button", { name: /Read text/ }).click(); // collapsed once the amount is known
   await expect(viewer.getByText("MANUAL")).toBeVisible();
@@ -158,7 +170,9 @@ test("[QA-BROWSER-009] selecting an expense shortlists its likely bill and shows
   await viewer.getByRole("button", { name: /^Unparsed \(0\)/ }).click();
   await viewer.getByLabel(/Filter receipts/).fill("zzz-no-such-text");
 
-  await page.getByRole("button", { name: "Attach Bill" }).first().click();
+  const expenseRow = page.getByRole("row").filter({ hasText: "BESCOM" }).first();
+  await expenseRow.getByRole("button", { name: "Attach Bill" }).click();
+  await expect(expenseRow.getByRole("button", { name: "Selected" })).toHaveAttribute("aria-pressed", "true");
   await expect(viewer.getByText(/^Likely bills for/)).toBeVisible();
   const chip = viewer.getByRole("button", { name: /Amount matches/ });
   await expect(chip).toHaveCount(1);
@@ -187,6 +201,10 @@ test("[QA-BROWSER-009] selecting an expense shortlists its likely bill and shows
   await page.getByRole("button", { name: "30/70" }).click();
   const inspector = viewer.locator('[aria-label="Receipt inspector"]');
   await expect.poll(() => inspector.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(500);
+
+  await viewer.getByRole("button", { name: /Link to BESCOM/i }).click();
+  await expect(expenseRow.getByRole("button", { name: "View / Change Bill" })).toHaveAttribute("aria-pressed", "true");
+  await expect(expenseRow.getByRole("button", { name: "Selected" })).toHaveCount(0);
 });
 
 test("[QA-BROWSER-010] switching to an expense with no likely bill leaves the previous bill and shows the first unlinked one", async ({ page }) => {

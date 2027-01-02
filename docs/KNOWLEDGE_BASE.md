@@ -3,8 +3,8 @@
 > **Auto-generated** by `scripts/generate_kb.py` via Antigravity (`Stop` hook) and Git (`post-commit` hook).
 > Do not hand-edit this file; update source files or docs and it will refresh automatically.
 
-- **Updated:** 2027-01-01 07:42:32 UTC
-- **Branch / Commit:** `feat/credit-card-cycle-reconciliation` @ `5a4f22a` — feat: add credit card cycle reconciliation
+- **Updated:** 2027-01-01 20:18:00 UTC
+- **Branch / Commit:** `feat/credit-card-cycle-reconciliation` @ `167a65d` — feat: polish audit UI and add safe desktop setup choices
 
 ---
 
@@ -18,9 +18,11 @@
 ## 2. Electron IPC Channels (`desktopBridge`)
 
 - `get-api-base-url`
+- `open-google-cloud-console`
 - `open-path`
 - `pick-files`
 - `pick-folder`
+- `setup-choice`
 
 ## 3. Backend Modules (`backend/rwa_audit/`)
 
@@ -186,6 +188,7 @@
 
 ## 8. Recent Commits
 
+- `167a65d` 2027-01-02 — feat: polish audit UI and add safe desktop setup choices
 - `5a4f22a` 2027-01-01 — feat: add credit card cycle reconciliation
 - `67fcd98` 2026-12-31 — fix(ui): repair MonthlyAudit split grid, add full-width Stacked layout, and polish contrast and a11y for v1.0.1
 - `a443c2c` 2026-12-26 — ci: build Apple Silicon on macos-26
@@ -195,4 +198,3 @@
 - `676174c` 2026-12-25 — test: compare desktop paths with Windows short names expanded
 - `c3b8541` 2026-12-25 — ci: find the Windows app where the one-click installer puts it
 - `5c3a4b6` 2026-12-25 — fix: poll the parent pipe on Windows so library loads are not stalled
-- `2032a10` 2026-12-25 — fix: address branch review findings

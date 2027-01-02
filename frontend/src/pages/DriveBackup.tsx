@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AuditApiClient } from "../api/client";
 import { HelpTip } from "../components/HelpTip";
+import { ProcessingButton } from "../components/ProcessingButton";
 
 interface Props {
   api: AuditApiClient;
@@ -267,13 +268,15 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
             placeholder="https://drive.google.com/drive/folders/1aBcDeFgHiJkLmNoPqRs..."
             className="flex-1 min-w-[260px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
           />
-          <button
+          <ProcessingButton
             type="submit"
+            busy={busy === "folder"}
+            pendingLabel="Saving folder link..."
             disabled={busy !== null}
             className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold disabled:opacity-50"
           >
             {busy === "folder" ? "Saving..." : "Save Folder Link"}
-          </button>
+          </ProcessingButton>
         </form>
         {status?.drive_folder_id && (
           <p className="text-xs text-slate-600">
@@ -312,25 +315,27 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
 
         <div className="flex flex-wrap items-center gap-3">
           {!status?.connected ? (
-            <button
+            <ProcessingButton
               type="button"
               onClick={handleConnect}
+              pendingLabel="Waiting for Google sign-in..."
               disabled={busy !== null || !status?.client_configured}
               className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold disabled:opacity-50"
             >
               {busy === "connect"
                 ? "Waiting for Google Sign-In..."
                 : "Connect Society Google Drive"}
-            </button>
+            </ProcessingButton>
           ) : (
-            <button
+            <ProcessingButton
               type="button"
               onClick={handleDisconnect}
+              pendingLabel="Disconnecting account..."
               disabled={busy !== null}
               className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold"
             >
               Disconnect Account
-            </button>
+            </ProcessingButton>
           )}
           <button
             type="button"
@@ -421,13 +426,15 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
                 />
               </label>
             </div>
-            <button
+            <ProcessingButton
               type="submit"
+              busy={busy === "oauth"}
+              pendingLabel="Saving OAuth credentials..."
               disabled={busy !== null}
               className="px-4 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
             >
               {busy === "oauth" ? "Saving..." : "Save OAuth Credentials"}
-            </button>
+            </ProcessingButton>
           </form>
         )}
       </section>
@@ -458,14 +465,15 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
         </label>
 
         <div className="flex flex-wrap items-center gap-3 pt-1">
-          <button
+          <ProcessingButton
             type="button"
             onClick={handleSyncNow}
+            pendingLabel="Syncing to Google Drive..."
             disabled={busy !== null || !status?.connected || !status?.drive_folder_id}
             className="px-5 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold disabled:opacity-50"
           >
             {busy === "sync" ? "Syncing to Google Drive..." : "Sync Backup Now"}
-          </button>
+          </ProcessingButton>
 
           <button
             ref={restoreButtonRef}
@@ -556,14 +564,15 @@ export function DriveBackup({ api, societyId, societyName }: Props) {
                 >
                   Cancel
                 </button>
-                <button
+                <ProcessingButton
                   type="button"
                   onClick={handleRestore}
+                  pendingLabel="Restoring database..."
                   disabled={busy !== null}
                   className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
                 >
                   {busy === "restore" ? "Restoring..." : "Restore Latest DB"}
-                </button>
+                </ProcessingButton>
               </div>
             </div>
           </div>

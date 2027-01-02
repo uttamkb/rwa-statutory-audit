@@ -7,6 +7,7 @@ import { ConsolidatedExport } from "./pages/ConsolidatedExport";
 import { DriveBackup } from "./pages/DriveBackup";
 import { useUiPref } from "./lib/useUiPref";
 import { Moon, Sun } from "lucide-react";
+import { ProcessingButton } from "./components/ProcessingButton";
 
 type Appearance = "light" | "dark";
 
@@ -145,9 +146,10 @@ export function App() {
                 >
                   3. Monthly Audit
                 </button>
-                <button
+                <ProcessingButton
                   type="button"
                   title="Stitch months together and generate the 8-tab CA Statutory Audit Pack (.xlsx + Report)"
+                  pendingLabel="Loading export months..."
                   aria-current={screen === "export" ? "page" : undefined}
                   onClick={async () => {
                     const res = await api.listMonths(societyId).catch(() => ({ months: [] }));
@@ -161,7 +163,7 @@ export function App() {
                   }`}
                 >
                   4. Export Pack
-                </button>
+                </ProcessingButton>
                 <button
                   type="button"
                   title="Back up or restore your audit database, reports, and receipts to the Society's Google Drive"

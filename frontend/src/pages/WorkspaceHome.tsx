@@ -12,6 +12,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { HelpTip } from "../components/HelpTip";
+import { ProcessingButton } from "../components/ProcessingButton";
 
 const FY_OPTIONS = [
   { label: "FY 2024-25" },
@@ -509,13 +510,14 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                 className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
               {window.desktopBridge?.pickFolder && (
-                <button
+                <ProcessingButton
                   type="button"
                   onClick={() => pickFolderInto(setWorkspaceDir)}
+                  pendingLabel="Choosing workspace folder..."
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm font-medium text-slate-800 hover:bg-slate-100"
                 >
                   <FolderOpen className="w-4 h-4" aria-hidden="true" /> Browse
-                </button>
+                </ProcessingButton>
               )}
             </div>
             <p className="text-xs text-slate-600">
@@ -538,13 +540,14 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {window.desktopBridge?.pickFiles ? (
-                  <button
+                  <ProcessingButton
                     type="button"
                     onClick={pickBankPdfs}
+                    pendingLabel="Choosing bank statements..."
                     className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
                   >
                     Select Bank PDF(s)...
-                  </button>
+                  </ProcessingButton>
                 ) : (
                   <input
                     aria-label="Bank PDF paths comma separated"
@@ -576,13 +579,14 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {window.desktopBridge?.pickFiles ? (
-                  <button
+                  <ProcessingButton
                     type="button"
                     onClick={pickTrackerFile}
+                    pendingLabel="Choosing expense tracker..."
                     className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
                   >
                     Select Expense File...
-                  </button>
+                  </ProcessingButton>
                 ) : (
                   <input
                     aria-label="Expense tracker file path"
@@ -617,13 +621,14 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                   className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono bg-white"
                 />
                 {window.desktopBridge?.pickFolder && (
-                  <button
+                  <ProcessingButton
                     type="button"
                     onClick={() => pickFolderInto(setBillsDirPath)}
+                    pendingLabel="Choosing bills folder..."
                     className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100"
                   >
                     Browse...
-                  </button>
+                  </ProcessingButton>
                 )}
               </div>
             </div>
@@ -698,36 +703,40 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
           <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2">
             <p className="font-medium">{fyConflict.message}</p>
             <div className="flex flex-wrap gap-2">
-              <button
+              <ProcessingButton
                 type="button"
                 onClick={() => {
                   setFy(fyConflict.saved);
-                  void runOneClickSetup({ financialYear: fyConflict.saved });
+                  return runOneClickSetup({ financialYear: fyConflict.saved });
                 }}
+                pendingLabel={busyLabel || "Importing workspace..."}
                 className="rounded-md bg-blue-700 px-3 py-1.5 font-semibold text-white hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 Keep {fyConflict.saved}
-              </button>
-              <button
+              </ProcessingButton>
+              <ProcessingButton
                 type="button"
-                onClick={() => void runOneClickSetup({ confirmFyChange: true })}
+                onClick={() => runOneClickSetup({ confirmFyChange: true })}
+                pendingLabel={busyLabel || "Updating financial year..."}
                 className="rounded-md border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
                 Change to {fy}
-              </button>
+              </ProcessingButton>
             </div>
           </div>
         )}
 
-        <button
+        <ProcessingButton
           type="button"
-          onClick={() => void runOneClickSetup()}
+          onClick={() => runOneClickSetup()}
+          busy={busy}
+          pendingLabel={busyLabel || "Importing, verifying & reconciling..."}
           disabled={busy || !canRun}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
         >
           <Play className="w-4 h-4" aria-hidden="true" />
           {busy ? busyLabel || "Processing..." : "Import, Verify & Reconcile All Months"}
-        </button>
+        </ProcessingButton>
       </section>
 
       {/* Detected Files Summary (Expanded by default — Fixes F14) */}
@@ -814,13 +823,14 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                     {b.fund_type} ({b.account_no})
                   </div>
                   {b.account_id && (
-                    <button
+                    <ProcessingButton
                       type="button"
                       onClick={() => handleToggleAccountFund(b.account_id, b.fund_type)}
+                      pendingLabel="Updating account fund..."
                       className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
                     >
                       Switch to {b.fund_type === "CORPUS" ? "Operating" : "Corpus"}
-                    </button>
+                    </ProcessingButton>
                   )}
                 </div>
                 <div className="text-slate-700 tabular-nums">
@@ -923,14 +933,15 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                         </label>
                       ))}
                     </div>
-                    <button
+                    <ProcessingButton
                       type="button"
                       disabled={busy}
                       onClick={() => handleSaveCsvProfileAndReimport(u)}
+                      pendingLabel="Saving mapping & importing..."
                       className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
                     >
                       Save Mapping &amp; Re-Import
-                    </button>
+                    </ProcessingButton>
                   </div>
                 );
               })}
@@ -1005,9 +1016,10 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                       {passwordRetryError}
                     </div>
                   )}
-                  <button
+                  <ProcessingButton
                     type="button"
                     onClick={handleUnlockPdfs}
+                    pendingLabel="Unlocking & re-scanning PDFs..."
                     disabled={busy || !hasAnyEnteredPassword}
                     title={
                       hasAnyEnteredPassword
@@ -1017,7 +1029,7 @@ export const WorkspaceHome: React.FC<Props> = ({ api, onWorkspaceReady, onGoLogE
                     className="px-3.5 py-1.5 rounded-lg bg-amber-800 text-white font-semibold hover:bg-amber-900 disabled:opacity-50"
                   >
                     Unlock &amp; Re-Scan PDFs
-                  </button>
+                  </ProcessingButton>
                 </div>
               )}
             </div>

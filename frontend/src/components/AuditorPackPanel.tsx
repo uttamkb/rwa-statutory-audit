@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AuditApiClient, IncomeRow, Statements, formatInrFromPaise } from "../api/client";
 import { incomeCategoryLabel } from "../lib/statements";
+import { ProcessingButton } from "./ProcessingButton";
 
 interface Props {
   api: AuditApiClient;
@@ -102,14 +103,15 @@ export const AuditorPackPanel: React.FC<Props> = ({ api, societyId, months }) =>
               placeholder="Paste the key you received"
             />
           </label>
-          <button
+          <ProcessingButton
             type="button"
             onClick={applyKey}
+            pendingLabel="Applying licence key..."
             disabled={!key.trim()}
             className="min-h-8 px-4 py-2 rounded-lg bg-blue-700 text-white font-semibold transition-colors duration-150 hover:bg-blue-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
           >
             Apply key
-          </button>
+          </ProcessingButton>
           <span className="basis-full text-slate-600">
             Without a key the pack is still produced but every page is marked DRAFT. Need a key? Write to{" "}
             <a className="text-blue-700 underline" href="mailto:uttamkb@gmail.com">uttamkb@gmail.com</a>.

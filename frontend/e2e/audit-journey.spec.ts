@@ -3,6 +3,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
+test.use({ video: "on" });
+
 function createTempWorkspace(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwa-e2e-"));
   const billsApr = path.join(dir, "All Bills", "April");
@@ -29,6 +31,156 @@ function createTempWorkspace(): string {
   );
   return dir;
 }
+
+test.describe("Background-action processing feedback", () => {
+  for (const { appearance, reducedMotion } of [
+    { appearance: "light", reducedMotion: "no-preference" },
+    { appearance: "light", reducedMotion: "reduce" },
+    { appearance: "dark", reducedMotion: "no-preference" },
+    { appearance: "dark", reducedMotion: "reduce" },
+  ] as const) {
+    test(`processing feedback remains clear in ${appearance} with ${reducedMotion} motion`, async ({ page }, testInfo) => {
+      const releases: Array<() => void> = [];
+      const frames: Array<{ action: string; phase: string; file: string; timeMs: number }> = [];
+      async function captureFrame(action: string, phase: string, file = `${phase}-${action}.png`) {
+        const timeMs = await page.evaluate(() => performance.now());
+        await page.screenshot({ path: testInfo.outputPath(file), animations: "allow" });
+        frames.push({ action, phase, file, timeMs });
+      }
+      async function beginAction(action: string) {
+        await captureFrame(action, "before");
+        await page.evaluate((name) => {
+          document.addEventListener("click", () => performance.mark(`processing:${name}`), { once: true, capture: true });
+        }, action);
+      }
+      async function holdRequest(pattern: string) {
+        let release!: () => void;
+        let requests = 0;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        releases.push(release);
+        await page.route(pattern, async (route) => {
+          requests++;
+          await gate;
+          await route.continue();
+        });
+        return { release, requests: () => requests };
+      }
+
+      await page.emulateMedia({ reducedMotion });
+      await page.goto("/");
+      if (appearance === "dark") await page.getByRole("button", { name: "Dark appearance" }).click();
+      await page.getByLabel("Society / RWA Name").fill("Synthetic Processing Feedback");
+      await page.getByLabel("Financial Year").selectOption("FY 2026-27");
+      await page.getByLabel("Local Workspace Folder Path").fill(createTempWorkspace());
+      await beginAction("import");
+      try {
+        const importing = await holdRequest("**/workspaces/*/import");
+        await page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i }).click();
+        const importButton = page.getByRole("button", { name: "Importing statements & verifying running balances..." });
+        await expect(importButton).toBeDisabled();
+        await expect(importButton).toHaveAttribute("aria-busy", "true");
+        const spinner = importButton.locator(".processing-spinner");
+        const samples = [];
+        for (let index = 0; index < 3; index++) {
+          samples.push(await spinner.evaluate((element) => ({
+            time: performance.now(),
+            animation: getComputedStyle(element).animationName,
+            transform: getComputedStyle(element).transform,
+            opacity: getComputedStyle(element.closest("button")!).opacity,
+          })));
+          await captureFrame("import", ["first", "middle", "last"][index], `pending-import-${index}.png`);
+          await page.waitForTimeout(200);
+        }
+        expect(samples.every((sample) => sample.opacity === "1")).toBe(true);
+        if (reducedMotion === "reduce") {
+          expect(samples.every((sample) => sample.animation === "none")).toBe(true);
+        } else {
+          expect(samples.every((sample) => sample.animation === "processing-spin")).toBe(true);
+          expect(new Set(samples.map((sample) => sample.transform)).size).toBeGreaterThan(1);
+        }
+        await importButton.press("Enter");
+        expect(importing.requests()).toBe(1);
+        importing.release();
+        await expect(page.getByText(/No bank statements were imported/i)).toBeVisible();
+        await expect(page.getByRole("button", { name: /Import, Verify & Reconcile All Months/i })).toBeEnabled();
+        await captureFrame("import", "settled", "after-import.png");
+
+        await page.getByRole("button", { name: /Open Workbench Anyway/i }).click();
+        const reconciling = await holdRequest("**/workspaces/*/reconcile-all");
+        await beginAction("reconcile");
+        await page.getByRole("button", { name: "Reconcile All", exact: true }).click();
+        const reconcileButton = page.getByRole("button", { name: "Reconciling all months..." });
+        await expect(reconcileButton).toBeDisabled();
+        await expect(reconcileButton.locator(".processing-spinner")).toBeVisible();
+        const refreshButton = page.getByRole("button", { name: /Refresh & Reconcile Apr 2026/ });
+        await expect(refreshButton).toBeDisabled();
+        await expect(refreshButton.locator(".processing-spinner")).toHaveCount(0);
+        await captureFrame("reconcile", "first", "pending-reconcile.png");
+        await page.waitForTimeout(200);
+        await captureFrame("reconcile", "middle");
+        await page.waitForTimeout(200);
+        await captureFrame("reconcile", "last");
+        reconciling.release();
+        await expect(page.getByRole("button", { name: "Reconcile All", exact: true })).toBeEnabled();
+        await expect(page.getByText("Reconciled all 2 month(s).", { exact: true })).toBeVisible();
+        await captureFrame("reconcile", "settled");
+
+        await page.getByRole("button", { name: "2. Log Expense" }).click();
+        await page.getByLabel("Expense Date *").fill("2026-04-12");
+        await page.getByLabel("Amount (₹) *").fill("1250");
+        await page.getByLabel("Vendor / Payee").fill("Synthetic Cleaning Services");
+        const saving = await holdRequest("**/workspaces/*/expenses");
+        await beginAction("expense");
+        await page.getByRole("button", { name: "Save Expense", exact: true }).click();
+        await expect(page.getByRole("button", { name: "Saving expense..." })).toBeDisabled();
+        await captureFrame("expense", "first", "pending-expense.png");
+        await page.waitForTimeout(200);
+        await captureFrame("expense", "middle");
+        await page.waitForTimeout(200);
+        await captureFrame("expense", "last");
+        saving.release();
+        await expect(page.getByRole("button", { name: "Save Expense", exact: true })).toBeEnabled();
+        await expect(page.getByRole("cell", { name: /^Synthetic Cleaning Services/ })).toHaveCount(1);
+        await captureFrame("expense", "settled");
+
+        await page.getByRole("button", { name: "4. Export Pack" }).click();
+        const exporting = await holdRequest("**/workspaces/*/export");
+        await beginAction("export");
+        await page.getByRole("button", { name: /Stitch Period & Generate Statutory Audit Pack/i }).click();
+        await expect(page.getByRole("button", { name: "Stitching & exporting..." })).toBeDisabled();
+        await captureFrame("export", "first", "pending-export.png");
+        await page.waitForTimeout(200);
+        await captureFrame("export", "middle");
+        await page.waitForTimeout(200);
+        await captureFrame("export", "last");
+        exporting.release();
+        await expect(page.getByText(/Statutory Audit Pack Generated/i)).toBeVisible();
+        await expect(page.getByRole("button", { name: /Stitch Period & Generate Statutory Audit Pack/i })).toBeEnabled();
+        await captureFrame("export", "settled");
+        const clickTimes = await page.evaluate(() => Object.fromEntries(
+          performance.getEntriesByType("mark")
+            .filter((entry) => entry.name.startsWith("processing:"))
+            .map((entry) => [entry.name.slice("processing:".length), entry.startTime]),
+        ));
+        const report = {
+          appearance, reducedMotion: reducedMotion === "reduce", motionPreference: reducedMotion,
+          samples, url: page.url(), region: { x: 0, y: 0, width: 1360, height: 860 },
+          frames: frames.map((frame) => ({ ...frame, relativeMs: frame.timeMs - clickTimes[frame.action] })),
+          limitations: [
+            "Timed Playwright frames/video replace motion-capture, which rejects infinite processing loops.",
+            "A test-only network gate holds requests; the real backend still processes them.",
+            "First means first captured pending frame, not a first-paint or frame-rate measurement.",
+            "Frame-rate and low-end hardware performance are not profiled.",
+          ],
+        };
+        fs.writeFileSync(testInfo.outputPath("report.json"), JSON.stringify(report, null, 2));
+        await testInfo.attach("processing-motion-samples", { body: Buffer.from(JSON.stringify(report)), contentType: "application/json" });
+      } finally {
+        releases.forEach((release) => release());
+      }
+    });
+  }
+});
 
 test("primary expense and export actions stay prominent at desktop size", async ({ page }) => {
   const wsDir = createTempWorkspace();

@@ -34,12 +34,29 @@ describe("Resolving a debit against a register row", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Override" }));
     expect(screen.getByRole("alert").textContent).toMatch(/amounts differ/i);
     expect(onResolve).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Save Override" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save Override" }));
     await waitFor(() => expect(onResolve).toHaveBeenCalledWith(5, "MATCHED", "checked", 9));
   });
 });
 
 describe("Matched table with a split payment", () => {
+  it.each(["matched", "unmatched", "split"] as const)(
+    "keeps the linked bill action available on the selected %s entry",
+    (kind) => {
+      const html = renderToStaticMarkup(
+        <ExceptionTable
+          title="Ledger"
+          kind={kind === "unmatched" ? "unmatched" : "matched"}
+          rows={kind === "split" ? [row(1), row(2)] : [{ ...row(1), id: 101, match_tier: "TIER1_EXACT" }]}
+          selectedExpenseId={101}
+          onSelectExpense={() => {}}
+        />,
+      );
+      expect(html).toMatch(/aria-pressed="true"[^>]*>View \/ Change Bill<\/button>/);
+      expect(html).not.toContain(">Selected</button>");
+    },
+  );
+
   it("shows ONE row for the bank payment, with its 5 entries inside", () => {
     const html = renderToStaticMarkup(
       <ExceptionTable title="Matched" kind="matched" rows={[1, 2, 3, 4, 5].map(row)} selectedExpenseId={null} onSelectExpense={() => {}} />,
