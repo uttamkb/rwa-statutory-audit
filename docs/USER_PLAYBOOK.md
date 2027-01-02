@@ -46,6 +46,18 @@ The script builds the frontend, bundles the Python backend with offline OCR, smo
 
 The resulting DMG is printed at the end and saved in a new `desktop/dist/local-mac-*` folder, preserving existing installers. Nothing is pushed or published. The app is not notarized; the macOS first-open instructions above still apply.
 
+### Issue a licence as the owner
+
+Generation belongs in a separate owner workflow; customers only apply the key
+in **Export Pack → Auditor & AGM Pack → Apply key**. The
+[owner workflow guide](LICENCE_OWNER_WORKFLOW.md) explains the manual GitHub
+Action in a private owner repository, dedicated local signing runner, offline
+delivery, and completely offline CLI fallback.
+
+The public app repository does not issue keys. The original private key must
+match existing installers; no automatic rotation, customer generation UI,
+reinstall, re-import, or data migration is introduced.
+
 ## The screen flow
 
 ```text

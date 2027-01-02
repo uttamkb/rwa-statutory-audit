@@ -1,0 +1,103 @@
+name: Owner Licence Issuance (private repository only)
+run-name: ${{ github.event.repository.private && 'Owner licence issuance' || 'Synthetic licence validation' }}
+
+'on':
+  push:
+    paths:
+      - .github/workflows/issue-licence.yml
+      - scripts/issue_licence.py
+      - backend/pyproject.toml
+      - backend/rwa_audit/licensing.py
+      - backend/rwa_audit/fiscal_year.py
+      - backend/tests/test_licence_issuer.py
+      - backend/tests/test_licensing.py
+  workflow_dispatch:
+    inputs:
+      society_name:
+        description: Society name from the customer's existing workspace
+        required: true
+        type: string
+      financial_year:
+        description: Financial year from that workspace, e.g. FY 2026-27
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate issuer with synthetic keys
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LICENCE_VALIDATION_SOCIETY: ${{ inputs.society_name }}
+      LICENCE_VALIDATION_FY: ${{ inputs.financial_year }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install -e "backend[dev]"
+      - name: Test signing, safeguards, and existing-workspace activation
+        run: python -m pytest backend/tests/test_licence_issuer.py backend/tests/test_licensing.py -v
+  issue:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private &&
+      github.actor == github.repository_owner &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: [self-hosted, licence-owner]
+    timeout-minutes: 5
+    env:
+      OWNER_REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+      OWNER_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      ISSUE_SOCIETY: ${{ inputs.society_name }}
+      ISSUE_FY: ${{ inputs.financial_year }}
+    steps:
+      - name: Check out reviewed owner repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Issue licence to private local file
+        shell: python
+        run: |
+          import os
+          import sys
+          from pathlib import Path
+
+          if (
+              os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+              or os.environ.get("OWNER_REPOSITORY_PRIVATE") != "true"
+              or os.environ.get("GITHUB_ACTOR") != os.environ.get("GITHUB_REPOSITORY_OWNER")
+              or os.environ.get("GITHUB_REF") != f"refs/heads/{os.environ.get('OWNER_DEFAULT_BRANCH')}"
+          ):
+              raise SystemExit("Issuance requires manual dispatch in a private owner repository on its default branch.")
+          private_key = os.environ.get("RWA_LICENCE_PRIVATE_KEY_FILE")
+          output_dir = os.environ.get("RWA_LICENCE_OUTPUT_DIR")
+          if not private_key or not output_dir:
+              raise SystemExit("Configure RWA_LICENCE_PRIVATE_KEY_FILE and RWA_LICENCE_OUTPUT_DIR on the owner runner.")
+          try:
+              run_id = int(os.environ["GITHUB_RUN_ID"])
+              attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+          except (KeyError, ValueError):
+              raise SystemExit("Invalid workflow run identity.")
+          if run_id < 1 or attempt < 1:
+              raise SystemExit("Invalid workflow run identity.")
+
+          sys.path.insert(0, str(Path.cwd() / "scripts"))
+          from issue_licence import main
+
+          output = Path(output_dir).expanduser() / f"{run_id}-{attempt}.txt"
+          sys.argv = [
+              "issue_licence.py",
+              f"--society={os.environ['ISSUE_SOCIETY']}",
+              f"--fy={os.environ['ISSUE_FY']}",
+              f"--key-file={private_key}",
+              f"--output-file={output}",
+          ]
+          raise SystemExit(main())
